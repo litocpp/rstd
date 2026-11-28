@@ -356,7 +356,7 @@ public:
 
 /// A thread-safe reference-counting pointer, analogous to Rust's `Arc<T>`.
 export template<typename T>
-class Arc : public DefaultInClass<Arc<T>, Clone> {
+class [[safety::owner]] Arc : public DefaultInClass<Arc<T>, Clone> {
     ArcData<T> self;
 
     template<typename>
@@ -547,13 +547,14 @@ public:
     }
 
     /// The payload must be initialized and all shared owners must honor its new type.
-    [[unsafe]]
+    [[unsafe, safety::consumes]]
     auto assume_init()
         requires(! mtp::same_as<typename maybe_uninit_traits<T>::value_type, void>)
     {
         using Value  = maybe_uninit_traits<T>::value_type;
-        auto pointer = self.pointer.template cast<Value>();
-        self.pointer.reset();
+        auto owner   = rstd::move(*this);
+        auto pointer = owner.self.pointer.template cast<Value>();
+        owner.self.pointer.reset();
         return Arc<Value> { ArcData<Value> { .pointer = pointer } };
     }
 
@@ -602,32 +603,36 @@ public:
         return None();
     }
 
+    [[safety::consumes]]
     auto try_unwrap() -> Result<T, Arc>
         requires Impled<T, Sized>
     {
-        if (self.pointer != nullptr) {
-            auto* header = arc_header(self.pointer);
-            if (header->allocation->allocator_bound) return Err(rstd::move(*this));
+        auto owner = rstd::move(*this);
+        if (owner.self.pointer != nullptr) {
+            auto* header = arc_header(owner.self.pointer);
+            if (header->allocation->allocator_bound) return Err(rstd::move(owner));
             usize expected(rstd::size_t(1));
             if (header->strong.compare_exchange_strong(expected,
                                                        usize(),
                                                        rstd::sync::atomic::Ordering::Relaxed,
                                                        rstd::sync::atomic::Ordering::Relaxed)) {
                 rstd::sync::atomic::fence(rstd::sync::atomic::Ordering::Acquire);
-                auto pointer = self.pointer;
-                self.pointer.reset();
+                auto pointer = owner.self.pointer;
+                owner.self.pointer.reset();
                 T value = rstd::move(*pointer);
                 rstd::ptr_::drop_in_place(pointer);
                 arc_drop_weak(pointer);
                 return Ok(rstd::move(value));
             }
         }
-        return Err(rstd::move(*this));
+        return Err(rstd::move(owner));
     }
 
+    [[safety::consumes]]
     auto into_raw() noexcept -> ArcRaw<T> {
-        auto pointer = self.pointer;
-        self.pointer.reset();
+        auto owner   = rstd::move(*this);
+        auto pointer = owner.self.pointer;
+        owner.self.pointer.reset();
         return ArcRaw<T> { pointer };
     }
 };

@@ -27,7 +27,7 @@ struct OsStrExt {
         [[unsafe]] { return ref<OsStr>::from_encoded_bytes_unchecked(bytes); }
     }
     static constexpr auto as_bytes(ref<OsStr> value [[clang::lifetimebound]]) -> slice<u8> {
-        return value.as_encoded_bytes();
+        return ref<OsStr>::encoded_bytes(value);
     }
 };
 

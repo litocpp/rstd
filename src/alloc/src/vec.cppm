@@ -314,7 +314,7 @@ public:
 /// A contiguous growable array type, analogous to Rust's `Vec<T>`.
 /// \tparam T The element type, which must be `Sized`.
 export template<typename T, typename A>
-class Vec {
+class [[safety::owner]] Vec {
     RawVec<T, A> m_buf;
     usize        m_len;
 
@@ -1089,7 +1089,10 @@ public:
         return rstd::iter::from_slice_mut(deref_mut());
     }
     /// Consumes the vector, returning an iterator over owned `T`.
-    auto into_iter() && -> VecIntoIter<T, A> { return VecIntoIter<T, A>(rstd::move(*this)); }
+    [[safety::consumes]]
+    auto into_iter() && -> VecIntoIter<T, A> {
+        return VecIntoIter<T, A>(rstd::move(*this));
+    }
 };
 
 // Hot members instantiate at their call sites despite these shared instantiations.

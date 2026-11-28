@@ -41,7 +41,7 @@ struct Impl<ptr_::Pointee, ffi::OsStr> {
 
 /// A borrowed reference to a platform-native string.
 template<>
-struct ref<ffi::OsStr> : ref_base<ref<ffi::OsStr>, byte[], false> {
+struct [[safety::borrowed]] ref<ffi::OsStr> : ref_base<ref<ffi::OsStr>, byte[], false> {
     USE_TRAIT(ref)
 
 private:
@@ -66,7 +66,12 @@ public:
 
     /// Returns the encoded bytes of this OS string.
     constexpr auto as_encoded_bytes() const noexcept [[clang::lifetimebound]] -> slice<u8> {
-        [[unsafe]] { return slice<u8>::from_raw_parts(p, length); }
+        return encoded_bytes(*this);
+    }
+
+    /// Projects the bytes borrowed by a value, independently of the view object's lifetime.
+    static constexpr auto encoded_bytes(Self value [[clang::lifetimebound]]) noexcept -> slice<u8> {
+        [[unsafe]] { return slice<u8>::from_raw_parts(value.p, value.length); }
     }
 
     /// Attempts to convert to a UTF-8 string slice.

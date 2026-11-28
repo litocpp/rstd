@@ -22,7 +22,7 @@ namespace alloc::boxed
 /// A moved-from `Box` may only be destroyed or assigned to. Any other use panics.
 /// \tparam T The type of the value stored on the heap.
 export template<typename T, typename A = ::alloc::Global>
-class Box {
+class [[safety::owner]] Box {
     static_assert(__is_nothrow_constructible(A, A&&), "allocator moves must not throw");
     RSTD_ATTR_NO_UNIQUE_ADDRESS A allocator_;
     Option<NonNull<T>>            m_ptr;
