@@ -668,7 +668,8 @@ public:
 };
 
 template<mtp::DSTArray T>
-struct ref<T> : ref_base<ref<T>, T, false> {
+struct [[safety::borrowed]]
+ref<T> : ref_base<ref<T>, T, false> {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(ref)

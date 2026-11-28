@@ -878,7 +878,7 @@ public:
     /// Returns a mutable reference to the element at the given index, panicking if out of bounds.
     /// \param index The index of the element.
     /// \return A mutable reference to the element.
-    [[clang::exclude_from_explicit_instantiation]]
+    [[clang::exclude_from_explicit_instantiation]] [[safety::not_invalidating]]
     constexpr decltype(auto) at(usize index) [[clang::lifetimebound]] {
         if (index >= m_len) rstd::panic { "Vec index out of bounds" };
         return m_buf.ptr_at(index).get();
@@ -893,7 +893,7 @@ public:
     }
 
     /// Indexes into the vector, panicking if out of bounds.
-    [[clang::exclude_from_explicit_instantiation]]
+    [[clang::exclude_from_explicit_instantiation]] [[safety::not_invalidating]]
     constexpr decltype(auto) operator[](usize index) [[clang::lifetimebound]] {
         return at(index);
     }
