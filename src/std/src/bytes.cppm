@@ -152,7 +152,7 @@ struct rstd::Impl<rstd::bytes::BytesStorage, rstd::bytes::ByteBuffer>
 namespace rstd::bytes
 {
 
-export class Bytes {
+export class [[safety::owner]] Bytes {
     rstd::slice<u8>        view_;
     ptr<dyn<BytesStorage>> storage_ = empty_bytes_storage();
 
@@ -258,8 +258,10 @@ public:
         return Bytes(rstd::move(storage), usize(), src.len());
     }
     /// Transfers unique writable storage; failure returns the unchanged view and owner.
+    [[safety::consumes]]
     auto try_into_mut() && -> Result<BytesMut, Bytes>;
     /// Otherwise copies the visible bytes with the original allocator and allocation alignment.
+    [[safety::consumes]]
     auto into_mut() && -> BytesMut;
     auto clone() const -> Bytes {
         storage_.as_ref()->retain();
@@ -324,7 +326,7 @@ public:
 
 static_assert(sizeof(Bytes) == sizeof(slice<u8>) + sizeof(ptr<dyn<BytesStorage>>));
 
-export class BytesMut {
+export class [[safety::owner]] BytesMut {
     Option<ByteStorage>    m_storage;
     usize                  m_pos;
     usize                  m_end;
@@ -570,12 +572,12 @@ public:
         return out;
     }
     auto split() -> BytesMut { return split_to(len()); }
+    [[safety::consumes]]
     auto freeze() -> Bytes {
-        if (m_storage.is_none()) return {};
-        buffer().truncate(m_end);
-        return Bytes(m_storage.take().unwrap_unchecked(),
-                     rstd::exchange(m_pos, usize()),
-                     rstd::exchange(m_end, usize()));
+        auto owner = rstd::move(*this);
+        if (owner.m_storage.is_none()) return {};
+        owner.buffer().truncate(owner.m_end);
+        return Bytes(owner.m_storage.take().unwrap_unchecked(), owner.m_pos, owner.m_end);
     }
     auto operator[](usize index) -> mut_ref<u8> {
         if (index >= len()) rstd::panic { "BytesMut index out of bounds" };
@@ -597,9 +599,10 @@ inline auto StaticBytesStorage::try_into_mut(slice<u8>) const -> Option<BytesMut
 }
 
 inline auto Bytes::try_into_mut() && -> Result<BytesMut, Bytes> {
-    auto writable = storage_.as_ref()->try_into_mut(view_);
-    if (writable.is_none()) return Err(rstd::move(*this));
-    forget_storage();
+    auto owner    = rstd::move(*this);
+    auto writable = owner.storage_.as_ref()->try_into_mut(owner.view_);
+    if (writable.is_none()) return Err(rstd::move(owner));
+    owner.forget_storage();
     return Ok(rstd::move(writable).unwrap_unchecked());
 }
 

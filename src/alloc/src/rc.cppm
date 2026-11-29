@@ -522,7 +522,7 @@ public:
 };
 
 export template<typename T>
-class Rc final : public DefaultInClass<Rc<T>, Clone> {
+class [[safety::owner]] Rc final : public DefaultInClass<Rc<T>, Clone> {
     RcData<T> self;
 
     friend struct ::RcMakeHelper;
@@ -655,7 +655,11 @@ public:
 
     static auto from_raw(RcRaw<T> raw) noexcept -> Rc { return Rc(raw.take()); }
 
-    auto into_raw() noexcept -> RcRaw<T> { return RcRaw<T>(rstd::exchange(self, {})); }
+    [[safety::consumes]]
+    auto into_raw() noexcept -> RcRaw<T> {
+        auto owner = rstd::move(*this);
+        return RcRaw<T>(rstd::exchange(owner.self, {}));
+    }
 
     void swap(Rc& other) noexcept { rstd::swap(self, other.self); }
 };
