@@ -25,3 +25,7 @@ system-libraries = ["ntdll"]
 
 [features.async-debug]
 default = false
+
+[features.panic-unwind]
+default = false
+enables = ["rstd-core/panic-unwind"]

@@ -68,6 +68,13 @@ using namespace rstd::literals;
 namespace rstd::async
 {
 
+[[noreturn]]
+void abort_unhandled_coroutine_exception() noexcept {
+    constexpr char message[] = "unhandled exception in async coro";
+    rstd::panic_fmt_nounwind({ message, sizeof(message) - 1, nullptr, 0 },
+                             source_location::current());
+}
+
 #if defined(__clang__) && __has_cpp_attribute(clang::coro_await_elidable)
 #define RSTD_CORO_AWAIT_ELIDABLE [[clang::coro_await_elidable]]
 #else
@@ -98,7 +105,7 @@ public:
             result.insert(rstd::forward<U>(value));
         }
 
-        void unhandled_exception() { rstd::panic { "unhandled exception in async coro" }; }
+        void unhandled_exception() noexcept { abort_unhandled_coroutine_exception(); }
 
         template<typename Suspension>
         void set_awaiting(Suspension* suspension) noexcept {
@@ -177,7 +184,7 @@ public:
 
         constexpr void return_void() const noexcept {}
 
-        void unhandled_exception() { rstd::panic { "unhandled exception in async coro" }; }
+        void unhandled_exception() noexcept { abort_unhandled_coroutine_exception(); }
 
         template<typename Suspension>
         void set_awaiting(Suspension* suspension) noexcept {

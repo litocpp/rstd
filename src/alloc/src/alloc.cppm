@@ -54,9 +54,9 @@ export auto alloc_zeroed(Layout layout) noexcept -> void* {
     return __rstd_alloc_zeroed(layout.size().to_primitive(), layout.align().to_primitive());
 }
 
-/// Aborts the process on memory allocation failure.
+/// Panics on memory allocation failure.
 /// \param layout The layout of the allocation that failed.
-export [[gnu::cold]]
+export [[gnu::cold]] [[noreturn]]
 void handle_alloc_error(Layout                layout,
                         rstd::source_location loc = rstd::source_location::current()) {
     rstd::panic_message("memory allocation failed", loc);

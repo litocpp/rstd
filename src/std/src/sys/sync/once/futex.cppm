@@ -35,7 +35,7 @@ public:
 
     auto is_completed() const noexcept -> bool;
     void wait() const;
-    void call(void* context, Callback callback) const;
+    void call(void* context, Callback callback) const noexcept;
 
     auto state() & noexcept -> ExclusiveState;
     void set_state(ExclusiveState state) & noexcept;

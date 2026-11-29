@@ -57,7 +57,7 @@ void Once::wait() const {
     while (state_of(current) != COMPLETE) current = queue::wait(state_and_queue, current);
 }
 
-void Once::call(void* context, Callback callback) const {
+void Once::call(void* context, Callback callback) const noexcept {
     auto current = state_and_queue.load(Ordering::Acquire);
     while (true) {
         auto const state = state_of(current);

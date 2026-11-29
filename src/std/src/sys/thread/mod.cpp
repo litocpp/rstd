@@ -25,9 +25,9 @@ void rstd_thread_start_impl(void* data) {
 }
 
 #if RSTD_OS_WINDOWS
-extern "C" DWORD __stdcall rstd_thread_start_win(void* data) {
+extern "C" DWORD __stdcall rstd_thread_start_win(void* data) noexcept {
 #else
-extern "C" void* rstd_thread_start(void* data) {
+extern "C" void* rstd_thread_start(void* data) noexcept {
 #endif
     rstd_thread_start_impl(data);
     return {};

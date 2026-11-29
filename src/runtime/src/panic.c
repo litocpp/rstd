@@ -23,12 +23,11 @@ static bool panic_write(void* context, const uint8_t* data, size_t size) {
 
 #endif
 
-void rstd_panic_impl(const struct rstd_panic_info* info) {
+void rstd_panic_report(const struct rstd_panic_info* info) {
 #if RSTD_RUNTIME_WASM
     static const char prefix[] = "rstd panic: ";
     rstd_host_panic((const uint8_t*)prefix, sizeof(prefix) - 1);
     if (info->format != NULL) info->format(info->data, NULL, panic_write);
-    __builtin_trap();
 #else
     fprintf(stderr,
             "thread 'main' panicked at %s:%u:%u:\n",
@@ -38,6 +37,18 @@ void rstd_panic_impl(const struct rstd_panic_info* info) {
     if (info->format != NULL) info->format(info->data, stderr, panic_write);
     fputc('\n', stderr);
     fflush(stderr);
+#endif
+}
+
+void rstd_panic_abort(void) {
+#if RSTD_RUNTIME_WASM
+    __builtin_trap();
+#else
     abort();
 #endif
+}
+
+void rstd_panic_impl(const struct rstd_panic_info* info) {
+    rstd_panic_report(info);
+    rstd_panic_abort();
 }

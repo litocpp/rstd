@@ -7,6 +7,9 @@ project(
 add_library(rstd.core STATIC)
 add_library(rstd::core ALIAS rstd.core)
 target_compile_features(rstd.core PUBLIC cxx_std_20)
+if(RSTD_PANIC_STRATEGY STREQUAL "unwind")
+  target_compile_definitions(rstd.core PRIVATE RSTD_PANIC_UNWIND=1)
+endif()
 target_include_directories(
   rstd.core
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

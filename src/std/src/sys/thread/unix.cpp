@@ -9,7 +9,7 @@ using ::alloc::boxed::Box;
 using rstd::thread::ThreadInit;
 using namespace rstd::sys::libc;
 
-extern "C" void* rstd_thread_start(void* data);
+extern "C" void* rstd_thread_start(void* data) noexcept;
 
 namespace rstd::sys::thread::unix
 {

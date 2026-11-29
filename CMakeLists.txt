@@ -23,6 +23,33 @@ endif()
 option(RSTD_USE_ASAN "Build rstd and its consumers with AddressSanitizer" OFF)
 option(RSTD_CHECK_INTEGER_OVERFLOW
        "Enable integer overflow checks in non-Debug builds" OFF)
+set(RSTD_PANIC_STRATEGY "abort" CACHE STRING "rstd panic strategy")
+set_property(CACHE RSTD_PANIC_STRATEGY PROPERTY STRINGS abort unwind)
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  set(RSTD_CXX_RTTI_OPTION /GR-)
+  set(RSTD_CXX_EXCEPTION_OPTION /EHs-c-)
+else()
+  set(RSTD_CXX_RTTI_OPTION -fno-rtti)
+  set(RSTD_CXX_EXCEPTION_OPTION -fno-exceptions)
+endif()
+if(RSTD_PANIC_STRATEGY STREQUAL "unwind")
+  if((NOT UNIX AND NOT WIN32)
+     OR CMAKE_SYSTEM_NAME MATCHES "^(Emscripten|WASI)$"
+     OR CMAKE_CXX_COMPILER_TARGET MATCHES "^wasm"
+     OR CMAKE_SYSTEM_PROCESSOR MATCHES "^wasm")
+    message(FATAL_ERROR "rstd panic unwind requires a supported native exception runtime")
+  endif()
+  if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(RSTD_CXX_EXCEPTION_OPTION /EHsc)
+  else()
+    set(RSTD_CXX_EXCEPTION_OPTION -fexceptions)
+  endif()
+elseif(NOT RSTD_PANIC_STRATEGY STREQUAL "abort")
+  message(FATAL_ERROR "RSTD_PANIC_STRATEGY must be abort or unwind")
+endif()
+set(RSTD_CXX_LANGUAGE_OPTIONS
+    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:${RSTD_CXX_RTTI_OPTION};${RSTD_CXX_EXCEPTION_OPTION}>")
+add_compile_options("${RSTD_CXX_LANGUAGE_OPTIONS}")
 
 if(RSTD_USE_ASAN)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -37,8 +64,6 @@ endif()
 set(ALL_OPTS
   -Wall
   -Wpedantic
-  -fno-rtti
-  -fno-exceptions
 )
 set(GNU_OPTS
   -Werror

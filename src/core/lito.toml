@@ -14,3 +14,6 @@ public-include-directories = ["include"]
 [dependencies]
 rstd-basic = { workspace = true, pub = true }
 rstd-runtime = { workspace = true }
+
+[features.panic-unwind]
+default = false

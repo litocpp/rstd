@@ -2,6 +2,27 @@ module;
 #include <rstd/runtime.h>
 #include <string_view>
 
+#if (defined(RSTD_PANIC_UNWIND) && RSTD_PANIC_UNWIND) ||          \
+    (defined(LITO_FEAT_PANIC_UNWIND) && LITO_FEAT_PANIC_UNWIND && \
+     ! defined(LITO_COMPILER_EXTENSION))
+#define RSTD_PANIC_HAS_UNWIND 1
+#if ! defined(__cpp_exceptions)
+#error "rstd panic-unwind requires C++ exceptions"
+#endif
+#if defined(__wasm__) || ! __STDC_HOSTED__ || \
+    (! defined(__linux__) && ! defined(__APPLE__) && ! defined(_WIN32))
+#error "rstd panic-unwind is unsupported for this target"
+#endif
+#if defined(_MSC_VER)
+#include <eh.h>
+#else
+#include <exception>
+#endif
+#include "panic_exception.hpp"
+#else
+#define RSTD_PANIC_HAS_UNWIND 0
+#endif
+
 module rstd.core;
 import :core;
 import :fmt;
@@ -11,11 +32,25 @@ import :panicking;
 import :str.str;
 
 using rstd::panic_::PanicInfo;
+using rstd::panic_::PanicHook;
 
 namespace
 {
-[[noreturn]]
-void runtime_panic(PanicInfo const& info) {
+PanicHook panic_hook {};
+
+#if defined(__wasm__) && ! defined(__wasm_atomics__)
+bool reporting_panic {};
+#else
+thread_local bool reporting_panic {};
+#endif
+
+void report_panic(PanicInfo const& info) noexcept {
+    PanicHook hook;
+    [[unsafe]] { hook = __atomic_load_n(&panic_hook, __ATOMIC_ACQUIRE); }
+    if (hook != nullptr) {
+        [[unsafe]] { hook(info); }
+        return;
+    }
     const auto runtime_info = rstd_panic_info {
         .data               = info.data,
         .format             = info.fmt,
@@ -26,14 +61,81 @@ void runtime_panic(PanicInfo const& info) {
         .can_unwind         = info.can_unwind,
         .force_no_backtrace = info.force_no_backtrace,
     };
-    [[unsafe]] { rstd_panic_impl(&runtime_info); }
+    [[unsafe]] { rstd_panic_report(&runtime_info); }
 }
 
-bool panic_write_fmt(void const* data, void* ctx, rstd::panic_::WriteFn write) {
+#if RSTD_PANIC_HAS_UNWIND
+using rstd::panic_::PanicException;
+
+auto append_panic_message(void* data, const uint8_t* bytes, size_t size) noexcept -> bool {
+    [[unsafe]] { return static_cast<PanicException*>(data)->append(bytes, size); }
+}
+
+auto write_panic_message(const void* data, void* ctx, rstd::panic_::WriteFn write) noexcept
+    -> bool {
+    [[unsafe]] {
+        const auto& exception = *static_cast<const PanicException*>(data);
+        return write(ctx, exception.message_data(), exception.message_size());
+    }
+}
+
+auto capture_panic(PanicInfo const& info) noexcept -> PanicException {
+    auto exception = PanicException(info.location.line(), info.location.column());
+    [[unsafe]] {
+        if (! exception.copy_location(info.location.file_name(), info.location.function_name()) ||
+            (info.fmt != nullptr && ! info.fmt(info.data, &exception, append_panic_message)))
+            rstd_panic_abort();
+    }
+    return exception;
+}
+#endif
+
+[[noreturn]]
+void runtime_panic(PanicInfo const& info) {
+    if (reporting_panic) rstd_panic_abort();
+#if RSTD_PANIC_HAS_UNWIND
+#if defined(_MSC_VER)
+    if (::__uncaught_exceptions() != 0) rstd_panic_abort();
+#else
+    if (std::uncaught_exceptions() != 0) rstd_panic_abort();
+#endif
+#endif
+    reporting_panic = true;
+
+#if RSTD_PANIC_HAS_UNWIND
+    if (info.can_unwind) {
+        auto       exception = capture_panic(info);
+        const auto owned     = PanicInfo {
+            .data               = &exception,
+            .fmt                = write_panic_message,
+            .location           = { exception.file_name(),
+                                    exception.function_name(),
+                                    exception.line(),
+                                    exception.column() },
+            .can_unwind         = true,
+            .force_no_backtrace = info.force_no_backtrace,
+        };
+        report_panic(owned);
+        reporting_panic = false;
+        throw static_cast<PanicException&&>(exception);
+    }
+#endif
+
+    auto report       = info;
+    report.can_unwind = false;
+    report_panic(report);
+    rstd_panic_abort();
+}
+
+bool panic_write_fmt(void const* data, void* ctx, rstd::panic_::WriteFn write) noexcept {
     rstd::fmt::Formatter f(ctx, write);
     [[unsafe]] { return f.write_fmt(*static_cast<rstd::fmt::Arguments const*>(data)); }
 }
 } // namespace
+
+auto rstd::panic_::set_hook(PanicHook hook) noexcept -> PanicHook {
+    [[unsafe]] { return __atomic_exchange_n(&panic_hook, hook, __ATOMIC_ACQ_REL); }
+}
 
 namespace rstd
 {

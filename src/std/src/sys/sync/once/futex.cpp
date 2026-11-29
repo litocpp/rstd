@@ -36,7 +36,7 @@ void Once::wait() const {
     }
 }
 
-void Once::call(void* context, Callback callback) const {
+void Once::call(void* context, Callback callback) const noexcept {
     Primitive state_and_queued = this->state_and_queued.load(rstd::sync::atomic::Ordering::Acquire);
     while (true) {
         Primitive const state  = state_and_queued & STATE_MASK;

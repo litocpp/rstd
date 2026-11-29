@@ -6,7 +6,7 @@ using ::alloc::boxed::Box;
 using rstd::thread::ThreadInit;
 using namespace rstd::sys::libc;
 
-extern "C" DWORD __stdcall rstd_thread_start_win(void* data);
+extern "C" DWORD __stdcall rstd_thread_start_win(void* data) noexcept;
 
 namespace rstd::sys::thread::windows
 {

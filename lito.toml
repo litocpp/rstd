@@ -40,3 +40,7 @@ rstd-std = { path = "src/std", version = "0.1.16" }
 [profile.base]
 exceptions = false
 rtti = false
+
+[profile.panic-unwind]
+inherits = "debug"
+exceptions = true

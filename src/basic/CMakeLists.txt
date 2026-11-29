@@ -1,5 +1,6 @@
 add_library(rstd.basic STATIC)
 target_compile_features(rstd.basic PUBLIC cxx_std_20)
+target_compile_options(rstd.basic INTERFACE "${RSTD_CXX_LANGUAGE_OPTIONS}")
 target_include_directories(
   rstd.basic
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
