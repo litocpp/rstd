@@ -194,6 +194,11 @@ auto inherit_payload_options(const Options& source, Options& target) -> void {
     }
 }
 
+auto serde_definition(std::string_view type, std::string_view definition) -> std::string {
+    return std::format(
+        "constexpr auto rstd_serde_definition({}*) {{ return {}{{}}; }}", type, definition);
+}
+
 auto derive_payload(pmacro::DeriveInput        input,
                     pmacro::Context&           context,
                     const pmacro::Declaration& declaration,
@@ -241,14 +246,18 @@ auto derive_payload(pmacro::DeriveInput        input,
         inherit_payload_options(*config.variant, effective);
         name = config.variant->rename.value_or(config.variant->name.value_or(name));
     }
-    auto qualified   = "::" + *declaration.qualified_name;
-    auto mode        = effective.encode_only   ? "Serialize"
-                       : effective.decode_only ? "Deserialize"
-                                               : "Both";
-    auto definition  = "rstd::serde::DescribedPayloadDefinition<" + qualified + ',' + quote(name) +
-                       ",rstd::serde::Direction::" + mode + ",rstd::serde::UnknownFieldPolicy::" +
-                       (effective.ignore_unknown ? "Ignore" : "Reject");
-    auto constructor = "[](auto& fields)->" + qualified + "{return " + qualified + '{';
+    auto qualified = "::" + *declaration.qualified_name;
+    auto mode      = effective.encode_only   ? "Serialize"
+                     : effective.decode_only ? "Deserialize"
+                                             : "Both";
+    auto definition =
+        std::format("rstd::serde::DescribedPayloadDefinition<{},{},rstd::serde::Direction::{},"
+                    "rstd::serde::UnknownFieldPolicy::{}",
+                    qualified,
+                    quote(name),
+                    mode,
+                    effective.ignore_unknown ? "Ignore" : "Reject");
+    auto constructor = std::format("[](auto& fields)->{0}{{return {0}{{", qualified);
     for (const auto& field : record.fields) {
         if (! field.name || field.kind != pmacro::FieldKind::Named ||
             field.access != pmacro::Access::Public || field.bit_width)
@@ -263,23 +272,27 @@ auto derive_payload(pmacro::DeriveInput        input,
             settings->default_factory || (settings->skip && settings->defaulted))
             return failure(context, field.source, input.item_span, "invalid serde field options");
         if (! settings->defaulted && ! settings->skip)
-            constructor += '.' + *field.name + "=fields.template take<&" + qualified +
-                           "::" + *field.name + ">(),";
+            constructor +=
+                std::format(".{0}=fields.template take<&{1}::{0}>(),", *field.name, qualified);
         if (! settings->rename && ! settings->defaulted && ! settings->skip &&
             settings->aliases.empty())
             continue;
-        definition += ",rstd::serde::PayloadMemberOptions<&" + qualified + "::" + *field.name +
-                      ',' + quote(settings->rename.value_or(*field.name)) +
-                      ",rstd::serde::FieldPolicy::" +
-                      (settings->skip        ? "Skip"
-                       : settings->defaulted ? "Defaulted"
-                                             : "Required");
+        const auto policy = settings->skip        ? "Skip"
+                            : settings->defaulted ? "Defaulted"
+                                                  : "Required";
+        definition += std::format(
+            ",rstd::serde::PayloadMemberOptions<&{}::{},{},rstd::serde::FieldPolicy::{}",
+            qualified,
+            *field.name,
+            quote(settings->rename.value_or(*field.name)),
+            policy);
         for (const auto& alias : settings->aliases) definition += ',' + quote(alias);
         definition += '>';
     }
-    return context.parse("constexpr auto rstd_serde_definition(" + qualified + "*) { return " +
-                         "rstd::serde::ConstructedRecordDefinition<" + definition + ">," +
-                         constructor + "};}>{}; }");
+    return context.parse(serde_definition(
+        qualified,
+        std::format(
+            "rstd::serde::ConstructedRecordDefinition<{}>,{}}};}}>", definition, constructor)));
 }
 
 [[pmacro::define("serde")]]
@@ -330,7 +343,7 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
     auto constructor = std::string {};
     std::vector<pmacro::TokenSplice> expressions;
     auto                             expression = [&](pmacro::TokenTree value) {
-        auto name = "__rstd_serde_expression_" + std::to_string(expressions.size());
+        auto name = std::format("__rstd_serde_expression_{}", expressions.size());
         expressions.push_back({ name, value });
         return name;
     };
@@ -344,17 +357,20 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
                            declaration.source,
                            input.item_span,
                            "serde variants requires a record with VariantDescription");
-        definition = "rstd::serde::" +
-                     std::string(config->untagged  ? "UntaggedDefinition"
-                                 : config->content ? "AdjacentVariantDefinition"
-                                 : config->tag     ? "InternalVariantDefinition"
-                                                   : "VariantDefinition") +
-                     '<' + qualified + ',' + quote(type_name) + ",rstd::serde::Direction::" + mode;
+        const auto representation = config->untagged  ? "UntaggedDefinition"
+                                    : config->content ? "AdjacentVariantDefinition"
+                                    : config->tag     ? "InternalVariantDefinition"
+                                                      : "VariantDefinition";
+        definition                = std::format("rstd::serde::{}<{},{},rstd::serde::Direction::{}",
+                                                representation,
+                                                qualified,
+                                                quote(type_name),
+                                                mode);
         if (config->tag) definition += ',' + quote(*config->tag);
         if (config->content) definition += ',' + quote(*config->content);
         if (config->tag)
-            definition += ",rstd::serde::UnknownFieldPolicy::" +
-                          std::string(config->ignore_unknown ? "Ignore" : "Reject");
+            definition += std::format(",rstd::serde::UnknownFieldPolicy::{}",
+                                      config->ignore_unknown ? "Ignore" : "Reject");
         for (const auto& entry : config->cases) {
             const auto& settings = *entry.second;
             if (! valid_payload_options(settings))
@@ -364,20 +380,22 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
                                "invalid serde enum variant options");
             const auto wire_name = settings.rename.value_or(settings.name.value_or(entry.first));
             if (wire_name != entry.first)
-                definition += ",rstd::serde::VariantName<" + quote(entry.first) + ',' +
-                              quote(wire_name) + '>';
+                definition += std::format(
+                    ",rstd::serde::VariantName<{},{}>", quote(entry.first), quote(wire_name));
         }
         for (const auto& entry : config->cases)
-            source += "static_assert(" + definition + ">::template contains_case<" +
-                      quote(entry.first) + ">(),\"serde variant case does not exist\");";
+            source += std::format("static_assert({}>::template contains_case<{}>(),"
+                                  "\"serde variant case does not exist\");",
+                                  definition,
+                                  quote(entry.first));
         definition += '>';
         if (config->validator)
-            definition = "rstd::serde::ValidatedDefinition<" + definition + ',' +
-                         expression(*config->validator) + '>';
+            definition = std::format("rstd::serde::ValidatedDefinition<{},{}>",
+                                     definition,
+                                     expression(*config->validator));
         if (declaration.after_item_export == pmacro::AfterItemExport::Required) source += "export ";
-        auto output = context.parse(source + "constexpr auto rstd_serde_definition(" + qualified +
-                                        "*) { return " + definition + "{}; }",
-                                    input.item_span);
+        source += serde_definition(qualified, definition);
+        auto output = context.parse(source, input.item_span);
         if (! output || expressions.empty()) return output;
         return context.splice(*output, expressions);
     }
@@ -396,13 +414,17 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
                            declaration.source,
                            input.item_span,
                            "serde derive requires a non-template aggregate without bases");
-        source += "static_assert(__is_aggregate(" + qualified +
-                  "),\"serde derive requires an aggregate\");";
-        definition = "rstd::serde::RecordDefinition<" + qualified + ',' + quote(type_name) +
-                     ",rstd::serde::Direction::" + mode + ",rstd::serde::UnknownFieldPolicy::" +
-                     (config->ignore_unknown ? "Ignore" : "Reject");
+        source += std::format("static_assert(__is_aggregate({}),"
+                              "\"serde derive requires an aggregate\");",
+                              qualified);
+        definition = std::format("rstd::serde::RecordDefinition<{},{},rstd::serde::Direction::{},"
+                                 "rstd::serde::UnknownFieldPolicy::{}",
+                                 qualified,
+                                 quote(type_name),
+                                 mode,
+                                 config->ignore_unknown ? "Ignore" : "Reject");
         if (! config->newtype)
-            constructor = "[](auto& fields)->" + qualified + "{return " + qualified + '{';
+            constructor = std::format("[](auto& fields)->{0}{{return {0}{{", qualified);
         for (const auto& field : record.fields) {
             if (! field.name || field.kind != pmacro::FieldKind::Named ||
                 field.access != pmacro::Access::Public || field.bit_width || field.type.dependent ||
@@ -429,10 +451,11 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
                         return failure(
                             context, field.source, input.item_span, "serde field names overlap");
             }
-            auto member_type = "decltype(" + qualified + "::" + *field.name + ")";
-            source += "static_assert(!__is_reference(" + member_type + ")&&!__is_const(" +
-                      member_type +
-                      "),\"serde derive does not support const or reference fields\");";
+            auto member = std::format("{}::{}", qualified, *field.name);
+            source += std::format("static_assert(!__is_reference(decltype({0}))&&"
+                                  "!__is_const(decltype({0})),"
+                                  "\"serde derive does not support const or reference fields\");",
+                                  member);
             if (config->newtype) {
                 if (settings->rename || settings->defaulted || settings->skip ||
                     ! settings->aliases.empty())
@@ -440,35 +463,41 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
                                    field.source,
                                    input.item_span,
                                    "serde newtype field does not accept record options");
-                definition = "rstd::serde::NewtypeDefinition<" + qualified + ',' +
-                             quote(type_name) + ",rstd::serde::Direction::" + mode + ",&" +
-                             qualified + "::" + *field.name;
+                definition = std::format(
+                    "rstd::serde::NewtypeDefinition<{},{},rstd::serde::Direction::{},&{}",
+                    qualified,
+                    quote(type_name),
+                    mode,
+                    member);
                 continue;
             }
-            definition += std::string(settings->default_factory ? ",rstd::serde::DefaultedMember<&"
-                                                                : ",rstd::serde::Member<&") +
-                          qualified + "::" + *field.name + ',' + quote(name) + ',';
+            definition += std::format(",rstd::serde::{}<&{},{},",
+                                      settings->default_factory ? "DefaultedMember" : "Member",
+                                      member,
+                                      quote(name));
             if (settings->default_factory)
                 definition += expression(*settings->default_factory);
-            else
-                definition += std::string("rstd::serde::FieldPolicy::") + (settings->skip ? "Skip"
-                                                                           : settings->defaulted
-                                                                               ? "Defaulted"
-                                                                               : "Required");
+            else {
+                const auto policy = settings->skip        ? "Skip"
+                                    : settings->defaulted ? "Defaulted"
+                                                          : "Required";
+                definition += std::format("rstd::serde::FieldPolicy::{}", policy);
+            }
             for (const auto& alias : settings->aliases) definition += ',' + quote(alias);
             definition += '>';
             if ((! settings->defaulted && ! settings->skip) || settings->default_factory)
-                constructor += '.' + *field.name + "=fields.template take<&" + qualified +
-                               "::" + *field.name + ">(),";
+                constructor += std::format(".{}=fields.template take<&{}>(),", *field.name, member);
         }
     } else if (std::holds_alternative<pmacro::EnumInfo>(declaration.data)) {
         const auto& enumeration = std::get<pmacro::EnumInfo>(declaration.data);
         if (config->ignore_unknown || config->newtype)
             return failure(
                 context, declaration.source, input.item_span, "invalid serde enum representation");
-        definition = std::string("rstd::serde::") +
-                     (config->string_enum ? "StringEnumDefinition<" : "EnumDefinition<") +
-                     qualified + ',' + quote(type_name) + ",rstd::serde::Direction::" + mode;
+        definition = std::format("rstd::serde::{}<{},{},rstd::serde::Direction::{}",
+                                 config->string_enum ? "StringEnumDefinition" : "EnumDefinition",
+                                 qualified,
+                                 quote(type_name),
+                                 mode);
         for (const auto& item : enumeration.enumerators) {
             auto settings = options(context, item.helpers);
             if (! settings) return failure(context, item.source, input.item_span, settings.error());
@@ -481,21 +510,21 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
             if (! names.insert(name).second)
                 return failure(context, item.source, input.item_span, "duplicate serde enum name");
             definition +=
-                ",rstd::serde::Variant<" + qualified + "::" + item.name + ',' + quote(name) + '>';
+                std::format(",rstd::serde::Variant<{}::{},{}>", qualified, item.name, quote(name));
         }
     } else
         return failure(
             context, declaration.source, input.item_span, "serde derive requires a record or enum");
     definition += '>';
     if (! constructor.empty())
-        definition =
-            "rstd::serde::ConstructedRecordDefinition<" + definition + ',' + constructor + "};}>";
+        definition = std::format(
+            "rstd::serde::ConstructedRecordDefinition<{},{}}};}}>", definition, constructor);
     if (config->validator)
-        definition = "rstd::serde::ValidatedRecordDefinition<" + definition + ',' +
-                     expression(*config->validator) + '>';
+        definition = std::format("rstd::serde::ValidatedRecordDefinition<{},{}>",
+                                 definition,
+                                 expression(*config->validator));
     if (declaration.after_item_export == pmacro::AfterItemExport::Required) source += "export ";
-    source +=
-        "constexpr auto rstd_serde_definition(" + qualified + "*) { return " + definition + "{}; }";
+    source += serde_definition(qualified, definition);
     auto output = context.parse(source, input.item_span);
     if (! output || expressions.empty()) return output;
     return context.splice(*output, expressions);

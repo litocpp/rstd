@@ -11,7 +11,7 @@ struct EnumOutput {
     std::vector<pmacro::TokenSplice> splices;
 
     auto insert(pmacro::TokenStream tokens) -> std::string {
-        auto name = "rstd_enum_splice_" + std::to_string(splices.size());
+        auto name = std::format("rstd_enum_splice_{}", splices.size());
         splices.push_back({ name, tokens });
         return name;
     }
@@ -72,8 +72,8 @@ auto enum_arguments(const EnumDeclaration& declaration) -> std::string {
 }
 auto enum_payload_name(const EnumDeclaration& declaration, const EnumVariant& variant)
     -> std::string {
-    return "rstd_enum_" + std::to_string(declaration.name.size()) + '_' + declaration.name + '_' +
-           variant.name;
+    return std::format(
+        "rstd_enum_{}_{}_{}", declaration.name.size(), declaration.name, variant.name);
 }
 auto enum_type(const EnumDeclaration& declaration) -> std::string {
     return declaration.name + enum_arguments(declaration);
@@ -195,26 +195,28 @@ auto enum_foreign_attributes(const std::vector<EnumHelper>&  helpers,
     std::string result;
     for (const auto& helper : helpers) {
         if (std::ranges::find(derives, helper.owner) == derives.end()) continue;
-        result += "[[pmacro::helper(" + quote(helper.owner) + ',' +
-                  output.insert(helper.arguments) + ")]]";
+        result += std::format(
+            "[[pmacro::helper({},{})]]", quote(helper.owner), output.insert(helper.arguments));
     }
     return result;
 }
 auto enum_payload_metadata(const EnumDeclaration& declaration, const EnumVariant& variant)
     -> std::string {
-    const auto  name       = enum_payload_name(declaration, variant);
-    std::string definition = "::rstd::VariantPayload<" + name + ",::rstd::VariantKind::" +
-                             (variant.shape == EnumShape::Tuple ? "Tuple" : "Record") + ',' +
-                             quote(variant.name);
+    const auto name       = enum_payload_name(declaration, variant);
+    auto       definition = std::format("::rstd::VariantPayload<{},::rstd::VariantKind::{},{}",
+                                        name,
+                                        variant.shape == EnumShape::Tuple ? "Tuple" : "Record",
+                                        quote(variant.name));
     for (std::size_t i = 0; i < variant.fields.size(); ++i) {
         const auto& field = variant.fields[i];
-        definition += ",::rstd::PayloadField<" +
-                      quote(field.named ? field.name : std::to_string(i)) + ",&" + name +
-                      "::" + field.name + '>';
+        definition += std::format(",::rstd::PayloadField<{},&{}::{}>",
+                                  quote(field.named ? field.name : std::to_string(i)),
+                                  name,
+                                  field.name);
     }
     definition += '>';
-    return "friend constexpr auto rstd_payload_definition(" + name + "*){return " + definition +
-           "{};}";
+    return std::format(
+        "friend constexpr auto rstd_payload_definition({}*){{return {}{{}};}}", name, definition);
 }
 auto enum_getters(const EnumVariant& variant) -> std::string {
     std::string result;
@@ -223,18 +225,18 @@ auto enum_getters(const EnumVariant& variant) -> std::string {
                { "const&", "" },
                { "&&", "::rstd::move" },
                { "const&&", "::rstd::move" } } }) {
-        result += "template<::rstd::size_t rstd_enum_index> constexpr decltype(auto) get() " +
-                  std::string(ref) + " noexcept { static_assert(rstd_enum_index<" +
-                  std::to_string(variant.fields.size()) +
-                  ",\"tuple payload index is out of range\");";
+        result += std::format(
+            "template<::rstd::size_t rstd_enum_index> constexpr decltype(auto) get() {} noexcept "
+            "{{ "
+            "static_assert(rstd_enum_index<{},\"tuple payload index is out of range\");",
+            ref,
+            variant.fields.size());
         for (std::size_t i = 0; i < variant.fields.size(); ++i) {
             if (i != 0) result += "else ";
-            result += "if constexpr(rstd_enum_index==" + std::to_string(i) + ") return ";
-            if (cast.empty())
-                result += "(this->" + variant.fields[i].name + ')';
-            else
-                result += std::string(cast) + "(this->" + variant.fields[i].name + ')';
-            result += ';';
+            result += std::format("if constexpr(rstd_enum_index=={}) return {}(this->{});",
+                                  i,
+                                  cast,
+                                  variant.fields[i].name);
         }
         result += '}';
     }
@@ -251,8 +253,10 @@ auto enum_emit_payload(const EnumDeclaration&         declaration,
     if (! helpers) return std::unexpected(helpers.error());
     std::string result = enum_template(declaration) + "struct ";
     for (const auto& derive : foreign) {
-        result += "[[pmacro::derive(" + quote(derive) + "),pmacro::helper(" + quote(derive) +
-                  ",described_payload,name(" + quote(variant.name) + ')';
+        result +=
+            std::format("[[pmacro::derive({0}),pmacro::helper({0},described_payload,name({1})",
+                        quote(derive),
+                        quote(variant.name));
         auto parent = enum_helper_arguments(root_helpers, derive, output);
         auto own    = enum_helper_arguments(*helpers, derive, output);
         if (! parent.empty()) result += ",parent(" + parent + ')';
@@ -260,13 +264,13 @@ auto enum_emit_payload(const EnumDeclaration&         declaration,
         result += ")]]";
     }
     const auto name = enum_payload_name(declaration, variant);
-    result += name + "{using Self=" + enum_type(declaration) + ';';
+    result += std::format("{}{{using Self={};", name, enum_type(declaration));
     for (std::size_t i = 0; i < variant.fields.size(); ++i) {
         const auto& field         = variant.fields[i];
         auto        field_helpers = enum_helpers(field.attributes);
         if (! field_helpers) return std::unexpected(field_helpers.error());
-        const auto type = "rstd_enum_field_" + std::to_string(i) + "_type";
-        result += "using " + type + '=' + output.insert(field.type) + ';';
+        const auto type = std::format("rstd_enum_field_{}_type", i);
+        result += std::format("using {}={};", type, output.insert(field.type));
         result += enum_foreign_attributes(*field_helpers, foreign, output);
         result += type + ' ' + field.name;
         if (field.initializer.valid()) result += '=' + output.insert(field.initializer);
@@ -280,46 +284,52 @@ auto enum_emit_payload(const EnumDeclaration&         declaration,
 auto enum_factory(const EnumVariant& variant) -> std::string {
     const auto& name = variant.name;
     if (variant.shape == EnumShape::Unit)
-        return "[[nodiscard]]static constexpr auto " + name +
-               "() noexcept->Self{return Self(rstd_enum_in_place_t<Tag::" + name + ">{});}";
-    return "template<class...rstd_enum_args> requires ::rstd::mtp::init<" + name +
-           "_payload,rstd_enum_args...> [[nodiscard]]static constexpr auto " + name +
-           "(rstd_enum_args&&...rstd_enum_values) noexcept(::rstd::mtp::noex_init_v<" + name +
-           "_payload,rstd_enum_args...>)->Self{return Self(rstd_enum_in_place_t<Tag::" + name +
-           ">{},::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}";
+        return std::format("[[nodiscard]]static constexpr auto {0}() noexcept->Self"
+                           "{{return Self(rstd_enum_in_place_t<Tag::{0}>{{}});}}",
+                           name);
+    return std::format(
+        "template<class...rstd_enum_args> requires "
+        "::rstd::mtp::init<{0}_payload,rstd_enum_args...> "
+        "[[nodiscard]]static constexpr auto {0}(rstd_enum_args&&...rstd_enum_values) "
+        "noexcept(::rstd::mtp::noex_init_v<{0}_payload,rstd_enum_args...>)->Self"
+        "{{return Self(rstd_enum_in_place_t<Tag::{0}>{{}},"
+        "::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}}",
+        name);
 }
 auto enum_accessors(const EnumVariant& variant) -> std::string {
-    const auto& name = variant.name;
-    std::string result =
-        "[[nodiscard]]constexpr auto is_" + name +
-        "()const noexcept->bool{return rstd_enum_choice_.template is<Tag::" + name + ">();}";
-    if (variant.shape == EnumShape::Unit)
-        return result + "constexpr void replace_" + name +
-               "()noexcept{rstd_enum_choice_.template set<Tag::" + name + ">();}";
-    result += "template<class...rstd_enum_args> requires requires(rstd_enum_choice_type& "
-              "rstd_enum_choice,rstd_enum_args&&...rstd_enum_values){rstd_enum_choice.template "
-              "set<Tag::" +
-              name +
-              ">(::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}constexpr void replace_" +
-              name +
-              "(rstd_enum_args&&...rstd_enum_values)noexcept(noexcept(rstd_enum_choice_.template "
-              "set<Tag::" +
-              name +
-              ">(::rstd::forward<rstd_enum_args>(rstd_enum_values)...))){rstd_enum_choice_."
-              "template set<Tag::" +
-              name + ">(::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}";
+    const auto& name   = variant.name;
+    auto        result = std::format("[[nodiscard]]constexpr auto is_{0}()const noexcept->bool"
+                                     "{{return rstd_enum_choice_.template is<Tag::{0}>();}}",
+                                     name);
+    if (variant.shape == EnumShape::Unit) {
+        result += std::format("constexpr void replace_{0}()noexcept"
+                              "{{rstd_enum_choice_.template set<Tag::{0}>();}}",
+                              name);
+        return result;
+    }
+    result += std::format(
+        "template<class...rstd_enum_args> requires requires(rstd_enum_choice_type& "
+        "rstd_enum_choice,rstd_enum_args&&...rstd_enum_values)"
+        "{{rstd_enum_choice.template "
+        "set<Tag::{0}>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}}"
+        "constexpr void replace_{0}(rstd_enum_args&&...rstd_enum_values)noexcept(noexcept("
+        "rstd_enum_choice_.template "
+        "set<Tag::{0}>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...)))"
+        "{{rstd_enum_choice_.template "
+        "set<Tag::{0}>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}}",
+        name);
     for (const auto& [ref, cast] : std::array<std::pair<std::string_view, std::string_view>, 4> {
              { { "&", "" },
                { "const&", "" },
                { "&&", "::rstd::move" },
                { "const&&", "::rstd::move" } } }) {
-        result += "[[nodiscard]]constexpr decltype(auto) as_" + name + "()" + std::string(ref) +
-                  " noexcept{return ";
-        if (cast.empty())
-            result += "rstd_enum_choice_";
-        else
-            result += std::string(cast) + "(rstd_enum_choice_)";
-        result += ".template as<Tag::" + name + ">();}";
+        const auto receiver =
+            cast.empty() ? "rstd_enum_choice_" : std::format("{}(rstd_enum_choice_)", cast);
+        result += std::format("[[nodiscard]]constexpr decltype(auto) as_{0}(){1} noexcept"
+                              "{{return {2}.template as<Tag::{0}>();}}",
+                              name,
+                              ref,
+                              receiver);
     }
     return result;
 }
@@ -332,44 +342,51 @@ auto enum_visitors() -> std::string {
                    { { "&&", "::rstd::move", "rstd_enum_choice_type&&" } },
                    { { "const&&", "::rstd::move", "const rstd_enum_choice_type&&" } } } }) {
             if (std::string_view(method) == "visit_mut" && ref.starts_with("const")) continue;
-            const auto invoke =
-                cast.empty() ? "rstd_enum_choice_" : std::string(cast) + "(rstd_enum_choice_)";
-            const auto expression =
-                invoke + '.' + method + "(::rstd::forward<rstd_enum_function>(rstd_enum_callable))";
-            result +=
-                "template<class rstd_enum_function> requires requires(" + std::string(type) +
-                " rstd_enum_choice,rstd_enum_function&&rstd_enum_callable){" +
-                (cast.empty() ? "rstd_enum_choice" : std::string(cast) + "(rstd_enum_choice)") +
-                '.' + method +
-                "(::rstd::forward<rstd_enum_function>(rstd_enum_callable));} constexpr "
-                "decltype(auto) " +
-                method + "(rstd_enum_function&&rstd_enum_callable)" + std::string(ref) +
-                " noexcept(noexcept(" + expression + ")){return " + expression + ";}";
+            const auto receiver =
+                cast.empty() ? "rstd_enum_choice_" : std::format("{}(rstd_enum_choice_)", cast);
+            const auto check_receiver =
+                cast.empty() ? "rstd_enum_choice" : std::format("{}(rstd_enum_choice)", cast);
+            const auto call =
+                std::format("{}(::rstd::forward<rstd_enum_function>(rstd_enum_callable))", method);
+            result += std::format("template<class rstd_enum_function> requires requires("
+                                  "{0} rstd_enum_choice,rstd_enum_function&&rstd_enum_callable){{"
+                                  "{1}.{2};}} constexpr decltype(auto) "
+                                  "{3}(rstd_enum_function&&rstd_enum_callable){4} "
+                                  "noexcept(noexcept({5}.{2})){{return {5}.{2};}}",
+                                  type,
+                                  check_receiver,
+                                  call,
+                                  method,
+                                  ref,
+                                  receiver);
         }
     }
     return result;
 }
 auto enum_descriptor(const EnumDeclaration& declaration, const EnumVariant& variant)
     -> std::string {
-    const auto& name   = variant.name;
-    std::string result = "struct " + name + "_variant{using payload_type=" +
-                         (variant.shape == EnumShape::Unit ? "void" : name + "_payload") + ';';
-    const auto  kind   = variant.shape == EnumShape::Unit     ? "Unit"
-                         : variant.shape == EnumShape::Tuple  ? "Tuple"
-                         : variant.shape == EnumShape::Record ? "Record"
-                                                              : "External";
-    result += "static constexpr auto kind=::rstd::VariantKind::" + std::string(kind) + ';';
-    result += "static constexpr char name[]=" + quote(name) + ';';
-    result += "static constexpr bool matches(const Self& rstd_enum_value)noexcept{return "
-              "rstd_enum_value.is_" +
-              name + "();}";
-    result += "template<class...rstd_enum_args>static constexpr auto "
-              "make(rstd_enum_args&&...rstd_enum_values)->Self{return Self::" +
-              name + "(::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}";
+    const auto& name = variant.name;
+    const auto  kind = variant.shape == EnumShape::Unit     ? "Unit"
+                       : variant.shape == EnumShape::Tuple  ? "Tuple"
+                       : variant.shape == EnumShape::Record ? "Record"
+                                                            : "External";
+    auto        result =
+        std::format("struct {0}_variant{{using payload_type={1};"
+                    "static constexpr auto kind=::rstd::VariantKind::{2};"
+                    "static constexpr char name[]={3};"
+                    "static constexpr bool matches(const Self& rstd_enum_value)noexcept"
+                    "{{return rstd_enum_value.is_{0}();}}"
+                    "template<class...rstd_enum_args>static constexpr auto "
+                    "make(rstd_enum_args&&...rstd_enum_values)->Self"
+                    "{{return Self::{0}(::rstd::forward<rstd_enum_args>(rstd_enum_values)...);}}",
+                    name,
+                    variant.shape == EnumShape::Unit ? "void" : name + "_payload",
+                    kind,
+                    quote(name));
     if (variant.shape != EnumShape::Unit)
-        result += "static constexpr auto get(const Self&rstd_enum_value)->const "
-                  "payload_type&{return rstd_enum_value.as_" +
-                  name + "();}";
+        result += std::format("static constexpr auto get(const Self&rstd_enum_value)->const "
+                              "payload_type&{{return rstd_enum_value.as_{}();}}",
+                              name);
     return result + "};";
 }
 auto enum_foreign_root(const EnumDeclaration&         declaration,
@@ -377,8 +394,8 @@ auto enum_foreign_root(const EnumDeclaration&         declaration,
                        EnumOutput&                    output) -> Checked<std::string> {
     std::string result;
     for (const auto& derive : enum_foreign(declaration)) {
-        result += "[[pmacro::derive(" + quote(derive) + "),pmacro::helper(" + quote(derive) +
-                  ",described_enum";
+        result +=
+            std::format("[[pmacro::derive({0}),pmacro::helper({0},described_enum", quote(derive));
         auto root = enum_helper_arguments(helpers, derive, output);
         if (! root.empty()) result += ',' + root;
         for (const auto& variant : declaration.variants) {
@@ -386,7 +403,7 @@ auto enum_foreign_root(const EnumDeclaration&         declaration,
             if (! attrs) return std::unexpected(attrs.error());
             auto options = enum_helper_arguments(*attrs, derive, output);
             if (! options.empty())
-                result += ",variant(" + quote(variant.name) + ',' + options + ')';
+                result += std::format(",variant({},{})", quote(variant.name), options);
         }
         result += ")]]";
     }
@@ -397,19 +414,21 @@ auto enum_emit_class(const EnumDeclaration&         declaration,
                      EnumOutput&                    output) -> Checked<std::string> {
     auto attrs = enum_foreign_root(declaration, helpers, output);
     if (! attrs) return std::unexpected(attrs.error());
-    std::string result = enum_template(declaration) +
-                         "class [[pmacro::derive(\"rstd::EnumCheck\")]]" + *attrs +
-                         declaration.name + "{public:using Self=" + declaration.name + ';';
-    const auto  count  = declaration.variants.size();
-    result +=
-        "static constexpr ::rstd::size_t rstd_enum_variant_count=" + std::to_string(count) + ';';
+    const auto count = declaration.variants.size();
+    auto       result =
+        std::format("{0}class [[pmacro::derive(\"rstd::EnumCheck\")]]{1}{2}{{public:using Self={2};"
+                    "static constexpr ::rstd::size_t rstd_enum_variant_count={3};",
+                    enum_template(declaration),
+                    *attrs,
+                    declaration.name,
+                    count);
     for (const auto& variant : declaration.variants)
         if (variant.shape != EnumShape::Unit)
-            result +=
-                "using " + variant.name + "_payload=" +
-                (variant.shape == EnumShape::External ? output.insert(variant.external)
-                                                      : enum_payload_type(declaration, variant)) +
-                ';';
+            result += std::format("using {}_payload={};",
+                                  variant.name,
+                                  variant.shape == EnumShape::External
+                                      ? output.insert(variant.external)
+                                      : enum_payload_type(declaration, variant));
     result += "enum class Tag: ";
     result += count <= 0xff     ? "::rstd::uint8_t"
               : count <= 0xffff ? "::rstd::uint16_t"
@@ -420,19 +439,21 @@ auto enum_emit_class(const EnumDeclaration&         declaration,
     for (std::size_t i = 0; i < count; ++i) {
         const auto& variant = declaration.variants[i];
         if (i != 0) result += ',';
-        result += "::rstd::choice_case<Tag::" + variant.name + ',' +
-                  (variant.shape == EnumShape::Unit ? "void" : variant.name + "_payload") + '>';
+        result +=
+            std::format("::rstd::choice_case<Tag::{},{}>",
+                        variant.name,
+                        variant.shape == EnumShape::Unit ? "void" : variant.name + "_payload");
     }
     result += ">;template<Tag rstd_enum_tag>struct rstd_enum_in_place_t{};rstd_enum_choice_type "
               "rstd_enum_choice_;";
-    result += "template<Tag rstd_enum_tag,class...rstd_enum_args>explicit constexpr " +
-              declaration.name +
-              "(rstd_enum_in_place_t<rstd_enum_tag>,rstd_enum_args&&...rstd_enum_values)noexcept("
-              "noexcept(rstd_"
-              "enum_choice_type::"
-              "template with<rstd_enum_tag>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...)))"
-              ":rstd_enum_choice_(rstd_enum_choice_type::template "
-              "with<rstd_enum_tag>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...)){}public:";
+    result += std::format(
+        "template<Tag rstd_enum_tag,class...rstd_enum_args>explicit constexpr {}"
+        "(rstd_enum_in_place_t<rstd_enum_tag>,rstd_enum_args&&...rstd_enum_values)"
+        "noexcept(noexcept(rstd_enum_choice_type::template "
+        "with<rstd_enum_tag>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...)))"
+        ":rstd_enum_choice_(rstd_enum_choice_type::template "
+        "with<rstd_enum_tag>(::rstd::forward<rstd_enum_args>(rstd_enum_values)...)){{}}public:",
+        declaration.name);
     for (const auto& variant : declaration.variants) result += enum_factory(variant);
     for (const auto& variant : declaration.variants) result += enum_accessors(variant);
     result += enum_visitors();
@@ -455,13 +476,13 @@ auto enum_emit_class(const EnumDeclaration&         declaration,
                 default_variant = std::cref(variant);
             }
     if (default_variant) {
-        const auto& name = default_variant->get().name;
-        result += "template<class rstd_enum_default_choice=rstd_enum_choice_type>requires "
-                  "requires{rstd_enum_default_choice::template with<Tag::" +
-                  name + ">();}constexpr " + declaration.name +
-                  "()noexcept(noexcept(rstd_enum_default_choice::template with<Tag::" + name +
-                  ">())):rstd_enum_choice_(rstd_enum_default_choice::template with<Tag::" + name +
-                  ">()){}";
+        result += std::format(
+            "template<class rstd_enum_default_choice=rstd_enum_choice_type>requires "
+            "requires{{rstd_enum_default_choice::template with<Tag::{0}>();}}constexpr {1}"
+            "()noexcept(noexcept(rstd_enum_default_choice::template with<Tag::{0}>()))"
+            ":rstd_enum_choice_(rstd_enum_default_choice::template with<Tag::{0}>()){{}}",
+            default_variant->get().name,
+            declaration.name);
     }
     if (declaration.members.valid()) result += output.insert(declaration.members);
     return result + "};";
@@ -472,9 +493,10 @@ auto enum_fields_definition(const EnumDeclaration& declaration, const EnumVarian
     const auto         payload = enum_payload_type(declaration, variant);
     for (std::size_t i = 0; i < variant.fields.size(); ++i) {
         const auto& field = variant.fields[i];
-        result.push_back({ field.named ? field.name : std::to_string(i),
-                           "typename ::rstd::PayloadDefinition<" + payload +
-                               ">::template field_at<" + std::to_string(i) + '>' });
+        result.push_back(
+            { field.named ? field.name : std::to_string(i),
+              std::format(
+                  "typename ::rstd::PayloadDefinition<{}>::template field_at<{}>", payload, i) });
     }
     return result;
 }
@@ -482,8 +504,11 @@ auto enum_adl(const EnumDeclaration& declaration,
               std::string_view       type,
               std::string_view       function,
               std::string_view       definition) -> std::string {
-    return enum_template(declaration) + "constexpr auto " + std::string(function) + '(' +
-           std::string(type) + "*){return " + std::string(definition) + "{};}";
+    return std::format("{}constexpr auto {}({}*){{return {}{{}};}}",
+                       enum_template(declaration),
+                       function,
+                       type,
+                       definition);
 }
 auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& context)
     -> Checked<std::string> {
@@ -511,8 +536,9 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
                 return enum_fail(variant.span,
                                  "tuple Debug requires an owned tuple or record payload");
             if (config->rename)
-                debug_names += ",::rstd::derive::DebugVariantName<" + quote(variant.name) + ',' +
-                               quote(*config->rename) + '>';
+                debug_names += std::format(",::rstd::derive::DebugVariantName<{},{}>",
+                                           quote(variant.name),
+                                           quote(*config->rename));
         }
         if (variant.shape == EnumShape::External) {
             auto config = enum_owner_options(
@@ -534,8 +560,8 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
                                      "unit variant '" + variant.name + "' requires a format");
                 auto mapped = map_format(*config->format, {});
                 if (! mapped) return enum_fail(variant.span, mapped.error());
-                units += ",::rstd::derive::UnitFormat<" + quote(variant.name) + ',' +
-                         quote(mapped->text) + '>';
+                units += std::format(
+                    ",::rstd::derive::UnitFormat<{},{}>", quote(variant.name), quote(mapped->text));
             }
             continue;
         }
@@ -555,21 +581,25 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
                 customized = customized || options->skip || options->rename.has_value();
                 if (options->skip) continue;
                 if (options->rename)
-                    selected.push_back(
-                        "::rstd::derive::Field<" + quote(*options->rename) + ",[](const " +
-                        payload + "& rstd_enum_value)->decltype(auto){using rstd_enum_field=" +
-                        fields[i].definition + ";return rstd_enum_field::get(rstd_enum_value);}>");
+                    selected.push_back(std::format(
+                        "::rstd::derive::Field<{},[](const {}& rstd_enum_value)->decltype(auto)"
+                        "{{using rstd_enum_field={};return "
+                        "rstd_enum_field::get(rstd_enum_value);}}>",
+                        quote(*options->rename),
+                        payload,
+                        fields[i].definition));
                 else
                     selected.push_back(fields[i].definition);
             }
             if (! customized)
                 definition = "::rstd::derive::DebugPayload<" + payload + '>';
             else {
-                definition = "::rstd::derive::" +
-                             std::string(variant.shape == EnumShape::Tuple || config->tuple
-                                             ? "DebugTuple<"
-                                             : "DebugRecord<") +
-                             payload + ',' + quote(config->rename.value_or(variant.name));
+                definition =
+                    std::format("::rstd::derive::{}<{},{}",
+                                variant.shape == EnumShape::Tuple || config->tuple ? "DebugTuple"
+                                                                                   : "DebugRecord",
+                                payload,
+                                quote(config->rename.value_or(variant.name)));
                 for (const auto& field : selected) definition += ',' + field;
                 definition += '>';
             }
@@ -618,8 +648,8 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
                 auto format =
                     map_format(*config->format, fields, variant.shape == EnumShape::Tuple);
                 if (! format) return enum_fail(variant.span, format.error());
-                std::string definition =
-                    "::rstd::derive::DisplayRecord<" + payload + ',' + quote(format->text);
+                auto definition = std::format(
+                    "::rstd::derive::DisplayRecord<{},{}", payload, quote(format->text));
                 for (auto index : format->fields) definition += ',' + fields[index].definition;
                 result +=
                     enum_adl(declaration, payload, "rstd_display_definition", definition + '>');
@@ -638,9 +668,8 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
                            "rstd_clone_definition",
                            "::rstd::derive::CloneVariants<" + type + '>');
     if (error || display) {
-        const auto definition =
-            "::rstd::derive::" + std::string(error ? "ErrorVariants<" : "DisplayVariants<") + type +
-            units + '>';
+        const auto definition = std::format(
+            "::rstd::derive::{}<{}{}>", error ? "ErrorVariants" : "DisplayVariants", type, units);
         result += enum_adl(declaration, type, "rstd_display_definition", definition);
         if (error) result += enum_adl(declaration, type, "rstd_error_definition", definition);
     }
@@ -666,8 +695,8 @@ auto enum_declaration(pmacro::FunctionInput input, pmacro::Context& context) -> 
                     "rstd::Enum: external derives on template enums are not supported yet" });
     auto helpers = enum_helpers(declaration->attributes);
     if (! helpers) return failure(context, input.invocation_span, helpers.error());
-    EnumOutput  output;
-    std::string source = enum_template(*declaration) + "class " + declaration->name + ';';
+    EnumOutput output;
+    auto       source = std::format("{}class {};", enum_template(*declaration), declaration->name);
     for (const auto& variant : declaration->variants) {
         auto generated = enum_emit_payload(*declaration, variant, *helpers, output);
         if (! generated) return failure(context, input.invocation_span, generated.error());

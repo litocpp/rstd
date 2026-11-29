@@ -343,18 +343,19 @@ auto error_record_description(const std::string&         qualified,
     if (from && fields.size() != 1) return std::unexpected("from requires exactly one field");
     if (config.transparent) source = 0;
     Description result;
-    result.definition = "::rstd::derive::ErrorRecord<" + qualified + ',' +
-                        (config.transparent ? "true" : "false") + ',' +
-                        (source ? fields[*source].definition : "void") + ',' +
-                        (from ? "true" : "false") + '>';
+    result.definition = std::format("::rstd::derive::ErrorRecord<{},{},{},{}>",
+                                    qualified,
+                                    config.transparent,
+                                    source ? fields[*source].definition : "void",
+                                    from);
     if (config.transparent)
-        result.display_definition =
-            "::rstd::derive::TransparentDisplay<" + qualified + ',' + fields[0].definition + '>';
+        result.display_definition = std::format(
+            "::rstd::derive::TransparentDisplay<{},{}>", qualified, fields[0].definition);
     else {
         auto format = map_format(*config.format, fields, positional);
         if (! format) return std::unexpected(format.error());
         result.display_definition =
-            "::rstd::derive::DisplayRecord<" + qualified + ',' + quote(format->text);
+            std::format("::rstd::derive::DisplayRecord<{},{}", qualified, quote(format->text));
         for (auto index : format->fields)
             result.display_definition += ',' + fields[index].definition;
         result.display_definition += '>';
@@ -382,10 +383,10 @@ auto record_description(pmacro::Context&           context,
         auto        name = trait == Trait::Debug   ? "DebugVariants"
                            : trait == Trait::Error ? "ErrorVariants"
                                                    : "DisplayVariants";
-        Description result { "::rstd::derive::" + std::string(name) + '<' + qualified, {}, {} };
+        Description result { std::format("::rstd::derive::{}<{}", name, qualified), {}, {} };
         for (const auto& [unit, format] : config.units)
             result.definition +=
-                ",::rstd::derive::UnitFormat<" + quote(unit) + ',' + quote(format) + '>';
+                std::format(",::rstd::derive::UnitFormat<{},{}>", quote(unit), quote(format));
         result.definition += '>';
         if (trait == Trait::Error) result.display_definition = result.definition;
         return result;
@@ -417,9 +418,13 @@ auto record_description(pmacro::Context&           context,
         const auto name = settings->rename.value_or(*field.name);
         if (! names.insert(name).second)
             return fail(field.source, "duplicate field name '" + name + "'");
-        fields.push_back(Field { *field.name,
-                                 "::rstd::derive::Field<" + quote(name) + ",[](const " + qualified +
-                                     "& v)->decltype(auto){return (v." + *field.name + ");}>" });
+        fields.push_back(Field {
+            *field.name,
+            std::format(
+                "::rstd::derive::Field<{},[](const {}& v)->decltype(auto){{return (v.{});}}>",
+                quote(name),
+                qualified,
+                *field.name) });
         if (trait == Trait::Error &&
             (settings->source || settings->from || *field.name == "source")) {
             if (source) return fail(field.source, "multiple source fields are not supported");
@@ -441,33 +446,41 @@ auto record_description(pmacro::Context&           context,
         return *description;
     }
     if (trait == Trait::Clone) {
-        result.definition = "::rstd::derive::CloneRecord<" + qualified + ",[](auto&&... fields)->" +
-                            qualified + "{return " + qualified +
-                            "{::rstd::forward<decltype(fields)>(fields)...};}";
+        result.definition =
+            std::format("::rstd::derive::CloneRecord<{0},[](auto&&... fields)->{0}{{return "
+                        "{0}{{::rstd::forward<decltype(fields)>(fields)...}};}}",
+                        qualified);
         for (const auto& field : fields) {
-            const auto type = "decltype(" + qualified + "::" + field.name + ")";
-            result.assertions += "static_assert(!__is_reference(" + type + ")&&!__is_const(" +
-                                 type +
-                                 "),\"rstd::Clone fields must not be const or references\");";
+            result.assertions +=
+                std::format("static_assert(!__is_reference(decltype({0}::{1}))&&!__is_const("
+                            "decltype({0}::{1})),"
+                            "\"rstd::Clone fields must not be const or references\");",
+                            qualified,
+                            field.name);
         }
     } else if (trait == Trait::Debug) {
-        result.definition = std::string(config.tuple ? "::rstd::derive::DebugTuple<"
-                                                     : "::rstd::derive::DebugRecord<") +
-                            qualified + ',' + quote(config.rename.value_or(*declaration.name));
+        result.definition = std::format("::rstd::derive::{}<{},{}",
+                                        config.tuple ? "DebugTuple" : "DebugRecord",
+                                        qualified,
+                                        quote(config.rename.value_or(*declaration.name)));
     } else if (config.transparent) {
-        result.definition = trait == Trait::Display ? "::rstd::derive::TransparentDisplay<"
-                                                    : "::rstd::derive::TransparentFromStr<";
-        result.definition += qualified + ',' + fields[0].definition + '>';
+        result.definition =
+            std::format("::rstd::derive::{}<{},{}>",
+                        trait == Trait::Display ? "TransparentDisplay" : "TransparentFromStr",
+                        qualified,
+                        fields[0].definition);
         if (trait == Trait::FromStr)
-            result.assertions = "static_assert(!__is_reference(decltype(" + qualified +
-                                "::" + fields[0].name +
-                                ")),\"rstd::FromStr transparent field must not be a reference\");";
+            result.assertions =
+                std::format("static_assert(!__is_reference(decltype({}::{})),"
+                            "\"rstd::FromStr transparent field must not be a reference\");",
+                            qualified,
+                            fields[0].name);
         return result;
     } else {
         auto format = map_format(*config.format, fields);
         if (! format) return fail(declaration.source, format.error());
         result.definition =
-            "::rstd::derive::DisplayRecord<" + qualified + ',' + quote(format->text);
+            std::format("::rstd::derive::DisplayRecord<{},{}", qualified, quote(format->text));
         for (auto index : format->fields) result.definition += ',' + fields[index].definition;
         result.definition += '>';
         return result;
@@ -500,13 +513,14 @@ auto enum_description(pmacro::Context&           context,
     const auto values = trait == Trait::EnumIter || trait == Trait::TryFrom;
     if (values)
         result.definition =
-            "::rstd::derive::EnumValues<" + qualified + ',' + quote(*declaration.name);
+            std::format("::rstd::derive::EnumValues<{},{}", qualified, quote(*declaration.name));
     else if (trait == Trait::FromStr)
-        result.definition = "::rstd::derive::EnumFromStr<" + qualified + ',' +
-                            (config.ascii_case_insensitive ? "true" : "false");
+        result.definition = std::format(
+            "::rstd::derive::EnumFromStr<{},{}", qualified, config.ascii_case_insensitive);
     else
-        result.definition = "::rstd::derive::EnumFormat<" + qualified + ',' +
-                            quote(config.rename.value_or(*declaration.name));
+        result.definition = std::format("::rstd::derive::EnumFormat<{},{}",
+                                        qualified,
+                                        quote(config.rename.value_or(*declaration.name)));
     std::set<std::string> names;
     for (const auto& item : enumeration.enumerators) {
         auto settings = options(context, item.helpers, trait, Target::Enumerator);
@@ -527,7 +541,7 @@ auto enum_description(pmacro::Context&           context,
         auto added = add_name(name);
         if (! added) return std::unexpected(added.error());
         result.definition +=
-            ",::rstd::derive::EnumEntry<" + qualified + "::" + item.name + ',' + quote(name);
+            std::format(",::rstd::derive::EnumEntry<{}::{},{}", qualified, item.name, quote(name));
         for (const auto& alias : settings->aliases) {
             added = add_name(alias);
             if (! added) return std::unexpected(added.error());
@@ -594,13 +608,15 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context, Trait trait) ->
     if (declaration.after_item_export == pmacro::AfterItemExport::Required) source += "export ";
     // Clone definitions must share the enclosing module with their friend declarations.
     if (trait != Trait::Clone) source += "extern \"C++\" { ";
-    source += "constexpr auto ";
-    source += function;
-    source += '(' + qualified + "*) {" + description->assertions + "return " +
-              description->definition + "{}; }";
+    source += std::format("constexpr auto {}({}*) {{{}return {}{{}}; }}",
+                          function,
+                          qualified,
+                          description->assertions,
+                          description->definition);
     if (! description->display_definition.empty())
-        source += "constexpr auto rstd_display_definition(" + qualified + "*) { return " +
-                  description->display_definition + "{}; }";
+        source += std::format("constexpr auto rstd_display_definition({}*) {{ return {}{{}}; }}",
+                              qualified,
+                              description->display_definition);
     if (trait != Trait::Clone) source += " }";
     return context.parse(source);
 }
