@@ -8,7 +8,7 @@ export namespace alloc::collections
 {
 
 template<typename T>
-class VecDeque {
+class [[safety::owner]] VecDeque {
     Vec<T> front_;
     Vec<T> back_;
 

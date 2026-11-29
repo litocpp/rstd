@@ -184,7 +184,7 @@ public:
 };
 
 export template<typename K, typename V, typename S, typename Eq, typename A>
-class HashMap {
+class [[safety::owner]] HashMap {
     using Entry = rstd::tuple<K, V>;
 
     using Stored = MapEntry<K, V>;

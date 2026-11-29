@@ -329,7 +329,7 @@ public:
 };
 
 export template<typename K, typename V>
-class BTreeMap {
+class [[safety::owner]] BTreeMap {
     friend struct BTreeMapTestAccess;
 
     using TreeNode = Node<K, V>;
@@ -811,10 +811,11 @@ public:
     }
 
     using IntoIter = BTreeMapIntoIter<K, V>;
+    [[safety::consumes]]
     auto into_iter() && -> IntoIter {
         auto entries = Vec<Entry>::with_capacity(length);
-        if (root.is_some()) drain_node(rstd::move(*root.take()), entries);
-        length = usize();
+        auto owner   = rstd::move(*this);
+        if (owner.root.is_some()) drain_node(rstd::move(*owner.root.take()), entries);
         return IntoIter(rstd::move(entries));
     }
 };
