@@ -23,23 +23,6 @@ struct tuple_impl<mtp::index_sequence<Is...>, Ts...> : tuple_leaf<Is, Ts>... {
         : tuple_leaf<Is, Ts>(rstd::forward<Us>(us))... {}
 };
 
-/// Type of the I-th element in a parameter pack.
-template<size_t I, typename... Ts>
-struct nth_type;
-
-template<typename T, typename... Ts>
-struct nth_type<0, T, Ts...> {
-    using type = T;
-};
-
-template<size_t I, typename T, typename... Ts>
-struct nth_type<I, T, Ts...> {
-    using type = typename nth_type<I - 1, Ts...>::type;
-};
-
-template<size_t I, typename... Ts>
-using nth_type_t = typename nth_type<I, Ts...>::type;
-
 /// Count occurrences of T in a parameter pack.
 template<typename T, typename... Ts>
 constexpr size_t type_count = (size_t(0) + ... + (mtp::same_as<T, Ts> ? size_t(1) : size_t(0)));
@@ -111,7 +94,7 @@ public:
     template<size_t I>
     constexpr auto& get() & noexcept {
         static_assert(I < sizeof...(Ts), "tuple index out of range");
-        using T = nth_type_t<I, Ts...>;
+        using T = mtp::pack_element_t<I, Ts...>;
         return leaf_ref<I, T>(impl);
     }
 
@@ -119,7 +102,7 @@ public:
     template<size_t I>
     constexpr auto const& get() const& noexcept {
         static_assert(I < sizeof...(Ts), "tuple index out of range");
-        using T = nth_type_t<I, Ts...>;
+        using T = mtp::pack_element_t<I, Ts...>;
         return leaf_ref<I, T>(impl);
     }
 
@@ -127,7 +110,7 @@ public:
     template<size_t I>
     constexpr auto&& get() && noexcept {
         static_assert(I < sizeof...(Ts), "tuple index out of range");
-        using T = nth_type_t<I, Ts...>;
+        using T = mtp::pack_element_t<I, Ts...>;
         return static_cast<T&&>(leaf_ref<I, T>(impl));
     }
 
@@ -247,7 +230,7 @@ struct tuple_size<::rstd::tuple<Ts...>> : integral_constant<::rstd::size_t, size
 
 template<::rstd::size_t I, typename... Ts>
 struct tuple_element<I, ::rstd::tuple<Ts...>> {
-    using type = ::nth_type_t<I, Ts...>;
+    using type = ::rstd::mtp::pack_element_t<I, Ts...>;
 };
 
 } // namespace std

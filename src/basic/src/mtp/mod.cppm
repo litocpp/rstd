@@ -49,6 +49,16 @@ using make_integer_sequence
 export template<rstd::size_t N>
 using make_index_sequence = make_integer_sequence<rstd::size_t, N>;
 
+/// The I-th type in a template parameter pack.
+export template<rstd::size_t I, typename... Ts>
+    requires(I < sizeof...(Ts))
+using pack_element_t
+#if __cplusplus > 202302L && defined(__cpp_pack_indexing) && __cpp_pack_indexing >= 202311L
+    = Ts...[I];
+#else
+    = __type_pack_element<I, Ts...>;
+#endif
+
 #if __has_builtin(__is_const)
 /// Satisfied when `T` is const-qualified.
 export template<typename T>
@@ -698,7 +708,7 @@ struct func_metadata {
 
     template<rstd::size_t I>
         requires(I < arity)
-    using argument = __type_pack_element<I, Args...>;
+    using argument = pack_element_t<I, Args...>;
 };
 
 template<typename T, typename = void>
@@ -828,22 +838,23 @@ export template<typename T>
 struct func_traits : func_signature<rm_cvf<T>> {};
 /// @}
 
-template<rstd::size_t I, auto First, auto... Rest>
-consteval auto get_auto_impl() {
-    if constexpr (I == 0) {
-        return First;
-    } else if constexpr (sizeof...(Rest) == 0) {
-        static_assert(false, "out of range");
-    } else {
-        return get_auto_impl<I - 1, Rest...>();
-    }
-}
+template<auto Value>
+struct pack_value {
+    static consteval auto get() { return Value; }
+};
 
 /// Retrieves the I-th value from a non-type template parameter pack at compile time.
 export template<rstd::size_t I, auto... Vals>
 consteval auto get_auto() {
-    static_assert(I < sizeof...(Vals), "out of range");
-    return get_auto_impl<I, Vals...>();
+    if constexpr (I >= sizeof...(Vals)) {
+        static_assert(I < sizeof...(Vals), "out of range");
+    } else {
+#if __cplusplus > 202302L && defined(__cpp_pack_indexing) && __cpp_pack_indexing >= 202311L
+        return Vals...[I];
+#else
+        return pack_element_t<I, pack_value<Vals>...>::get();
+#endif
+    }
 }
 
 } // namespace rstd::mtp
