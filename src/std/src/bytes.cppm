@@ -258,10 +258,8 @@ public:
         return Bytes(rstd::move(storage), usize(), src.len());
     }
     /// Transfers unique writable storage; failure returns the unchanged view and owner.
-    [[safety::consumes]]
     auto try_into_mut() && -> Result<BytesMut, Bytes>;
     /// Otherwise copies the visible bytes with the original allocator and allocation alignment.
-    [[safety::consumes]]
     auto into_mut() && -> BytesMut;
     auto clone() const -> Bytes {
         storage_.as_ref()->retain();
@@ -599,10 +597,9 @@ inline auto StaticBytesStorage::try_into_mut(slice<u8>) const -> Option<BytesMut
 }
 
 inline auto Bytes::try_into_mut() && -> Result<BytesMut, Bytes> {
-    auto owner    = rstd::move(*this);
-    auto writable = owner.storage_.as_ref()->try_into_mut(owner.view_);
-    if (writable.is_none()) return Err(rstd::move(owner));
-    owner.forget_storage();
+    auto writable = storage_.as_ref()->try_into_mut(view_);
+    if (writable.is_none()) return Err(rstd::move(*this));
+    forget_storage();
     return Ok(rstd::move(writable).unwrap_unchecked());
 }
 

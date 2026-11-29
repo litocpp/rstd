@@ -19,9 +19,7 @@ export class FromUtf8Error {
 
 public:
     /// Creates an error from the rejected bytes and their validation error.
-    FromUtf8Error([[safety::consumes]]
-                  Vec<u8>&&             bytes,
-                  rstd::str_::Utf8Error error)
+    FromUtf8Error(Vec<u8>&& bytes, rstd::str_::Utf8Error error)
         : bytes_(rstd::move(bytes)), error_(error) {}
 
     /// Returns the rejected byte sequence.
@@ -39,7 +37,7 @@ public:
 export class [[safety::owner]] String {
     Vec<u8> vec;
 
-    constexpr String([[safety::consumes]] Vec<u8>&& bytes): vec(rstd::move(bytes)) {}
+    constexpr String(Vec<u8>&& bytes): vec(rstd::move(bytes)) {}
 
 public:
     USE_TRAIT(String)
@@ -64,10 +62,10 @@ public:
 
     /// Creates a new `String` from a byte vector that must already contain valid UTF-8.
     [[unsafe]]
-    static auto from_utf8_unchecked([[safety::consumes]] Vec<u8>&& bytes) -> String;
+    static auto from_utf8_unchecked(Vec<u8>&& bytes) -> String;
 
     /// Creates a new `String` from owned bytes after validating UTF-8.
-    static auto from_utf8([[safety::consumes]] Vec<u8>&& bytes) -> Result<String, FromUtf8Error>;
+    static auto from_utf8(Vec<u8>&& bytes) -> Result<String, FromUtf8Error>;
 
     /// Converts the `String` to a `ref<str>` string slice.
     operator ref<str>() const [[clang::lifetimebound]];
@@ -165,7 +163,6 @@ public:
     /// \return The number of bytes in the string.
     constexpr auto size() const noexcept -> usize { return vec.len(); }
 
-    [[safety::consumes]]
     auto into_bytes() && -> Vec<u8>;
 };
 

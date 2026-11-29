@@ -42,7 +42,7 @@ public:
 };
 
 export template<typename K>
-class BTreeSet {
+class [[safety::owner]] BTreeSet {
     BTreeMap<K, rstd::empty> map;
 
     explicit BTreeSet(BTreeMap<K, rstd::empty> source): map(rstd::move(source)) {}

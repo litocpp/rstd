@@ -156,8 +156,7 @@ auto String::data() const noexcept -> const byte* {
 }
 
 auto String::into_bytes() && -> Vec<u8> {
-    auto owner = rstd::move(*this);
-    return rstd::move(owner.vec);
+    return rstd::move(vec);
 }
 
 } // namespace alloc::string

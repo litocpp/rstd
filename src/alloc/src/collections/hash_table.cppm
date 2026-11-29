@@ -248,7 +248,7 @@ export namespace alloc::collections
 // insertion hashes; mutable access must preserve identity. Structural changes invalidate
 // borrowed references, iterators and entry handles. Callbacks must not mutate this table.
 template<typename T, typename A = ::alloc::Global>
-class HashTable {
+class [[safety::owner]] HashTable {
     RawTable<T, A> table_;
 
 public:

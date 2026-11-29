@@ -811,11 +811,10 @@ public:
     }
 
     using IntoIter = BTreeMapIntoIter<K, V>;
-    [[safety::consumes]]
     auto into_iter() && -> IntoIter {
         auto entries = Vec<Entry>::with_capacity(length);
-        auto owner   = rstd::move(*this);
-        if (owner.root.is_some()) drain_node(rstd::move(*owner.root.take()), entries);
+        if (root.is_some()) drain_node(rstd::move(*root.take()), entries);
+        length = usize();
         return IntoIter(rstd::move(entries));
     }
 };

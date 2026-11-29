@@ -1089,10 +1089,7 @@ public:
         return rstd::iter::from_slice_mut(deref_mut());
     }
     /// Consumes the vector, returning an iterator over owned `T`.
-    [[safety::consumes]]
-    auto into_iter() && -> VecIntoIter<T, A> {
-        return VecIntoIter<T, A>(rstd::move(*this));
-    }
+    auto into_iter() && -> VecIntoIter<T, A> { return VecIntoIter<T, A>(rstd::move(*this)); }
 };
 
 // Hot members instantiate at their call sites despite these shared instantiations.

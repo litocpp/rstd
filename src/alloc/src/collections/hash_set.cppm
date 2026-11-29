@@ -38,7 +38,7 @@ export template<typename K,
                 typename S  = rstd::hash::RandomState,
                 typename Eq = DefaultHashEqual<K>,
                 typename A  = ::alloc::Global>
-class HashSet {
+class [[safety::owner]] HashSet {
     template<typename, typename, typename, typename>
     friend class HashSet;
     HashMap<K, rstd::empty, S, Eq, A> map;
