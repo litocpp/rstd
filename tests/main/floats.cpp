@@ -170,6 +170,10 @@ void check_float_math_values() {
     constexpr double tolerance = sizeof(typename T::primitive_type) == 4 ? 1e-6 : 1e-14;
     EXPECT_NEAR(T(0.5).acos().to_primitive(), 1.0471975511965977, tolerance);
     EXPECT_NEAR(T(-8).cbrt().to_primitive(), -2.0, tolerance);
+    EXPECT_EQ(T(3).hypot(T(-4)), T(5));
+    EXPECT_TRUE(T::MAX.hypot(T(0)).is_finite());
+    EXPECT_EQ(T::MIN_POSITIVE.hypot(T(0)), T::MIN_POSITIVE);
+    EXPECT_EQ(T::INFINITY_.hypot(T::NAN_), T::INFINITY_);
     EXPECT_NEAR(T(1).sinh().to_primitive(), 1.1752011936438014, tolerance);
     EXPECT_NEAR(T(1).cosh().to_primitive(), 1.5430806348152437, tolerance);
     EXPECT_NEAR(T(1).tanh().to_primitive(), 0.7615941559557649, tolerance);

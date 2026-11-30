@@ -1391,6 +1391,14 @@ public:
     }
 
     [[nodiscard]]
+    constexpr auto hypot(Self other) const noexcept -> Self {
+        if constexpr (sizeof(Primitive) == 4)
+            return Self(__builtin_hypotf(value_, other.value_));
+        else
+            return Self(__builtin_hypot(value_, other.value_));
+    }
+
+    [[nodiscard]]
     constexpr auto sin() const noexcept -> Self {
         if constexpr (sizeof(Primitive) == 4) {
             return Self(__builtin_sinf(value_));
