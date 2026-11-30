@@ -8,23 +8,10 @@ authors.workspace = true
 name = "rstd-nostd"
 module = "rstd.nostd"
 archive = "rstd.nostd"
-sources = ["new.cpp"]
-when = [
-  { condition = "!feature.panic-unwind", source-groups = ["fallback-cxa"] },
-  { condition = "feature.panic-unwind", source-groups = ["unwind-cxa"] },
-]
-
-[source-groups.fallback-cxa]
-sources = ["cxa.cpp"]
-
-[source-groups.unwind-cxa]
-sources = ["cxa_unwind.cpp"]
-
-[features.panic-unwind]
-default = false
+sources = ["cxa.cpp", "new.cpp"]
 
 [[when]]
-condition = 'target.os == "linux" && feature.panic-unwind'
+condition = 'target.os == "linux" && build.exceptions'
 
 [when.usage]
 system-libraries = ["c++abi", "unwind"]

@@ -17,3 +17,9 @@ rstd-runtime = { workspace = true }
 
 [features.panic-unwind]
 default = false
+
+[[when]]
+condition = "feature.panic-unwind && !build.compiler-extension"
+
+[when.usage]
+exceptions = true
