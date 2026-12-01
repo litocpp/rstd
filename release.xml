@@ -1,3 +1,17 @@
+<release version="0.1.17" date="2026-12-01">
+  <description>
+    <ul>
+      <li>Annotate borrows and ownership for Lito safety checks.</li>
+      <li>Add panic hooks.</li>
+      <li>Add opt-in panic unwinding.</li>
+      <li>Support C++ exceptions in rstd-nostd independently of the panic strategy.</li>
+      <li>Add f32::hypot and f64::hypot.</li>
+      <li>Use std::format in Enum and derive macros.</li>
+      <li>Fix ChildPipe I/O lookup on Windows.</li>
+      <li>Fix OsStr and Path borrow lifetimes.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.16" date="2026-11-25">
   <description>
     <ul>
