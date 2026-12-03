@@ -63,6 +63,9 @@ ColumnLimit: 100
 
 BreakAfterAttributes: Always
 
+WhitespaceSensitiveMacros:
+  - RSTD_ENUM
+
 ---
 Language: Cpp
 
