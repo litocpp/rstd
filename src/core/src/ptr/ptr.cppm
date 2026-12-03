@@ -30,6 +30,17 @@ struct ptr;
 export template<typename T>
 struct mut_ptr;
 
+namespace slice_
+{
+
+export template<typename Index>
+concept RangeIndex =
+    mtp::same_as<Index, iter::Range<usize>> || mtp::same_as<Index, iter::RangeFrom<usize>> ||
+    mtp::same_as<Index, iter::RangeTo<usize>> || mtp::same_as<Index, iter::RangeInclusive<usize>> ||
+    mtp::same_as<Index, iter::RangeToInclusive<usize>> || mtp::same_as<Index, iter::RangeFull>;
+
+} // namespace slice_
+
 namespace ptr_detail
 {
 
@@ -256,8 +267,9 @@ public:
         return self().element_at(i);
     }
 
-    /// Borrows the half-open range, panicking if its bounds are invalid.
-    constexpr auto operator[](iter::Range<usize> indices) const noexcept -> Self
+    /// Borrows the indexed range, panicking if its bounds are invalid.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto operator[](Index indices) const noexcept -> Self
         requires mtp::DSTArray<T>;
 
     constexpr auto len() const noexcept -> usize
@@ -290,13 +302,15 @@ public:
     /// Borrows count elements starting at start, or returns None if out of bounds.
     constexpr auto get(usize start, usize count) const noexcept -> Option<ref<T>>
         requires mtp::DSTArray<T>;
-    constexpr auto get(iter::Range<usize> indices) const noexcept -> Option<ref<T>>
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get(Index indices) const noexcept -> Option<ref<T>>
         requires mtp::DSTArray<T>;
     constexpr auto get_mut(usize index) const noexcept -> Option<mut_ref<element_type>>
         requires Mutable && mtp::DSTArray<T>;
     constexpr auto get_mut(usize start, usize count) const noexcept -> Option<mut_ref<T>>
         requires Mutable && mtp::DSTArray<T>;
-    constexpr auto get_mut(iter::Range<usize> indices) const noexcept -> Option<mut_ref<T>>
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get_mut(Index indices) const noexcept -> Option<mut_ref<T>>
         requires Mutable && mtp::DSTArray<T>;
 
     /// The index must be less than len().
@@ -323,6 +337,14 @@ public:
         [[unsafe]] { return ref<T>::from_raw_parts(offset_ptr(start).as_raw_ptr(), count); }
     }
 
+    /// Requires an in-bounds range. Half-open bounds satisfy start <= end <= len().
+    /// Inclusive bounds satisfy end < len() and start <= end + 1.
+    /// Missing bounds default to zero or len(). Out-of-bounds ranges cause undefined behavior.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked(Index indices) const noexcept -> ref<T>
+        requires mtp::DSTArray<T>;
+
     /// Requires start <= len() and count <= len() - start.
     [[unsafe]]
     constexpr auto get_unchecked_mut(usize start, usize count) const noexcept -> mut_ref<T>
@@ -330,6 +352,12 @@ public:
     {
         [[unsafe]] { return mut_ref<T>::from_raw_parts(offset_ptr(start).as_raw_ptr(), count); }
     }
+
+    /// Borrows a mutable subrange with the same bounds preconditions as get_unchecked.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked_mut(Index indices) const noexcept -> mut_ref<T>
+        requires Mutable && mtp::DSTArray<T>;
 
     // Endpoints borrow the backing storage, not the view object; empty views return None.
     constexpr auto first() const noexcept -> Option<ref<element_type>>

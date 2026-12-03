@@ -5,6 +5,7 @@ export import :vec;
 export import rstd.core;
 
 using ::alloc::vec::Vec;
+using rstd::slice_::RangeIndex;
 
 namespace ffi = rstd::ffi;
 using namespace rstd::prelude;
@@ -87,6 +88,45 @@ public:
 
     constexpr auto as_mut_str() & noexcept [[clang::lifetimebound]] -> mut_ref<str> {
         [[unsafe]] { return rstd::str_::from_utf8_unchecked_mut(vec.as_mut_slice().as_mut_ref()); }
+    }
+
+    /// Borrows a substring, panicking on invalid byte or UTF-8 bounds.
+    template<RangeIndex Index = Range<usize>>
+    auto operator[](Index indices) const& [[clang::lifetimebound]] -> ref<str> {
+        return as_str()[indices];
+    }
+
+    template<RangeIndex Index = Range<usize>>
+    [[safety::not_invalidating]]
+    constexpr auto operator[](Index indices) & [[clang::lifetimebound]] -> mut_ref<str> {
+        return as_mut_str()[indices];
+    }
+
+    template<RangeIndex Index = Range<usize>>
+    auto get(Index indices) const& noexcept [[clang::lifetimebound]] -> Option<ref<str>> {
+        return as_str().get(indices);
+    }
+
+    template<RangeIndex Index = Range<usize>>
+    [[safety::not_invalidating]]
+    constexpr auto get_mut(Index indices) & noexcept [[clang::lifetimebound]]
+    -> Option<mut_ref<str>> {
+        return as_mut_str().get_mut(indices);
+    }
+
+    /// Requires an in-bounds byte range with both half-open endpoints on UTF-8 boundaries.
+    template<RangeIndex Index = Range<usize>>
+    [[unsafe]]
+    auto get_unchecked(Index indices) const& noexcept [[clang::lifetimebound]] -> ref<str> {
+        [[unsafe]] { return as_str().get_unchecked(indices); }
+    }
+
+    /// Borrows a mutable substring with the same preconditions as get_unchecked.
+    template<RangeIndex Index = Range<usize>>
+    [[unsafe]] [[safety::not_invalidating]]
+    constexpr auto get_unchecked_mut(Index indices) & noexcept [[clang::lifetimebound]]
+    -> mut_ref<str> {
+        [[unsafe]] { return as_mut_str().get_unchecked_mut(indices); }
     }
 
     /// Returns the byte length of this string.

@@ -156,6 +156,31 @@ TEST(String, DerefSharesStrQueriesWithoutChangingStorage) {
     EXPECT_EQ(text, "  left::右  "_str);
 }
 
+TEST(String, RangeIndexingBorrowsUtf8Substrings) {
+    auto        text      = String::make("AéZ"_str);
+    auto        data      = text.data();
+    const auto& immutable = text;
+
+    auto prefix = text[RangeToInclusive { 0_usize }];
+    static_assert(rstd::mtp::same_as<decltype(prefix), mut_ref<str>>);
+    auto middle = immutable[range(1_usize, 3_usize)];
+    static_assert(rstd::mtp::same_as<decltype(middle), ref<str>>);
+    prefix.make_ascii_lowercase();
+    EXPECT_EQ(middle, "é"_str);
+    EXPECT_EQ(immutable.get(RangeFrom { 1_usize }).unwrap(), "éZ"_str);
+    EXPECT_TRUE(immutable.get(RangeFrom { 2_usize }).is_none());
+    EXPECT_TRUE(text.get_mut(RangeToInclusive { 1_usize }).is_none());
+    auto tail = text.get_mut(RangeFrom { 3_usize }).unwrap();
+    EXPECT_EQ(tail.as_ref(), "Z"_str);
+
+    [[unsafe]] {
+        EXPECT_EQ(immutable.get_unchecked(RangeInclusive { 1_usize, 2_usize }), "é"_str);
+        text.get_unchecked_mut(RangeFrom { 3_usize }).make_ascii_lowercase();
+    }
+    EXPECT_EQ(text.data(), data);
+    EXPECT_EQ(text.as_str(), "aéz"_str);
+}
+
 TEST(String, BorrowedComparisonUsesAllBytes) {
     auto text = String::make("alpha"_str);
 

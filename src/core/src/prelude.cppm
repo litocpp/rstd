@@ -74,5 +74,10 @@ using rstd::iter::ExactSizeIterator;
 using rstd::iter::FusedIterator;
 using rstd::iter::TrustedLen;
 using rstd::iter::Range;
+using rstd::iter::RangeFrom;
+using rstd::iter::RangeFull;
+using rstd::iter::RangeInclusive;
+using rstd::iter::RangeTo;
+using rstd::iter::RangeToInclusive;
 using rstd::iter::range;
 } // namespace rstd::prelude

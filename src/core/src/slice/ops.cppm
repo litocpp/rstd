@@ -1,6 +1,7 @@
 export module rstd.core:slice.ops;
 import :iter.range;
 import :num.types;
+export import :slice.index;
 export import :slice;
 export import :clone;
 export import :marker;
@@ -12,12 +13,17 @@ namespace rstd
 {
 
 template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::operator[](iter::Range<usize> indices) const noexcept
-    -> Self
+template<slice_::RangeIndex Index>
+constexpr auto ref_base<Self, T, Mutable>::operator[](Index indices) const noexcept -> Self
     requires mtp::DSTArray<T>
 {
-    if (indices.start > indices.fin) ptr_detail::panic_slice_index();
-    return subslice(indices.start, indices.fin - indices.start);
+    if constexpr (mtp::same_as<Index, iter::RangeFull>) {
+        return self();
+    } else {
+        auto bounds = slice_::try_range(indices, len());
+        if (bounds.is_none()) ptr_detail::panic_slice_index();
+        return subslice(bounds->start, bounds->fin - bounds->start);
+    }
 }
 
 template<typename Self, typename T, bool Mutable>
@@ -39,12 +45,13 @@ constexpr auto ref_base<Self, T, Mutable>::get(usize start, usize count) const n
 }
 
 template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::get(iter::Range<usize> indices) const noexcept
-    -> Option<ref<T>>
+template<slice_::RangeIndex Index>
+constexpr auto ref_base<Self, T, Mutable>::get(Index indices) const noexcept -> Option<ref<T>>
     requires mtp::DSTArray<T>
 {
-    if (indices.start > indices.fin) return None();
-    return get(indices.start, indices.fin - indices.start);
+    auto bounds = slice_::try_range(indices, len());
+    if (bounds.is_none()) return None();
+    [[unsafe]] { return Some(get_unchecked(bounds->start, bounds->fin - bounds->start)); }
 }
 
 template<typename Self, typename T, bool Mutable>
@@ -66,12 +73,37 @@ constexpr auto ref_base<Self, T, Mutable>::get_mut(usize start, usize count) con
 }
 
 template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::get_mut(iter::Range<usize> indices) const noexcept
+template<slice_::RangeIndex Index>
+constexpr auto ref_base<Self, T, Mutable>::get_mut(Index indices) const noexcept
     -> Option<mut_ref<T>>
     requires Mutable && mtp::DSTArray<T>
 {
-    if (indices.start > indices.fin) return None();
-    return get_mut(indices.start, indices.fin - indices.start);
+    auto bounds = slice_::try_range(indices, len());
+    if (bounds.is_none()) return None();
+    [[unsafe]] { return Some(get_unchecked_mut(bounds->start, bounds->fin - bounds->start)); }
+}
+
+template<typename Self, typename T, bool Mutable>
+template<slice_::RangeIndex Index>
+constexpr auto ref_base<Self, T, Mutable>::get_unchecked(Index indices) const noexcept -> ref<T>
+    requires mtp::DSTArray<T>
+{
+    [[unsafe]] {
+        auto bounds = slice_::try_range(indices, len()).unwrap_unchecked();
+        return get_unchecked(bounds.start, bounds.fin.wrapping_sub(bounds.start));
+    }
+}
+
+template<typename Self, typename T, bool Mutable>
+template<slice_::RangeIndex Index>
+constexpr auto ref_base<Self, T, Mutable>::get_unchecked_mut(Index indices) const noexcept
+    -> mut_ref<T>
+    requires Mutable && mtp::DSTArray<T>
+{
+    [[unsafe]] {
+        auto bounds = slice_::try_range(indices, len()).unwrap_unchecked();
+        return get_unchecked_mut(bounds.start, bounds.fin.wrapping_sub(bounds.start));
+    }
 }
 
 template<typename Self, typename T, bool Mutable>

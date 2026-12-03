@@ -109,6 +109,7 @@ target_sources(
          src/num/integer.cppm
          src/num/floating_parse.cppm
          src/slice/mod.cppm
+         src/slice/index.cppm
          src/slice/ops.cppm
          src/slice/iter.cppm
          src/str/mod.cppm

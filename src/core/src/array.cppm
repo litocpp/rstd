@@ -249,6 +249,17 @@ public:
         return at(index);
     }
 
+    /// Borrows a subrange of the array, panicking if the range is out of bounds.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto operator[](Index indices) const& noexcept [[clang::lifetimebound]] -> slice<T> {
+        return as_slice()[indices];
+    }
+
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto operator[](Index indices) & noexcept [[clang::lifetimebound]] -> mut_ref<T[]> {
+        return as_mut_slice()[indices];
+    }
+
     constexpr auto get(usize index) const noexcept [[clang::lifetimebound]] -> Option<ref<T>> {
         if (index.to_primitive() >= N) return None();
         [[unsafe]] { return Some(as_ptr().add(index).as_ref()); }
@@ -257,6 +268,33 @@ public:
     constexpr auto get_mut(usize index) noexcept [[clang::lifetimebound]] -> Option<mut_ref<T>> {
         if (index.to_primitive() >= N) return None();
         [[unsafe]] { return Some(as_mut_ptr().add(index).as_mut_ref()); }
+    }
+
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get(Index indices) const& noexcept [[clang::lifetimebound]] -> Option<slice<T>> {
+        return as_slice().get(indices);
+    }
+
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get_mut(Index indices) & noexcept [[clang::lifetimebound]]
+    -> Option<mut_ref<T[]>> {
+        return as_mut_slice().get_mut(indices);
+    }
+
+    /// Requires an in-bounds range, with the same preconditions as slice::get_unchecked.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked(Index indices) const& noexcept [[clang::lifetimebound]]
+    -> slice<T> {
+        [[unsafe]] { return as_slice().get_unchecked(indices); }
+    }
+
+    /// Borrows a mutable subrange with the same preconditions as get_unchecked.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked_mut(Index indices) & noexcept [[clang::lifetimebound]]
+    -> mut_ref<T[]> {
+        [[unsafe]] { return as_mut_slice().get_unchecked_mut(indices); }
     }
 
     constexpr auto first() const noexcept [[clang::lifetimebound]] -> Option<ref<T>> {

@@ -15,6 +15,7 @@ using ::alloc::boxed::Box;
 using rstd::alloc::Allocator;
 using rstd::alloc::Layout;
 using rstd::ptr_::non_null::NonNull;
+using rstd::slice_::RangeIndex;
 
 using namespace rstd::prelude;
 
@@ -901,6 +902,46 @@ public:
     [[clang::exclude_from_explicit_instantiation]]
     constexpr decltype(auto) operator[](usize index) const [[clang::lifetimebound]] {
         return at(index);
+    }
+
+    /// Borrows a subrange of initialized elements, panicking if the range is out of bounds.
+    template<RangeIndex Index = Range<usize>>
+    constexpr auto operator[](Index indices) const& noexcept [[clang::lifetimebound]] -> slice<T> {
+        return as_slice()[indices];
+    }
+
+    template<RangeIndex Index = Range<usize>>
+    [[safety::not_invalidating]]
+    constexpr auto operator[](Index indices) & noexcept [[clang::lifetimebound]] -> mut_ref<T[]> {
+        return deref_mut()[indices];
+    }
+
+    template<RangeIndex Index = Range<usize>>
+    constexpr auto get(Index indices) const& noexcept [[clang::lifetimebound]] -> Option<slice<T>> {
+        return as_slice().get(indices);
+    }
+
+    template<RangeIndex Index = Range<usize>>
+    [[safety::not_invalidating]]
+    constexpr auto get_mut(Index indices) & noexcept [[clang::lifetimebound]]
+    -> Option<mut_ref<T[]>> {
+        return deref_mut().get_mut(indices);
+    }
+
+    /// The range must be within the initialized elements.
+    template<RangeIndex Index = Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked(Index indices) const& noexcept [[clang::lifetimebound]]
+    -> slice<T> {
+        [[unsafe]] { return as_slice().get_unchecked(indices); }
+    }
+
+    /// The range must be within the initialized elements.
+    template<RangeIndex Index = Range<usize>>
+    [[unsafe]] [[safety::not_invalidating]]
+    constexpr auto get_unchecked_mut(Index indices) & noexcept [[clang::lifetimebound]]
+    -> mut_ref<T[]> {
+        [[unsafe]] { return deref_mut().get_unchecked_mut(indices); }
     }
 
     /// Returns the number of elements in the vector.

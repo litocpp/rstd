@@ -71,6 +71,9 @@ public:
     constexpr auto operator[](usize index) const noexcept -> u8 {
         [[unsafe]] { return u8::from_byte(p[index.to_primitive()]); }
     }
+    /// Borrows a UTF-8 substring by byte range, panicking on invalid bounds.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto operator[](Index indices) const -> Self;
 
     constexpr auto begin() const -> ptr<u8> { return ptr<u8>::from_raw_parts(p); }
     constexpr auto end() const -> ptr<u8> {
@@ -138,6 +141,14 @@ public:
     constexpr auto find(ref<str> pattern) const noexcept -> Option<usize>;
     constexpr auto rfind(ref<str> pattern) const noexcept -> Option<usize>;
     constexpr auto get(usize start, usize end) const noexcept -> Option<ref<str>>;
+    /// Returns None if the byte range is out of bounds or splits a UTF-8 code point.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get(Index indices) const noexcept -> Option<Self>;
+    /// Requires an in-bounds byte range with both half-open endpoints on UTF-8 boundaries.
+    /// For inclusive ranges, the checked boundary is one past the inclusive end.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked(Index indices) const noexcept -> Self;
     constexpr auto strip_prefix(ref<str> pattern) const noexcept -> Option<ref<str>>;
     constexpr auto strip_suffix(ref<str> pattern) const noexcept -> Option<ref<str>>;
     constexpr auto split_once(ref<str> pattern) const noexcept -> Option<tuple<ref<str>, ref<str>>>;
@@ -200,6 +211,8 @@ public:
     constexpr auto is_empty() const noexcept -> bool { return length_ == usize(); }
     constexpr auto data() const noexcept -> byte const* { return p_; }
     constexpr auto operator[](usize index) const noexcept -> u8 { return as_ref()[index]; }
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto operator[](Index indices) const -> Self;
 
     constexpr auto begin() const noexcept -> ptr<u8> { return ptr<u8>::from_raw_parts(p_); }
     constexpr auto end() const noexcept -> ptr<u8> {
@@ -242,6 +255,18 @@ public:
     constexpr auto find(ref<str> pattern) const noexcept -> Option<usize>;
     constexpr auto rfind(ref<str> pattern) const noexcept -> Option<usize>;
     constexpr auto get(usize start, usize end) const noexcept -> Option<ref<str>>;
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get(Index indices) const noexcept -> Option<ref<str>>;
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    constexpr auto get_mut(Index indices) const noexcept -> Option<Self>;
+    /// Requires an in-bounds byte range with both half-open endpoints on UTF-8 boundaries.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked(Index indices) const noexcept -> ref<str>;
+    /// Borrows a mutable substring with the same preconditions as get_unchecked.
+    template<slice_::RangeIndex Index = iter::Range<usize>>
+    [[unsafe]]
+    constexpr auto get_unchecked_mut(Index indices) const noexcept -> Self;
     constexpr auto strip_prefix(ref<str> pattern) const noexcept -> Option<ref<str>>;
     constexpr auto strip_suffix(ref<str> pattern) const noexcept -> Option<ref<str>>;
     constexpr auto split_once(ref<str> pattern) const noexcept -> Option<tuple<ref<str>, ref<str>>>;

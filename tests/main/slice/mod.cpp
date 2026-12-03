@@ -252,6 +252,9 @@ TEST(Slice, IndexesWithHalfOpenRanges) {
     ASSERT_EQ(readable.len(), 2_usize);
     EXPECT_EQ(readable[0_usize], 7);
     EXPECT_EQ(values.get(indices).unwrap()[1_usize], 8);
+    auto braced = values[{ 1_usize, 3_usize }];
+    EXPECT_EQ(braced[0_usize], 7);
+    EXPECT_EQ(values.get({})->get(), 1);
     EXPECT_TRUE(values[range(4_usize, 4_usize)].is_empty());
     EXPECT_TRUE(slice<int> {}.get(range(0_usize, 0_usize)).unwrap().is_empty());
 
@@ -261,6 +264,68 @@ TEST(Slice, IndexesWithHalfOpenRanges) {
     EXPECT_TRUE(values.get_mut(out_of_bounds).is_none());
     EXPECT_DEATH((void)values[reversed], "slice index out of bounds");
     EXPECT_DEATH((void)values[out_of_bounds], "slice index out of bounds");
+}
+
+TEST(Slice, IndexesWithOpenInclusiveAndFullRanges) {
+    int  storage[] = { 1, 2, 3, 4 };
+    auto values    = mut_ref<int[]>::from_array(storage);
+    auto read      = values.as_ref();
+
+    auto tail = values[RangeFrom { 2_usize }];
+    EXPECT_EQ(tail.len(), 2_usize);
+    tail[0_usize] = 7;
+    EXPECT_EQ(read.get(RangeFrom { 2_usize }).unwrap()[0_usize], 7);
+
+    auto head = read[RangeTo { 2_usize }];
+    EXPECT_EQ(head.len(), 2_usize);
+    values.get_mut(RangeTo { 2_usize }).unwrap()[1_usize] = 8;
+    EXPECT_EQ(head[1_usize], 8);
+
+    auto inclusive_head = RangeToInclusive { 1_usize };
+    ASSERT_EQ(read[inclusive_head].len(), 2_usize);
+    values.get_mut(inclusive_head).unwrap()[1_usize] = 5;
+    EXPECT_EQ(read.get(inclusive_head).unwrap()[1_usize], 5);
+    EXPECT_EQ(read[RangeToInclusive { 0_usize }].len(), 1_usize);
+    EXPECT_EQ(read[RangeToInclusive { 3_usize }].len(), read.len());
+
+    auto inclusive = RangeInclusive { 1_usize, 3_usize };
+    ASSERT_EQ(read[inclusive].len(), 3_usize);
+    values.get_mut(inclusive).unwrap()[2_usize] = 9;
+    EXPECT_EQ(read.get(inclusive).unwrap()[2_usize], 9);
+
+    values[RangeFull {}][0_usize] = 6;
+    EXPECT_EQ(read.get(RangeFull {}).unwrap().as_raw_ptr(), storage);
+    EXPECT_EQ(values.get_mut(RangeFull {}).unwrap().len(), values.len());
+    EXPECT_EQ(storage[0], 6);
+}
+
+TEST(Slice, ChecksOpenAndInclusiveRangeBounds) {
+    int  storage[] = { 1, 2, 3, 4 };
+    auto values    = mut_ref<int[]>::from_array(storage);
+    auto read      = values.as_ref();
+
+    auto tail = read.get(RangeFrom { 4_usize }).unwrap();
+    EXPECT_TRUE(tail.is_empty());
+    EXPECT_EQ(tail[RangeFull {}].as_raw_ptr(), storage + 4);
+    EXPECT_TRUE(read[RangeTo { 0_usize }].is_empty());
+    auto empty_inclusive = RangeInclusive { 4_usize, 3_usize };
+    EXPECT_TRUE(read[empty_inclusive].is_empty());
+    EXPECT_TRUE(values.get_mut(RangeInclusive { 4_usize, 3_usize }).unwrap().is_empty());
+    EXPECT_TRUE(slice<int> {}.get(RangeFull {}).unwrap().is_empty());
+
+    EXPECT_TRUE(read.get(RangeFrom { 5_usize }).is_none());
+    EXPECT_TRUE(values.get_mut(RangeTo { 5_usize }).is_none());
+    EXPECT_TRUE(read.get(RangeInclusive { 3_usize, 1_usize }).is_none());
+    EXPECT_TRUE(read.get(RangeInclusive { 4_usize, 4_usize }).is_none());
+    EXPECT_TRUE(values.get_mut(RangeInclusive { 0_usize, usize::MAX }).is_none());
+    auto invalid = RangeInclusive { 0_usize, usize::MAX };
+    EXPECT_DEATH((void)read[invalid], "slice index out of bounds");
+
+    auto invalid_head = RangeToInclusive { read.len() };
+    EXPECT_TRUE(read.get(invalid_head).is_none());
+    EXPECT_TRUE(values.get_mut(RangeToInclusive { usize::MAX }).is_none());
+    EXPECT_TRUE(slice<int> {}.get(RangeToInclusive { 0_usize }).is_none());
+    EXPECT_DEATH((void)read[invalid_head], "slice index out of bounds");
 }
 
 TEST(Slice, UncheckedAccessPreservesByteStorage) {
@@ -280,6 +345,35 @@ TEST(Slice, UncheckedAccessPreservesByteStorage) {
     }
     EXPECT_EQ(storage[0], rstd::byte { 4 });
     EXPECT_EQ(storage[1], rstd::byte { 5 });
+}
+
+TEST(Slice, UncheckedRangeAccess) {
+    int  storage[] = { 1, 2, 3, 4 };
+    auto values    = mut_ref<int[]>::from_array(storage);
+    auto read      = values.as_ref();
+
+    [[unsafe]] {
+        auto middle = values.get_unchecked_mut(range(1_usize, 3_usize));
+        ASSERT_EQ(middle.len(), 2_usize);
+        middle[0_usize] = 7;
+        EXPECT_EQ(read.get_unchecked(range(1_usize, 3_usize))[0_usize], 7);
+        EXPECT_EQ(read.get_unchecked(RangeFrom { 2_usize }).as_raw_ptr(), storage + 2);
+        EXPECT_EQ(read.get_unchecked(RangeTo { 2_usize }).len(), 2_usize);
+        EXPECT_EQ(read.get_unchecked(RangeInclusive { 1_usize, 3_usize }).len(), 3_usize);
+
+        auto head = values.get_unchecked_mut(RangeToInclusive { 1_usize });
+        ASSERT_EQ(head.len(), 2_usize);
+        head[0_usize] = 9;
+        EXPECT_EQ(read.get_unchecked(RangeFull {})[0_usize], 9);
+
+        auto tail = read.get_unchecked(RangeFrom { 4_usize });
+        EXPECT_TRUE(tail.is_empty());
+        EXPECT_EQ(tail.as_raw_ptr(), storage + 4);
+        auto empty = values.get_unchecked_mut(RangeInclusive { 4_usize, 3_usize });
+        EXPECT_TRUE(empty.is_empty());
+        EXPECT_EQ(empty.as_raw_ptr(), storage + 4);
+        EXPECT_TRUE(slice<int> {}.get_unchecked(RangeFull {}).is_empty());
+    }
 }
 
 TEST(Slice, U8ViewReadsAndWritesByteStorageByValue) {

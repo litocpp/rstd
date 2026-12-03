@@ -58,6 +58,13 @@ static_assert([] {
            empty.last_mut().is_none();
 }());
 
+static_assert([] {
+    auto values                                = array<int, 3> { 1, 2, 3 };
+    values[range(usize(1), usize(3))][usize()] = 7;
+    const auto& readonly                       = values;
+    return readonly.get(RangeToInclusive { usize(1) }).unwrap()[usize(1)] == 7;
+}());
+
 TEST(Array, OwnsAndBorrowsFixedStorage) {
     auto values = rstd::array<int, 3> { 2, 3, 5 };
 
@@ -97,6 +104,10 @@ TEST(Array, EmptyArrayDoesNotConstructElementStorage) {
     EXPECT_TRUE(values.is_empty());
     EXPECT_EQ(values.data(), nullptr);
     EXPECT_EQ(values.as_slice().len(), usize());
+    EXPECT_TRUE(values[RangeFull {}].is_empty());
+    EXPECT_TRUE(values.get(RangeFrom { usize() }).unwrap().is_empty());
+    EXPECT_TRUE(values.get(RangeToInclusive { usize() }).is_none());
+    [[unsafe]] { EXPECT_TRUE(values.get_unchecked_mut(RangeFull {}).is_empty()); }
     EXPECT_TRUE(values.first().is_none());
     EXPECT_TRUE(values.last().is_none());
     EXPECT_TRUE(values.first_mut().is_none());
@@ -106,6 +117,27 @@ TEST(Array, EmptyArrayDoesNotConstructElementStorage) {
         return 1;
     });
     EXPECT_TRUE(mapped.is_empty());
+}
+
+TEST(Array, RangeIndexingBorrowsFixedStorage) {
+    auto        values   = array<u8, 3> { u8(1), u8(2), u8(3) };
+    const auto& readonly = values;
+    auto        tail     = values[RangeFrom { usize(1) }];
+    auto        head     = readonly[RangeToInclusive { usize(1) }];
+    static_assert(rstd::mtp::same_as<decltype(tail), mut_ref<u8[]>>);
+    static_assert(rstd::mtp::same_as<decltype(head), slice<u8>>);
+
+    tail[usize()] = u8(7);
+    EXPECT_EQ(head[usize(1)], u8(7));
+    EXPECT_EQ(tail.as_raw_ptr(), values.data() + 1);
+    values.get_mut(RangeInclusive { usize(2), usize(2) }).unwrap()[usize()] = u8(8);
+    EXPECT_TRUE(readonly.get(RangeTo { usize(4) }).is_none());
+    [[unsafe]] {
+        values.get_unchecked_mut(RangeTo { usize(1) })[usize()] = u8(9);
+        EXPECT_EQ(readonly.get_unchecked(RangeFull {})[usize()], u8(9));
+    }
+    EXPECT_EQ(values.data()[0], rstd::byte { 9 });
+    EXPECT_EQ(values.data()[2], rstd::byte { 8 });
 }
 
 TEST(Array, IteratesByBorrowAndByValue) {
@@ -216,6 +248,14 @@ TEST(Array, UninitSlotsUseAlignedByteOffsetsAndBorrowedIteration) {
     const auto& immutable = slots;
     EXPECT_EQ(immutable.get<2>().assume_init_ref().value, 12);
     EXPECT_EQ(immutable.each_ref()[usize(1)]->assume_init_ref().value, 11);
+    auto tail = slots[RangeFrom { usize(1) }];
+    EXPECT_EQ(tail.as_byte_ptr(), base + sizeof(ArraySlotValue));
+    EXPECT_EQ(tail[usize()].assume_init_ref().value, 11);
+    [[unsafe]] {
+        auto end = slots.get_unchecked_mut(RangeFrom { slots.len() });
+        EXPECT_TRUE(end.is_empty());
+        EXPECT_EQ(end.as_byte_ptr(), base + 3 * sizeof(ArraySlotValue));
+    }
     auto halves = rstd::slice_::split_at_mut(slots.as_mut_slice(), usize(1));
     EXPECT_EQ(halves.get<1>()[usize()].assume_init_ref().value, 11);
     auto iter = slots.iter_mut();

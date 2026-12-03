@@ -5,7 +5,16 @@ namespace rstd::iter
 {
 export template<num::Integer T>
 struct Range;
-}
+export template<num::Integer T>
+struct RangeFrom;
+export template<num::Integer T>
+struct RangeTo;
+export template<num::Integer T>
+struct RangeToInclusive;
+export template<num::Integer T>
+struct RangeInclusive;
+export struct RangeFull;
+} // namespace rstd::iter
 
 namespace rstd::result
 {

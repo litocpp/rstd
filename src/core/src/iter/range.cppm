@@ -7,6 +7,34 @@ export import :iter.traits;
 namespace rstd::iter
 {
 
+/// Range beginning at start, analogous to Rust's `start..`.
+export template<num::Integer T>
+struct RangeFrom {
+    T start;
+};
+
+/// Range below fin, analogous to Rust's `..end`.
+export template<num::Integer T>
+struct RangeTo {
+    T fin;
+};
+
+/// Range through fin, analogous to Rust's `..=end`.
+export template<num::Integer T>
+struct RangeToInclusive {
+    T fin;
+};
+
+/// Inclusive range `[start, end]`, analogous to Rust's `start..=end`.
+export template<num::Integer T>
+struct RangeInclusive {
+    T start;
+    T fin;
+};
+
+/// The entire range, analogous to Rust's `..`.
+export struct RangeFull {};
+
 /// Half-open integer range `[start, end)`, analogous to Rust's `start..end`.
 export template<num::Integer T>
 struct Range : DefaultInClass<Range<T>, Iterator> {

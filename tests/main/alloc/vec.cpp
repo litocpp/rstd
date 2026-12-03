@@ -61,6 +61,33 @@ TEST(Vec, ByteEndpointsPreserveProxyStorage) {
     EXPECT_EQ(values.len(), 2_usize);
 }
 
+TEST(Vec, RangeIndexingBorrowsInitializedElements) {
+    auto values = Vec<u8>::with_capacity(8_usize);
+    values.push(u8(1));
+    values.push(u8(2));
+    values.push(u8(3));
+    auto        data     = values.data();
+    const auto& readonly = values;
+
+    auto middle = values[range(1_usize, 3_usize)];
+    static_assert(rstd::mtp::same_as<decltype(middle), mut_ref<u8[]>>);
+    auto prefix = readonly[RangeToInclusive { 1_usize }];
+    static_assert(rstd::mtp::same_as<decltype(prefix), slice<u8>>);
+    middle[0_usize] = u8(7);
+    EXPECT_EQ(prefix[1_usize], u8(7));
+    EXPECT_EQ(readonly.get(RangeFrom { 1_usize }).unwrap().as_raw_ptr(), data + 1);
+    EXPECT_TRUE(readonly.get(RangeTo { 4_usize }).is_none());
+    values.get_mut(RangeInclusive { 2_usize, 2_usize }).unwrap()[0_usize] = u8(8);
+
+    [[unsafe]] {
+        auto tail     = values.get_unchecked_mut(RangeFrom { 2_usize });
+        tail[0_usize] = u8(9);
+        EXPECT_EQ(readonly.get_unchecked(RangeFull {})[2_usize], u8(9));
+    }
+    EXPECT_EQ(values.data(), data);
+    EXPECT_EQ(values.len(), 3_usize);
+}
+
 struct VecAllocatorState {
     int  allocations;
     int  deallocations;

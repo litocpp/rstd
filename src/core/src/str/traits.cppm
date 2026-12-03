@@ -1,5 +1,8 @@
 export module rstd.core:str.traits;
+import :iter.range;
 import :num.types;
+import :panicking;
+import :slice.index;
 export import :char_;
 import :error.trait;
 export import :str.str;
@@ -338,6 +341,24 @@ export constexpr auto from_utf8(slice<u8> bytes) noexcept -> Result<ref<str>, Ut
     [[unsafe]] { return Ok(str_::from_utf8_unchecked(bytes)); }
 }
 
+template<slice_::RangeIndex Index>
+constexpr auto index_range(ref<str> value, Index indices) noexcept -> Option<iter::Range<usize>> {
+    auto bounds = slice_::try_range(indices, value.len());
+    if (bounds.is_none() || ! value.is_char_boundary(bounds->start) ||
+        ! value.is_char_boundary(bounds->fin))
+        return None();
+    return bounds;
+}
+
+template<typename View, typename Byte>
+[[unsafe]]
+constexpr auto substring_unchecked(Byte* data, iter::Range<usize> bounds) noexcept -> View {
+    [[unsafe]] {
+        if (bounds.start != usize()) data += bounds.start.to_primitive();
+        return View::from_raw_parts_unchecked(data, bounds.fin.wrapping_sub(bounds.start));
+    }
+}
+
 } // namespace rstd::str_
 
 namespace rstd
@@ -376,12 +397,28 @@ constexpr auto ref<str>::rfind(ref<str> pattern) const noexcept -> Option<usize>
 }
 
 constexpr auto ref<str>::get(usize start, usize end) const noexcept -> Option<ref<str>> {
-    if (start > end || end > length) return None();
-    if (! is_char_boundary(start) || ! is_char_boundary(end)) return None();
+    return get(iter::range(start, end));
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto ref<str>::operator[](Index indices) const -> Self {
+    auto view = get(indices);
+    if (view.is_none()) rstd::panic("string slice range out of bounds or not on a UTF-8 boundary");
+    return view.unwrap();
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto ref<str>::get(Index indices) const noexcept -> Option<Self> {
+    auto bounds = str_::index_range(*this, indices);
+    if (bounds.is_none()) return None();
+    [[unsafe]] { return Some(str_::substring_unchecked<Self>(p, bounds.unwrap_unchecked())); }
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto ref<str>::get_unchecked(Index indices) const noexcept -> Self {
     [[unsafe]] {
-        auto* data = p;
-        if (start != usize()) data += start.to_primitive();
-        return Some(ref<str>::from_raw_parts_unchecked(data, end - start));
+        return str_::substring_unchecked<Self>(
+            p, slice_::try_range(indices, len()).unwrap_unchecked());
     }
 }
 
@@ -423,6 +460,38 @@ constexpr auto mut_ref<str>::rfind(ref<str> pattern) const noexcept -> Option<us
 
 constexpr auto mut_ref<str>::get(usize start, usize end) const noexcept -> Option<ref<str>> {
     return as_ref().get(start, end);
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto mut_ref<str>::operator[](Index indices) const -> Self {
+    auto view = get_mut(indices);
+    if (view.is_none()) rstd::panic("string slice range out of bounds or not on a UTF-8 boundary");
+    return view.unwrap();
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto mut_ref<str>::get(Index indices) const noexcept -> Option<ref<str>> {
+    return as_ref().get(indices);
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto mut_ref<str>::get_mut(Index indices) const noexcept -> Option<Self> {
+    auto bounds = str_::index_range(as_ref(), indices);
+    if (bounds.is_none()) return None();
+    [[unsafe]] { return Some(str_::substring_unchecked<Self>(p_, bounds.unwrap_unchecked())); }
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto mut_ref<str>::get_unchecked(Index indices) const noexcept -> ref<str> {
+    [[unsafe]] { return as_ref().get_unchecked(indices); }
+}
+
+template<slice_::RangeIndex Index>
+constexpr auto mut_ref<str>::get_unchecked_mut(Index indices) const noexcept -> Self {
+    [[unsafe]] {
+        return str_::substring_unchecked<Self>(
+            p_, slice_::try_range(indices, len()).unwrap_unchecked());
+    }
 }
 
 constexpr auto mut_ref<str>::strip_prefix(ref<str> pattern) const noexcept -> Option<ref<str>> {

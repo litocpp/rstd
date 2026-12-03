@@ -43,6 +43,8 @@ static_assert(BYTE_VIEW.len() == usize(3));
 static_assert(BYTE_VIEW[usize(2)] == rstd::u8(0xff));
 static_assert(UTF8_LITERAL.size() == usize(9));
 static_assert(UTF8_LITERAL.is_char_boundary(usize(1)) == false);
+static_assert(UTF8_LITERAL[range(0_usize, 2_usize)] == "é"_str);
+static_assert(UTF8_LITERAL.get(RangeInclusive { 2_usize, 4_usize }).unwrap() == "中"_str);
 static_assert(rstd::mtp::same_as<decltype(UTF8_LITERAL.begin()), rstd::ptr<rstd::u8>>);
 static_assert(mutable_str_ascii_lowercase_is_constexpr());
 static_assert(str_view_methods_are_constexpr());
@@ -163,6 +165,51 @@ TEST(Str, CheckedRangesAndAffixRemovalUseByteOffsets) {
     EXPECT_TRUE(value.strip_prefix("右"_str).is_none());
     EXPECT_EQ(*value.strip_prefix(""_str), value);
     EXPECT_EQ(*value.strip_suffix(""_str), value);
+}
+
+TEST(Str, RangeIndexingUsesUtf8Boundaries) {
+    auto value = UTF8_LITERAL;
+    EXPECT_EQ(value[range(0_usize, 2_usize)], "é"_str);
+    EXPECT_EQ(value[RangeFrom { 5_usize }], "😀"_str);
+    EXPECT_EQ(value[RangeTo { 5_usize }], "é中"_str);
+    EXPECT_EQ(value[RangeToInclusive { 4_usize }], "é中"_str);
+    EXPECT_EQ(value[RangeFull {}].data(), value.data());
+    EXPECT_TRUE(value.get(RangeInclusive { 9_usize, 8_usize }).unwrap().is_empty());
+    EXPECT_TRUE(value.get(RangeFrom { 9_usize }).unwrap().is_empty());
+    EXPECT_TRUE(ref<str> {}.get(RangeFull {}).unwrap().is_empty());
+
+    EXPECT_TRUE(value.get(range(1_usize, 1_usize)).is_none());
+    EXPECT_TRUE(value.get(RangeFrom { 3_usize }).is_none());
+    EXPECT_TRUE(value.get(RangeToInclusive { 0_usize }).is_none());
+    EXPECT_TRUE(value.get(RangeInclusive { 5_usize, 9_usize }).is_none());
+    EXPECT_TRUE(value.get(RangeToInclusive { usize::MAX }).is_none());
+    EXPECT_TRUE(value.get(range(5_usize, 2_usize)).is_none());
+}
+
+TEST(StrDeathTest, RangeIndexingRejectsInvalidUtf8Bounds) {
+    EXPECT_DEATH((void)UTF8_LITERAL[RangeTo { 1_usize }], "UTF-8 boundary");
+    EXPECT_DEATH((void)UTF8_LITERAL[RangeFrom { 10_usize }], "out of bounds");
+}
+
+TEST(Str, MutableRangeIndexingPreservesUtf8) {
+    rstd::byte storage[] {
+        rstd::byte { 'A' }, rstd::byte { 0xc3 }, rstd::byte { 0xa9 }, rstd::byte { 'Z' }
+    };
+    auto bytes = mut_ref<u8[]>::from_array(storage);
+    auto value = rstd::str_::from_utf8_unchecked_mut(bytes);
+
+    value[RangeToInclusive { 0_usize }].make_ascii_lowercase();
+    EXPECT_TRUE(value.get_mut(RangeFrom { 2_usize }).is_none());
+    EXPECT_EQ(value.get(range(1_usize, 3_usize)).unwrap(), "é"_str);
+    EXPECT_EQ(value.get_mut(RangeFull {}).unwrap().data(), storage);
+
+    [[unsafe]] {
+        EXPECT_EQ(value.get_unchecked(RangeInclusive { 1_usize, 2_usize }), "é"_str);
+        EXPECT_TRUE(value.as_ref().get_unchecked(RangeFrom { 4_usize }).is_empty());
+        auto tail = value.get_unchecked_mut(RangeFrom { 3_usize });
+        tail.make_ascii_lowercase();
+    }
+    EXPECT_EQ(value.as_ref(), "aéz"_str);
 }
 
 TEST(Str, SplitOnceAndReverseFindPreserveEmptySides) {
