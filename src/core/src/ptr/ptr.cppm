@@ -1,6 +1,7 @@
 module;
 #include <rstd/macro.hpp>
 export module rstd.core:ptr.ptr;
+import :forward;
 import :num.types;
 import :mem.swap;
 export import :ptr.metadata;
@@ -255,6 +256,10 @@ public:
         return self().element_at(i);
     }
 
+    /// Borrows the half-open range, panicking if its bounds are invalid.
+    constexpr auto operator[](iter::Range<usize> indices) const noexcept -> Self
+        requires mtp::DSTArray<T>;
+
     constexpr auto len() const noexcept -> usize
         requires mtp::DSTArray<T>
     {
@@ -285,9 +290,13 @@ public:
     /// Borrows count elements starting at start, or returns None if out of bounds.
     constexpr auto get(usize start, usize count) const noexcept -> Option<ref<T>>
         requires mtp::DSTArray<T>;
+    constexpr auto get(iter::Range<usize> indices) const noexcept -> Option<ref<T>>
+        requires mtp::DSTArray<T>;
     constexpr auto get_mut(usize index) const noexcept -> Option<mut_ref<element_type>>
         requires Mutable && mtp::DSTArray<T>;
     constexpr auto get_mut(usize start, usize count) const noexcept -> Option<mut_ref<T>>
+        requires Mutable && mtp::DSTArray<T>;
+    constexpr auto get_mut(iter::Range<usize> indices) const noexcept -> Option<mut_ref<T>>
         requires Mutable && mtp::DSTArray<T>;
 
     /// The index must be less than len().

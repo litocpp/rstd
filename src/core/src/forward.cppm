@@ -1,4 +1,11 @@
 export module rstd.core:forward;
+import :num.types;
+
+namespace rstd::iter
+{
+export template<num::Integer T>
+struct Range;
+}
 
 namespace rstd::result
 {

@@ -238,6 +238,31 @@ TEST(Slice, CheckedElementAndRangeAccess) {
     EXPECT_TRUE(values.get_mut(usize::MAX, 1_usize).is_none());
 }
 
+TEST(Slice, IndexesWithHalfOpenRanges) {
+    int  storage[] = { 1, 2, 3, 4 };
+    auto values    = mut_ref<int[]>::from_array(storage);
+    auto indices   = range(1_usize, 3_usize);
+    auto writable  = values[indices];
+    auto readable  = values.as_ref()[indices];
+    static_assert(rstd::mtp::same_as<decltype(writable), mut_ref<int[]>>);
+    static_assert(rstd::mtp::same_as<decltype(readable), slice<int>>);
+
+    writable[0_usize]                         = 7;
+    values.get_mut(indices).unwrap()[1_usize] = 8;
+    ASSERT_EQ(readable.len(), 2_usize);
+    EXPECT_EQ(readable[0_usize], 7);
+    EXPECT_EQ(values.get(indices).unwrap()[1_usize], 8);
+    EXPECT_TRUE(values[range(4_usize, 4_usize)].is_empty());
+    EXPECT_TRUE(slice<int> {}.get(range(0_usize, 0_usize)).unwrap().is_empty());
+
+    auto reversed      = range(3_usize, 1_usize);
+    auto out_of_bounds = range(3_usize, usize::MAX);
+    EXPECT_TRUE(values.get(reversed).is_none());
+    EXPECT_TRUE(values.get_mut(out_of_bounds).is_none());
+    EXPECT_DEATH((void)values[reversed], "slice index out of bounds");
+    EXPECT_DEATH((void)values[out_of_bounds], "slice index out of bounds");
+}
+
 TEST(Slice, UncheckedAccessPreservesByteStorage) {
     rstd::byte storage[] { rstd::byte { 1 }, rstd::byte { 2 }, rstd::byte { 3 } };
     [[unsafe]] {

@@ -1,4 +1,5 @@
 export module rstd.core:iter.range;
+import :forward;
 import :num.types;
 import :num.convert;
 export import :iter.traits;
