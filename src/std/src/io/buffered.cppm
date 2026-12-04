@@ -17,6 +17,30 @@ class ReaderBuffer {
     ::alloc::boxed::Box<MaybeUninit<byte>[], A> storage_;
     usize                                       pos_ {}, filled_ {}, initialized_ {};
 
+    void compact() noexcept {
+        if (pos_ == usize()) return;
+        filled_ -= pos_;
+        if (filled_ != usize()) {
+            [[unsafe]] {
+                auto* bytes = reinterpret_cast<byte*>(storage_.as_mut_ptr().as_raw_ptr());
+                __builtin_memmove(bytes, bytes + pos_.to_primitive(), filled_.to_primitive());
+            }
+        }
+        pos_ = usize();
+    }
+
+    template<typename R>
+    auto read_more(R& reader, usize count) -> Result<empty> {
+        if (count == usize()) return Ok(empty {});
+        auto tail   = storage_.deref_mut().subslice(filled_, count);
+        auto target = BorrowedBuf::from_uninit(tail);
+        [[unsafe]] { target.set_init_unchecked(rstd::min(initialized_ - filled_, count)); }
+        auto result  = as<Read>(reader).read_buf(target.unfilled());
+        initialized_ = rstd::cmp::max(initialized_, filled_ + target.initialized_len());
+        filled_ += target.len();
+        return result;
+    }
+
 public:
     explicit ReaderBuffer(::alloc::boxed::Box<MaybeUninit<byte>[], A> storage)
         : storage_(rstd::move(storage)) {}
@@ -33,13 +57,28 @@ public:
     template<typename R>
     auto fill(R& reader) -> Result<empty> {
         if (pos_ != filled_) return Ok(empty {});
-        auto target = BorrowedBuf::from_uninit(storage_.deref_mut());
-        [[unsafe]] { target.set_init_unchecked(initialized_); }
-        auto result  = as<Read>(reader).read_buf(target.unfilled());
-        pos_         = usize();
-        filled_      = target.len();
-        initialized_ = target.initialized_len();
-        return result;
+        discard();
+        return read_more(reader, capacity());
+    }
+
+    template<typename R>
+    auto peek_prefix(R& reader, usize count) -> Result<slice<u8>> {
+        if (count > capacity()) return Err(Error::from_kind({ ErrorKind::InvalidInput }));
+        if (filled_ - pos_ < count) {
+            compact();
+            while (filled_ < count) {
+                const auto before = filled_;
+                auto       result = read_more(reader, count - filled_);
+                if (result.is_err()) {
+                    auto error = result.unwrap_err_unchecked();
+                    if (error.kind() == ErrorKind { ErrorKind::Interrupted }) continue;
+                    return Err(rstd::move(error));
+                }
+                if (filled_ == before) break;
+            }
+        }
+        const auto available = buffer();
+        return Ok(available.subslice(usize(), rstd::min(count, available.len())));
     }
 };
 
@@ -87,6 +126,13 @@ public:
     /// Returns a slice of the buffered data that has been read but not yet consumed.
     auto buffer() const noexcept -> slice<u8> { return buf_.buffer(); }
     void discard_buffer() noexcept { buf_.discard(); }
+
+    /// Borrows at most count bytes from the current logical position without consuming them.
+    /// Reads until count bytes are available or EOF; count must not exceed capacity().
+    /// On failure bytes already read remain buffered. A mutable operation invalidates the view.
+    auto peek_prefix(usize count) & [[clang::lifetimebound]] -> Result<slice<u8>> {
+        return buf_.peek_prefix(inner_, count);
+    }
 
     /// Unwrap the inner reader (discards any buffered data).
     auto into_inner() && -> R { return rstd::move(inner_); }

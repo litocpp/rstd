@@ -165,6 +165,17 @@ auto ReadRange::into_reader() && -> RangeReader {
 namespace rstd
 {
 
+template<typename A>
+struct Impl<io::Read, ::alloc::boxed::Box<dyn<io::Read>, A>>
+    : ImplBase<::alloc::boxed::Box<dyn<io::Read>, A>> {
+    auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
+        return this->self().deref_mut()->read(buf);
+    }
+    auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
+        return this->self().deref_mut()->read_buf(rstd::move(buf));
+    }
+};
+
 template<>
 struct Impl<io::Read, io::RangeReader> : DefaultInImpl<io::Read, io::RangeReader> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> { return this->self().read(buf); }

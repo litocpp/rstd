@@ -164,6 +164,24 @@ struct MemReadAt {
     }
 };
 
+struct ShortRead {
+    slice<u8> bytes;
+    usize     position {};
+};
+
+template<>
+struct rstd::Impl<io::Read, ShortRead> : rstd::DefaultInImpl<io::Read, ShortRead> {
+    auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
+        auto& self = this->self();
+        if (buf.capacity() == usize() || self.position == self.bytes.len()) return Ok(empty {});
+        buf.append(self.bytes.subslice(self.position, usize(1)));
+        self.position += usize(1);
+        if (self.position == usize(1)) return Err(Error::from_kind({ ErrorKind::Interrupted }));
+        if (self.position == usize(2)) return Err(Error::from_kind({ ErrorKind::TimedOut }));
+        return Ok(empty {});
+    }
+};
+
 template<>
 struct rstd::Impl<io::ReadAt, MemReadAt> : rstd::DefaultInImpl<io::ReadAt, MemReadAt> {
     auto read_buf_at(io::BorrowedCursor buf, u64 offset) const -> io::Result<empty> {
@@ -419,6 +437,23 @@ TEST(Io, CursorSliceRead) {
     EXPECT_EQ(cur.position(), u64(2));
 }
 
+TEST(Io, CursorReadAtKeepsPosition) {
+    auto borrowed = io::Cursor("abcdef"_bytes);
+    auto owned    = io::Cursor(native_bytes("abcdef"_bytes));
+    auto check    = [](auto const& cursor) {
+        byte output[3] {};
+        EXPECT_TRUE(io::read_exact_at(cursor, logical_bytes(output), u64(3)).is_ok());
+        EXPECT_TRUE(logical_bytes(output).as_ref() == "def"_bytes);
+        EXPECT_EQ(as<io::ReadAt>(cursor).read_at(logical_bytes(output), u64::MAX).unwrap(),
+                  usize());
+        EXPECT_EQ(cursor.position(), u64(1));
+    };
+    borrowed.set_position(u64(1));
+    owned.set_position(u64(1));
+    check(borrowed);
+    check(owned);
+}
+
 // ── BufReader ─────────────────────────────────────────────────────────────
 
 TEST(Io, BufReaderBasic) {
@@ -452,6 +487,72 @@ TEST(Io, BufReaderFillBuf) {
     as<io::BufRead>(br).consume(usize(1));
 }
 
+TEST(Io, BufReaderPeeksAcrossShortReadsWithoutConsuming) {
+    using Input = ::alloc::boxed::Box<dyn<io::Read>>;
+    auto reader = io::BufReader(Input::make(ShortRead { "abcdef"_bytes }), usize(4));
+
+    auto oversized = reader.peek_prefix(usize(5));
+    ASSERT_TRUE(oversized.is_err());
+    EXPECT_EQ(oversized.unwrap_err().kind(), ErrorKind { ErrorKind::InvalidInput });
+    EXPECT_TRUE(reader.peek_prefix(usize()).unwrap().is_empty());
+
+    auto failure = reader.peek_prefix(usize(3));
+    ASSERT_TRUE(failure.is_err());
+    EXPECT_EQ(failure.unwrap_err().kind(), ErrorKind { ErrorKind::TimedOut });
+    EXPECT_TRUE(reader.buffer() == "ab"_bytes);
+    EXPECT_TRUE(reader.peek_prefix(usize(3)).unwrap() == "abc"_bytes);
+    EXPECT_TRUE(reader.peek_prefix(usize(1)).unwrap() == "a"_bytes);
+
+    as<io::BufRead>(reader).consume(usize(1));
+    EXPECT_TRUE(reader.peek_prefix(usize(4)).unwrap() == "bcde"_bytes);
+    byte output[3] {};
+    auto read = io::read_exact(reader, logical_bytes(output));
+    ASSERT_TRUE(read.is_ok());
+    EXPECT_TRUE(logical_bytes(output).as_ref() == "bcd"_bytes);
+    EXPECT_TRUE(reader.peek_prefix(usize(4)).unwrap() == "ef"_bytes);
+    EXPECT_TRUE(reader.peek_prefix(usize(2)).unwrap() == "ef"_bytes);
+}
+
+TEST(Io, ReadToEndLimitedBoundsAppendsAndDistinguishesEof) {
+    auto exact  = io::Cursor("bc"_bytes);
+    auto output = native_bytes("a"_bytes);
+    EXPECT_EQ(io::read_to_end_limited(exact, output, usize(3)).unwrap(), usize(2));
+    EXPECT_TRUE(output.as_slice() == "abc"_bytes);
+    EXPECT_EQ(exact.position(), u64(2));
+
+    auto longer = io::Cursor("defghijk"_bytes);
+    auto limit  = io::read_to_end_limited(longer, output, usize(6));
+    ASSERT_TRUE(limit.is_err());
+    EXPECT_EQ(limit.unwrap_err().kind(), ErrorKind { ErrorKind::FileTooLarge });
+    EXPECT_TRUE(output.as_slice() == "abcdef"_bytes);
+    EXPECT_LE(output.capacity(), usize(6));
+    EXPECT_EQ(longer.position(), u64(4));
+}
+
+TEST(Io, ReadToEndLimitedPreservesProgressOnFailure) {
+    ShortRead source { "abcdef"_bytes };
+    Vec<u8>   output;
+    auto      partial = io::read_to_end_limited(source, output, usize(6));
+    ASSERT_TRUE(partial.is_err());
+    EXPECT_EQ(partial.unwrap_err().kind(), ErrorKind { ErrorKind::TimedOut });
+    EXPECT_TRUE(output.as_slice() == "ab"_bytes);
+    EXPECT_EQ(io::read_to_end_limited(source, output, usize(6)).unwrap(), usize(4));
+    EXPECT_TRUE(output.as_slice() == "abcdef"_bytes);
+}
+
+TEST(Io, ReadToEndLimitedReportsAllocationFailure) {
+    using Budget = rstd::alloc::BudgetAllocator<>;
+    auto output  = Vec<u8, Budget>::make_in(Budget::try_make(usize(1)).unwrap());
+    ASSERT_TRUE(output.try_reserve_exact(usize(1)).is_ok());
+    output.push(u8('x'));
+
+    auto input  = io::Cursor("ab"_bytes);
+    auto result = io::read_to_end_limited(input, output, usize(3));
+    ASSERT_TRUE(result.is_err());
+    EXPECT_EQ(result.unwrap_err().kind(), ErrorKind { ErrorKind::OutOfMemory });
+    EXPECT_TRUE(output.as_slice() == "x"_bytes);
+}
+
 // ── BufWriter ─────────────────────────────────────────────────────────────
 
 TEST(Io, BufWriterBasic) {
@@ -464,6 +565,14 @@ TEST(Io, BufWriterBasic) {
     // Flush to push data to inner.
     auto fres = as<io::Write>(bw).flush();
     EXPECT_TRUE(fres.is_ok());
+}
+
+TEST(Io, WriteAllThroughBorrowedTraitObject) {
+    auto sink   = io::Cursor(Vec<u8>());
+    auto writer = dyn<io::Write>::from_ref(sink);
+    EXPECT_TRUE(io::write_all(*writer, "abc"_bytes).is_ok());
+    EXPECT_TRUE(writer->flush().is_ok());
+    EXPECT_TRUE(sink.get_ref().as_slice() == "abc"_bytes);
 }
 
 // ── Empty / Repeat / Sink ─────────────────────────────────────────────────

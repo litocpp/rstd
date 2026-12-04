@@ -12,7 +12,8 @@ namespace rstd::io
 
 // ── Cursor ────────────────────────────────────────────────────────────────
 /// In-memory reader/writer with a position cursor.
-/// Supported inner types: `Vec<u8, A>` (R+W+Seek+BufRead), `slice<u8>` (R+Seek+BufRead).
+/// Supports Read, ReadAt, Seek and BufRead for both Vec<u8, A> and slice<u8>.
+/// A cursor over Vec<u8, A> also supports Write.
 export template<typename T>
 class Cursor {
     T   inner_;
@@ -60,6 +61,16 @@ inline constexpr bool cursor_owned_bytes = false;
 template<typename A>
 inline constexpr bool cursor_owned_bytes<Vec<u8, A>> = true;
 
+template<typename T>
+auto cursor_remaining(const T& bytes, u64 offset) noexcept -> slice<u8> {
+    const auto length = cursor_len(bytes);
+    if (offset >= u64(length.to_primitive())) return {};
+    const auto start = usize(static_cast<rstd::size_t>(offset.to_primitive()));
+    [[unsafe]] {
+        return slice<u8>::from_raw_parts(cursor_data(bytes) + start.to_primitive(), length - start);
+    }
+}
+
 // ── Impl specialisations ──────────────────────────────────────────────────
 namespace rstd
 {
@@ -69,32 +80,29 @@ template<typename T>
     requires(cursor_owned_bytes<T> || mtp::same_as<T, slice<u8>>)
 struct Impl<io::Read, io::Cursor<T>> : DefaultInImpl<io::Read, io::Cursor<T>> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
-        auto& self         = this->self();
-        auto  total        = cursor_len(self.inner_);
-        auto  raw_position = self.pos_.to_primitive();
-        if (raw_position >= total.to_primitive()) return Ok(usize());
-        auto position = usize(static_cast<rstd::size_t>(raw_position));
-        auto count    = rstd::min(buf.len(), total - position);
-        if (count != usize())
-            rstd::mem::memcpy(
-                buf.as_raw_ptr(), cursor_data(self.inner_) + position.to_primitive(), count);
+        auto& self      = this->self();
+        auto  available = cursor_remaining(self.inner_, self.pos_);
+        auto  count     = rstd::min(buf.len(), available.len());
+        if (count != usize()) rstd::mem::memcpy(buf.as_raw_ptr(), available.as_raw_ptr(), count);
         self.pos_ += u64(count.to_primitive());
         return Ok(count);
     }
     auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
-        auto& self         = this->self();
-        auto  total        = cursor_len(self.inner_);
-        auto  raw_position = self.pos_.to_primitive();
-        if (raw_position >= total.to_primitive()) return Ok(empty {});
-        auto      position = usize(static_cast<rstd::size_t>(raw_position));
-        auto      count    = rstd::min(buf.capacity(), total - position);
-        slice<u8> source;
-        [[unsafe]] {
-            source = slice<u8>::from_raw_parts(cursor_data(self.inner_) + position.to_primitive(),
-                                               count);
-        }
-        buf.append(source);
+        auto& self      = this->self();
+        auto  available = cursor_remaining(self.inner_, self.pos_);
+        auto  count     = rstd::min(buf.capacity(), available.len());
+        buf.append(available.subslice(usize(), count));
         self.pos_ += u64(count.to_primitive());
+        return Ok(empty {});
+    }
+};
+
+template<typename T>
+    requires(cursor_owned_bytes<T> || mtp::same_as<T, slice<u8>>)
+struct Impl<io::ReadAt, io::Cursor<T>> : DefaultInImpl<io::ReadAt, io::Cursor<T>> {
+    auto read_buf_at(io::BorrowedCursor buf, u64 offset) const -> io::Result<empty> {
+        auto available = cursor_remaining(this->self().inner_, offset);
+        buf.append(available.subslice(usize(), rstd::min(buf.capacity(), available.len())));
         return Ok(empty {});
     }
 };

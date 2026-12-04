@@ -84,6 +84,53 @@ auto read_to_end(R& reader, ::alloc::vec::Vec<u8, A>& output) -> Result<usize> {
     return as<ReadToEnd<A>>(reader).read_to_end(output);
 }
 
+/// Appends the remaining input with a limit on the final output length.
+/// Returns FileTooLarge if the limit is exceeded. At the limit this reads at most one extra byte
+/// to distinguish EOF from excess input. Bytes appended before an error remain in output.
+/// Output must not alias the reader or any storage borrowed by it.
+export template<typename R, typename A>
+    requires Impled<R, Read> && Impled<A, alloc::Allocator>
+auto read_to_end_limited(R& reader, ::alloc::vec::Vec<u8, A>& output, usize maximum)
+    -> Result<usize> {
+    const auto too_large = [] {
+        return Error::make_const({ ErrorKind::FileTooLarge }, "input exceeds the output limit");
+    };
+    const auto start = output.len();
+    if (start > maximum) return Err(too_large());
+
+    rstd::array<MaybeUninit<byte>, DEFAULT_BUF_SIZE.to_primitive()> storage;
+    auto buffer = BorrowedBuf::from_uninit(storage.as_mut_slice());
+    for (;;) {
+        const auto remaining = maximum - output.len();
+        const auto count =
+            remaining == usize() ? usize(1) : rstd::min(remaining, buffer.capacity());
+        auto       cursor   = buffer.unfilled();
+        auto       result   = as<Read>(reader).read_buf(cursor.limit(count));
+        auto       filled   = buffer.filled();
+        const auto received = filled.len();
+        if (received > remaining) return Err(too_large());
+
+        if (received != usize()) {
+            const auto length = output.len() + received;
+            if (length > output.capacity()) {
+                const auto desired =
+                    rstd::cmp::max(length, output.capacity().saturating_mul(usize(2)));
+                auto reserved =
+                    output.try_reserve_exact(rstd::min(maximum, desired) - output.len());
+                if (reserved.is_err()) return Err(reserve_error(reserved.unwrap_err_unchecked()));
+            }
+            output.extend_from_slice(filled);
+        }
+        buffer.clear();
+        if (result.is_err()) {
+            auto error = result.unwrap_err_unchecked();
+            if (error.kind() == ErrorKind { ErrorKind::Interrupted }) continue;
+            return Err(rstd::move(error));
+        }
+        if (received == usize()) return Ok(output.len() - start);
+    }
+}
+
 // ── Empty ─────────────────────────────────────────────────────────────────
 /// A reader that always returns EOF and a writer that discards all bytes.
 export struct Empty {};

@@ -54,8 +54,8 @@ export struct Write {
     template<typename Self, typename Delegate = void>
     struct Api {
         using Trait = Write;
-        auto write(slice<u8> buf) -> Result<usize>;
-        auto flush() -> Result<empty>;
+        auto write(slice<u8> buf) -> Result<usize> { return trait_call<0>(this, buf); }
+        auto flush() -> Result<empty> { return trait_call<1>(this); }
     };
 
     template<typename T>
