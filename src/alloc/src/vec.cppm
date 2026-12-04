@@ -631,6 +631,7 @@ public:
         return mut_ptr<T[]>::from_raw_parts(m_buf.ptr_at().as_raw_ptr(), m_len);
     }
 
+    [[safety::borrow(shared)]]
     constexpr auto deref() const noexcept [[clang::lifetimebound]] -> ref<T[]> {
         return as_slice();
     }

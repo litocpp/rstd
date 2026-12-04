@@ -288,7 +288,10 @@ public:
     }
 
     /// Returns an immutable borrow of the contained value.
-    constexpr auto deref() const noexcept [[clang::lifetimebound]] -> ref<T> { return as_ref(); }
+    [[safety::borrow(shared)]]
+    constexpr auto deref() const noexcept [[clang::lifetimebound]] -> ref<T> {
+        return as_ref();
+    }
     /// Returns a mutable borrow of the contained value.
     constexpr auto deref_mut() noexcept [[clang::lifetimebound]] -> mut_ref<T> {
         return checked_ptr().as_mut_ptr().as_mut_ref();
