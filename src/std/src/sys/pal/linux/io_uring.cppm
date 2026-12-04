@@ -424,7 +424,10 @@ public:
             submission.off = operation.source_kind() == SourceKind::Socket ? rstd::uint64_t()
                              : operation.offset().is_some() ? operation.offset()->to_primitive()
                                                             : rstd::uint64_t(-1);
-            submission.rw_flags = operation.flags().to_primitive();
+            if (operation.source_kind() == SourceKind::Socket)
+                submission.msg_flags = operation.flags().to_primitive();
+            else
+                submission.rw_flags = operation.flags().to_primitive();
         } else if (operation.kind() == OperationKind::Write) {
             submission.opcode = operation.source_kind() == SourceKind::Socket
                                     ? libc::IORING_OP_SEND
@@ -435,9 +438,11 @@ public:
             submission.off = operation.source_kind() == SourceKind::Socket ? rstd::uint64_t()
                              : operation.offset().is_some() ? operation.offset()->to_primitive()
                                                             : rstd::uint64_t(-1);
-            submission.rw_flags = operation.flags().to_primitive();
+            auto flags     = operation.flags().to_primitive();
             if (operation.source_kind() == SourceKind::Socket) {
-                submission.msg_flags |= libc::MSG_NOSIGNAL;
+                submission.msg_flags = flags | libc::MSG_NOSIGNAL;
+            } else {
+                submission.rw_flags = flags;
             }
         } else if (operation.kind() == OperationKind::RecvMessage ||
                    operation.kind() == OperationKind::SendMessage) {
