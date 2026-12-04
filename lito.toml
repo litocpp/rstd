@@ -38,6 +38,7 @@ rstd-serde = { path = "src/serde", version = "0.1.17" }
 rstd-std = { path = "src/std", version = "0.1.17" }
 
 [profile.base]
+safety = true
 exceptions = false
 rtti = false
 
