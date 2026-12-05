@@ -28,6 +28,7 @@ target_sources(
          src/ffi/mod.cppm
          src/ffi/c_str.cppm
          src/vec.cppm
+         src/small_vec.cppm
          src/slice.cppm
          src/iter/mod.cppm
          src/iter/storage.cppm
