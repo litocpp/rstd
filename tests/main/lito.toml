@@ -58,6 +58,7 @@ sources = [
   "collections/hash_map.cpp",
   "collections/hash_table.cpp",
   "collections/hash_set.cpp",
+  "collections/lru_map.cpp",
   "collections/vec_deque.cpp",
   "json/number.cpp",
   "json/value.cpp",

@@ -86,6 +86,7 @@ using rstd_alloc::collections::HashMap;
 using rstd_alloc::collections::HashTable;
 /// A hash set using open addressing.
 using rstd_alloc::collections::HashSet;
+using rstd_alloc::collections::LruMap;
 } // namespace collections
 
 // export namespace borrow = rstd_alloc::borrow;
