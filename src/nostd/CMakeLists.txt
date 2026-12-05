@@ -3,7 +3,7 @@ if(NOT RSTD_USE_ASAN)
   list(APPEND RSTD_NOSTD_SOURCES new.cpp)
 endif()
 
-add_library(rstd.nostd STATIC cxa.cpp ${RSTD_NOSTD_SOURCES})
+add_library(rstd.nostd STATIC cxa.cpp glibcxx.cpp ${RSTD_NOSTD_SOURCES})
 if(RSTD_ENABLE_EXCEPTIONS)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(rstd.nostd PUBLIC c++abi unwind)

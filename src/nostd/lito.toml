@@ -8,7 +8,7 @@ authors.workspace = true
 name = "rstd-nostd"
 module = "rstd.nostd"
 archive = "rstd.nostd"
-sources = ["cxa.cpp", "new.cpp"]
+sources = ["cxa.cpp", "glibcxx.cpp", "new.cpp"]
 
 [[when]]
 condition = 'target.os == "linux" && build.exceptions'
