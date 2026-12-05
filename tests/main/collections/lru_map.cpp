@@ -106,3 +106,64 @@ TEST(LruMap, CollisionsAndGrowthPreserveRecency) {
     EXPECT_EQ(map.pop_lru().unwrap().template get<0>(), 0_i32);
     EXPECT_TRUE(map.is_empty());
 }
+
+TEST(LruMap, PeekMutChangesTheValueWithoutTouchingTheEntry) {
+    LruMap<i32, i32> map;
+    EXPECT_TRUE(map.peek_mut(1_i32).is_none());
+    (void)map.insert(1_i32, 10_i32);
+    (void)map.insert(2_i32, 20_i32);
+    {
+        auto oldest = map.peek_mut(1_i32).unwrap();
+        *oldest     = 11_i32;
+    }
+
+    auto oldest = map.pop_lru().unwrap();
+    EXPECT_EQ(oldest.template get<0>(), 1_i32);
+    EXPECT_EQ(oldest.template get<1>(), 11_i32);
+    EXPECT_EQ(**map.peek(2_i32), 20_i32);
+}
+
+TEST(LruMap, RetainVisitsOldestFirstAndPreservesSurvivorOrder) {
+    LruMap<i32, i32> map;
+    for (i32 key { 1 }; key <= 5_i32; key += 1_i32) {
+        (void)map.insert(key, key * 10_i32);
+    }
+    EXPECT_TRUE(map.touch(2_i32));
+    EXPECT_TRUE(map.touch(4_i32));
+
+    Vec<i32> visited;
+    map.retain([&](const i32& key, const i32& value) {
+        visited.push(i32(key));
+        EXPECT_EQ(value, key * 10_i32);
+        return key == 3_i32 || key == 2_i32;
+    });
+    const i32 order[] { 1_i32, 3_i32, 5_i32, 2_i32, 4_i32 };
+    EXPECT_TRUE(visited.as_slice() == slice<i32>::from_array(order));
+    EXPECT_EQ(map.len(), 2_usize);
+    EXPECT_TRUE(map.peek(1_i32).is_none());
+    EXPECT_TRUE(map.peek(4_i32).is_none());
+    EXPECT_TRUE(map.peek(5_i32).is_none());
+    EXPECT_EQ(map.pop_lru().unwrap().template get<0>(), 3_i32);
+    EXPECT_EQ(map.pop_lru().unwrap().template get<0>(), 2_i32);
+    EXPECT_TRUE(map.is_empty());
+}
+
+TEST(LruMap, ClearResetsTheIndexAndAllAccessLinks) {
+    LruMap<i32, Box<i32>> map;
+    (void)map.insert(1_i32, Box<i32>::make(10_i32));
+    (void)map.insert(2_i32, Box<i32>::make(20_i32));
+    (void)map.insert(3_i32, Box<i32>::make(30_i32));
+    (void)map.remove(2_i32);
+    map.clear();
+    map.clear();
+
+    EXPECT_TRUE(map.is_empty());
+    EXPECT_TRUE(map.peek(1_i32).is_none());
+    EXPECT_TRUE(map.peek(3_i32).is_none());
+    EXPECT_TRUE(map.pop_lru().is_none());
+    EXPECT_TRUE(map.insert(3_i32, Box<i32>::make(35_i32)).is_none());
+    EXPECT_TRUE(map.insert(4_i32, Box<i32>::make(40_i32)).is_none());
+    EXPECT_EQ(*map.pop_lru().unwrap().template get<1>(), 35_i32);
+    EXPECT_EQ(*map.pop_lru().unwrap().template get<1>(), 40_i32);
+    EXPECT_TRUE(map.is_empty());
+}

@@ -132,6 +132,15 @@ public:
         return Some(rstd::ref<V>::from_ref(*(**slots_[*slot].entry).value));
     }
 
+    /// Borrows a value mutably without changing its position in the access order.
+    auto peek_mut(const K& key) [[clang::lifetimebound]] -> Option<rstd::mut_ref<V>>
+        requires rstd::hash::HashableBy<K, S>
+    {
+        auto slot = find_slot(key);
+        if (slot.is_none()) return None();
+        return Some(rstd::mut_ref<V>::from_ref(*(**slots_[*slot].entry).value));
+    }
+
     auto get(const K& key) [[clang::lifetimebound]] -> Option<rstd::ref<V>>
         requires rstd::hash::HashableBy<K, S>
     {
@@ -212,6 +221,25 @@ public:
         if (oldest_ == none_) return None();
         auto entry = remove_slot(oldest_);
         return Some(rstd::tuple<K, V>(rstd::move(entry->key), rstd::move(*entry->value)));
+    }
+
+    /// Visits entries from oldest to newest and keeps those accepted by the predicate.
+    /// The predicate must not modify the map. Kept entries preserve their access order.
+    template<typename F>
+    void retain(F keep) {
+        for (auto slot = oldest_; slot != none_;) {
+            const auto  next  = slots_[slot].newer;
+            const auto& entry = **slots_[slot].entry;
+            if (! keep(entry.key, *entry.value)) (void)remove_slot(slot);
+            slot = next;
+        }
+    }
+
+    /// Drops all entries and retains the map's allocated slot and index storage.
+    void clear() {
+        index_.clear();
+        slots_.clear();
+        oldest_ = newest_ = free_ = none_;
     }
 };
 
