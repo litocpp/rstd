@@ -675,7 +675,7 @@ public:
 };
 
 template<typename T>
-struct ref : ref_base<ref<T>, T, false> {
+struct [[safety::borrowed]] ref : ref_base<ref<T>, T, false> {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(ref)
@@ -761,7 +761,7 @@ public:
 };
 
 template<typename T>
-struct mut_ref : ref_base<mut_ref<T>, T, true> {
+struct [[safety::borrowed]] mut_ref : ref_base<mut_ref<T>, T, true> {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(mut_ref)
@@ -793,7 +793,7 @@ public:
 };
 
 template<>
-struct mut_ref<u8> : ref_base<mut_ref<u8>, u8, true> {
+struct [[safety::borrowed]] mut_ref<u8> : ref_base<mut_ref<u8>, u8, true> {
     USE_TRAIT(mut_ref)
 
     using storage_type = byte;
@@ -852,7 +852,8 @@ public:
 };
 
 template<mtp::DSTArray T>
-struct mut_ref<T> : ref_base<mut_ref<T>, T, true> {
+struct [[safety::borrowed]]
+mut_ref<T> : ref_base<mut_ref<T>, T, true> {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(mut_ref)

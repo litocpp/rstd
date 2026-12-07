@@ -137,7 +137,7 @@ struct Impl<ptr_::Pointee, CStr> {
 };
 
 template<>
-struct ref<CStr> {
+struct [[safety::borrowed]] ref<CStr> {
     USE_TRAIT(ref)
 
     char const* p { nullptr };
@@ -174,7 +174,7 @@ struct ref<CStr> {
 };
 
 template<>
-struct mut_ref<CStr> {
+struct [[safety::borrowed]] mut_ref<CStr> {
     USE_TRAIT(mut_ref)
 
     char* p { nullptr };

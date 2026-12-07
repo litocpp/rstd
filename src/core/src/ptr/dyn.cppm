@@ -252,7 +252,7 @@ namespace rstd
 export using ptr_::dyn;
 
 template<typename A>
-struct ref<dyn<A>> : dyn_ptr_base<A const> {
+struct [[safety::borrowed]] ref<dyn<A>> : dyn_ptr_base<A const> {
     using delegate_t = dyn_delegate<A>;
     using raw_ptr_t  = typename dyn_ptr_base<A const>::raw_ptr_t;
 
@@ -274,7 +274,7 @@ struct ptr<dyn<A>> : dyn_ptr_base<A const> {
 };
 
 template<typename A>
-struct mut_ref<dyn<A>> : dyn_ptr_base<A> {
+struct [[safety::borrowed]] mut_ref<dyn<A>> : dyn_ptr_base<A> {
     using delegate_t = dyn_delegate<A>;
 
     static auto from_raw_parts(delegate_t::ptr_t           p [[clang::lifetimebound]],

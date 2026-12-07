@@ -41,7 +41,7 @@ struct Impl<ptr_::Pointee, str_::Str> {
 };
 
 template<>
-struct ref<str_::Str> {
+struct [[safety::borrowed]] ref<str_::Str> {
 public:
     USE_TRAIT(ref)
 
@@ -190,7 +190,7 @@ public:
 };
 
 template<>
-class mut_ref<str_::Str> {
+class [[safety::borrowed]] mut_ref<str_::Str> {
 public:
     USE_TRAIT(mut_ref)
 

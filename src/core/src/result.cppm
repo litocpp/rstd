@@ -299,6 +299,7 @@ public:
     /// \param msg The panic message to display on failure.
     /// \param loc The automatically captured caller location.
     /// \return The contained `Ok` value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
     auto expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) -> T {
         if (is_ok()) {
             return _get_move<0>();
@@ -310,6 +311,7 @@ public:
     /// Returns the contained `Ok` value. Panics if the result is `Err`.
     /// \param loc The automatically captured caller location.
     /// \return The contained `Ok` value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
     constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) -> T {
         if (is_ok()) {
             return _get_move<0>();
@@ -335,6 +337,7 @@ public:
     /// \param msg The panic message to display on failure.
     /// \param loc The automatically captured caller location.
     /// \return The contained `Err` value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
     auto expect_err(ref<str> msg, rstd::source_location loc = rstd::source_location::current())
         -> E {
         if (is_ok()) {
@@ -347,6 +350,7 @@ public:
     /// Returns the contained `Err` value. Panics if the result is `Ok`.
     /// \param loc The automatically captured caller location.
     /// \return The contained `Err` value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
     constexpr auto unwrap_err(rstd::source_location loc = rstd::source_location::current()) -> E {
         if (is_err()) {
             return _get_move<1>();
@@ -423,6 +427,7 @@ public:
 
     /// Returns the contained `Ok` value without checking. Undefined behavior if `Err`.
     /// \return The contained `Ok` value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
     constexpr auto unwrap_unchecked() -> T {
         if (is_ok()) {
             return _get_move<0>();
@@ -433,6 +438,7 @@ public:
 
     /// Returns the contained `Err` value without checking. Undefined behavior if `Ok`.
     /// \return The contained `Err` value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
     constexpr auto unwrap_err_unchecked() -> E {
         if (is_err()) {
             return _get_move<1>();
@@ -573,7 +579,7 @@ namespace rstd::result
 /// \tparam T The type of the success value.
 /// \tparam E The type of the error value.
 export template<typename T, typename E>
-class Result : public result_impl<T, E> {
+class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result : public result_impl<T, E> {
     friend struct ::result_base<T, E>;
     template<typename, typename>
     friend struct rstd::Impl;
@@ -826,6 +832,7 @@ public:
 /// \param val The success value.
 /// \return A `Result<T, TErr>` in the `Ok` state.
 template<typename T, typename TErr>
+[[clang::annotate("safety::borrow_transfer", 0, "", "Ok.value")]]
 constexpr auto Ok(T&& val) -> Result<T, TErr> {
     return { rstd::forward<T>(val), ok_tag {} };
 }
@@ -836,6 +843,7 @@ constexpr auto Ok(T&& val) -> Result<T, TErr> {
 /// \param val The error value.
 /// \return A `Result<T, TErr>` in the `Err` state.
 template<typename TErr, typename T>
+[[clang::annotate("safety::borrow_transfer", 0, "", "Err.error")]]
 constexpr auto Err(TErr&& val) -> Result<T, TErr> {
     return { rstd::forward<TErr>(val), err_tag {} };
 }

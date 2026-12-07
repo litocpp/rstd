@@ -28,7 +28,7 @@ export struct Unknown {
 /// \param val The value to wrap.
 /// \return An `Option<T>` in the `Some` state.
 export template<typename U = void, typename T>
-[[gnu::always_inline]]
+[[gnu::always_inline, clang::annotate("safety::borrow_transfer", 0, "", "Some.value")]]
 inline constexpr auto Some(T&& val) {
     if constexpr (mtp::same_as<U, void>) {
         using val_t = mtp::rm_ref<T>;
@@ -404,7 +404,7 @@ namespace rstd::option
 /// An optional value: either `Some(T)` or `None`.
 /// \tparam T The type of the contained value.
 export template<typename T>
-class Option : public option_adapter<T> {
+class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_adapter<T> {
     friend struct ::option_adapter<T>;
     friend struct ::option_adapter_l1<T>;
 
@@ -574,6 +574,7 @@ public:
     /// \param msg The panic message to display if the value is `None`.
     /// \param loc The automatically captured caller location.
     /// \return The contained value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
     auto expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) -> T {
         if (this->is_some()) {
             return _get_move(*this);
@@ -584,6 +585,7 @@ public:
     /// Returns the contained value, consuming the option. Panics if the value is `None`.
     /// \param loc The automatically captured caller location.
     /// \return The contained value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
     constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) -> T {
         if (this->is_some()) {
             return _get_move(*this);
@@ -595,6 +597,8 @@ public:
     /// \param default_value The value to return if `None`.
     /// \return The contained value or `default_value`.
     template<typename U>
+    [[clang::annotate("safety::borrow_transfer", -1, "Some.value", ""),
+      clang::annotate("safety::borrow_transfer", 0, "", "")]]
     auto unwrap_or(U&& default_value) -> T {
         if (this->is_some()) {
             return _get_move(*this);
@@ -616,6 +620,7 @@ public:
 
     /// Returns the contained value without checking. Undefined behavior if `None`.
     /// \return The contained value.
+    [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
     constexpr auto unwrap_unchecked() -> T {
         if (this->is_some()) {
             return _get_move(*this);
@@ -727,6 +732,7 @@ public:
     }
 
     template<typename U>
+    [[clang::annotate("safety::borrow_transfer", 0, "", "Some.value")]]
     static constexpr auto make_with(U&& val) noexcept(mtp::noex_init_v<T, U>) {
         return Option(rstd::forward<U>(val));
     }
