@@ -234,6 +234,21 @@ struct ParallelAllocationSession {
                    bench::DiagnosticUnit::Bytes,
                    "session"_str,
                    "shared pool requests not yet freed"_str);
+            metric("thread_cached"_str,
+                   u64(stats.cached_block_bytes.to_primitive()),
+                   bench::DiagnosticUnit::Bytes,
+                   "session"_str,
+                   "slot bytes still held by worker caches"_str);
+            metric("cache_refills"_str,
+                   u64(stats.cache_refills.to_primitive()),
+                   bench::DiagnosticUnit::Count,
+                   "session"_str,
+                   "cache refill batches including precheck"_str);
+            metric("cache_flushes"_str,
+                   u64(stats.cache_flushes.to_primitive()),
+                   bench::DiagnosticUnit::Count,
+                   "session"_str,
+                   "cache return batches before worker shutdown"_str);
         }
         auto cleaned = finish();
         if (cleaned.is_err()) return Err(rstd::move(cleaned).unwrap_err());
@@ -271,7 +286,11 @@ struct ParallelAllocationSession {
 template<bool Pooled>
 struct ParallelAllocationFactory {
     unsigned workers;
-    bool     remote;
+    bool     remote, cached;
+
+    auto cache_options() const -> rstd::alloc::ThreadCacheOptions {
+        return { .capacity_bytes = cached ? usize(16384) : usize() };
+    }
 
     template<typename Allocator>
     auto prepare_with(Allocator allocator, Option<rstd::alloc::SharedTrackingAllocator<>> tracker) {
@@ -296,7 +315,8 @@ struct ParallelAllocationFactory {
     }
     auto prepare() {
         if constexpr (Pooled) {
-            auto allocator = rstd::alloc::SharedPoolAllocator<>::try_make().unwrap();
+            auto allocator =
+                rstd::alloc::SharedPoolAllocator::try_make({}, cache_options()).unwrap();
             return prepare_with(rstd::move(allocator), None());
         } else
             return prepare_with(::alloc::Global {}, None());
@@ -305,8 +325,7 @@ struct ParallelAllocationFactory {
         auto tracker = rstd::alloc::SharedTrackingAllocator<>::make();
         if constexpr (Pooled) {
             auto allocator =
-                rstd::alloc::SharedPoolAllocator<rstd::alloc::SharedTrackingAllocator<>>::try_make(
-                    {}, tracker.clone())
+                rstd::alloc::SharedPoolAllocator::try_make({}, tracker.clone(), cache_options())
                     .unwrap();
             return prepare_with(rstd::move(allocator), Some(rstd::move(tracker)));
         } else {
@@ -317,7 +336,8 @@ struct ParallelAllocationFactory {
 };
 
 template<bool Pooled>
-auto add_parallel_allocation_cases(bench::Suite& suite, ref<str> policy) -> Result<empty, String> {
+auto add_parallel_allocation_cases(bench::Suite& suite, ref<str> policy, bool cached = false)
+    -> Result<empty, String> {
     const unsigned workers[] { 2, 4 };
     const bool     modes[] { false, true };
     for (auto count : workers) {
@@ -338,12 +358,12 @@ auto add_parallel_allocation_cases(bench::Suite& suite, ref<str> policy) -> Resu
                     "dispatch, allocate, barrier, free and completion; excludes spawn/join"_str),
                 parameter(
                     "synchronization"_str,
-                    "two phases using the same Mutex and Condvar; SharedPool adds one allocator mutex"_str),
+                    "two phases using the same Mutex and Condvar; shared pool serializes slab operations"_str),
                 parameter(
                     "accounting"_str,
                     "diagnostic-only SharedTracking upstream; thread, dispatch and control storage excluded"_str));
             auto                              id = descriptor.id.clone();
-            ParallelAllocationFactory<Pooled> factory { count, remote };
+            ParallelAllocationFactory<Pooled> factory { count, remote, cached };
             rstd_try(suite.add(rstd::move(descriptor), factory));
             rstd_try(suite.add_diagnostic(id, factory));
         }
@@ -353,5 +373,6 @@ auto add_parallel_allocation_cases(bench::Suite& suite, ref<str> policy) -> Resu
 
 auto rstd_bench::register_allocator_parallel(bench::Suite& suite) -> Result<empty, String> {
     rstd_try(add_parallel_allocation_cases<false>(suite, "global"_str));
-    return add_parallel_allocation_cases<true>(suite, "shared_pool"_str);
+    rstd_try(add_parallel_allocation_cases<true>(suite, "shared_pool"_str));
+    return add_parallel_allocation_cases<true>(suite, "shared_pool_cached"_str, true);
 }

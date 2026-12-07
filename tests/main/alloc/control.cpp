@@ -170,6 +170,34 @@ TEST(AllocatorControl, CreationFailureDoesNotAllocateDataOrRetainSources) {
     expect_control_failure([](ControlSource control, ControlSource data) {
         return ControlledBudget::try_make_in(rstd::move(control), usize(64), rstd::move(data));
     });
+    expect_control_failure([](ControlSource control, ControlSource data) {
+        return rstd::alloc::SharedPoolAllocator::try_make_in(
+            rstd::move(control), {}, rstd::move(data));
+    });
+}
+
+TEST(AllocatorControl, SharedPoolCoLocatesOwnedUpstreamAndReturnsItsSlab) {
+    using Pool = rstd::alloc::SharedPoolAllocator;
+    ControlDomain control, data;
+    {
+        auto pool     = Pool::try_make_in(ControlSource(control), {}, ControlSource(data)).unwrap();
+        auto expected = Pool::control_layout<ControlSource, ControlSource>().unwrap();
+        auto actual   = control.snapshot().last_layout;
+        EXPECT_EQ(actual.size(), expected.size());
+        EXPECT_EQ(actual.align(), expected.align());
+        EXPECT_EQ(control.snapshot().allocations, usize(1));
+        EXPECT_EQ(data.snapshot().attempts, usize());
+        EXPECT_EQ(data.snapshot().handles, usize(1));
+        auto layout = Layout::array<u8>(usize(32)).unwrap();
+        auto block  = pool.allocate(layout).unwrap();
+        pool.deallocate(block.pointer, layout);
+        EXPECT_EQ(data.snapshot().allocations, usize(1));
+        EXPECT_EQ(data.snapshot().deallocations, usize());
+    }
+    EXPECT_EQ(control.snapshot().deallocations, usize(1));
+    EXPECT_EQ(data.snapshot().deallocations, usize(1));
+    expect_control_released(control);
+    expect_control_released(data);
 }
 
 TEST(AllocatorControl, ArenaPayloadDiesBeforeLastWeakControlRelease) {

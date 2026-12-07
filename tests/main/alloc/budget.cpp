@@ -227,10 +227,10 @@ void erased_allocator() {
 using namespace rstd::literals;
 static void pool_lifetime() {
     using namespace rstd::alloc;
-    auto pool   = SharedPoolAllocator<VirtualMemoryAllocator>::try_make_in(
-                      VirtualMemoryAllocator {},
-                      PoolOptions { .retained_bytes = usize(262144) },
-                      VirtualMemoryAllocator {})
+    auto upstream = ::alloc::sync::Arc<VirtualMemoryAllocator>::make();
+    auto pool   = SharedPoolAllocator::try_make_in(VirtualMemoryAllocator {},
+                                                   PoolOptions { .retained_bytes = usize(262144) },
+                                                   upstream.clone())
                       .unwrap();
     auto erased = SharedAllocator::try_make_in(VirtualMemoryAllocator {}, pool.clone()).unwrap();
     auto first = rstd::bytes::BytesMut::try_with_capacity_in(usize(16384), erased.clone()).unwrap();
@@ -244,7 +244,7 @@ static void pool_lifetime() {
     recovered = {};
     rstd_assert(pool.statistics().live_bytes == usize());
     pool.trim();
-    rstd_assert(pool.upstream_statistics().mapped_bytes == usize());
+    rstd_assert(upstream->statistics().mapped_bytes == usize());
     auto zero  = Layout::from_size_align(usize(), usize(16)).unwrap();
     auto empty = pool.allocate(zero).unwrap();
     pool.deallocate(empty.pointer, zero);
@@ -282,12 +282,11 @@ static void pool_lifetime() {
     auto allocation = api.allocate(large).unwrap();
     rstd_assert(reinterpret_cast<rstd::uintptr_t>(allocation.pointer) % 64 == 0);
     api.deallocate(allocation.pointer, large);
-    rstd_assert(pool.upstream_statistics().mapped_bytes == usize());
+    rstd_assert(upstream->statistics().mapped_bytes == usize());
     auto oversized =
         Layout::from_size_align(usize(isize::MAX.to_primitive()) - usize(15), usize(16)).unwrap();
     rstd_assert(api.allocate(oversized).is_err());
-    auto typed =
-        ::alloc::vec::Vec<u64, SharedPoolAllocator<VirtualMemoryAllocator>>::make_in(pool.clone());
+    auto typed = ::alloc::vec::Vec<u64, SharedPoolAllocator>::make_in(pool.clone());
     typed.reserve_exact(usize(4));
     typed.push(u64(42));
     auto aligned = rstd::bytes::BytesMut::from_vec(rstd::move(typed));
@@ -308,7 +307,7 @@ static void pool_lifetime() {
 static void pool_failures() {
     using namespace rstd::alloc;
     auto control = BudgetAllocator<>::try_make(usize(1)).unwrap();
-    rstd_assert(SharedPoolAllocator<VirtualMemoryAllocator>::try_make_in(control.clone()).is_err());
+    rstd_assert(SharedPoolAllocator::try_make_in(control.clone()).is_err());
     rstd_assert(control.statistics().live_bytes == usize());
     auto tight = BudgetAllocator<>::try_make(usize(4096)).unwrap();
     auto bytes = rstd::bytes::BytesMut::try_with_capacity_in(usize(65536), tight.clone());
@@ -320,8 +319,7 @@ static void pool_failures() {
     auto owner_budget = BudgetAllocator<>::try_make(usize(1048576)).unwrap();
     {
         auto weak = [&] {
-            auto pool =
-                SharedPoolAllocator<BudgetAllocator<>>::try_make({}, owner_budget.clone()).unwrap();
+            auto pool  = SharedPoolAllocator::try_make({}, owner_budget.clone()).unwrap();
             auto value = ::alloc::sync::Arc<usize>::try_make_in(pool.clone(), usize(42)).unwrap();
             return value.downgrade();
         }();
@@ -329,12 +327,12 @@ static void pool_failures() {
         rstd_assert(owner_budget.statistics().live_bytes != usize());
     }
     rstd_assert(owner_budget.statistics().live_bytes == usize());
-    auto upstream = BudgetAllocator<>::try_make(usize(262144)).unwrap();
-    auto pool     = SharedPoolAllocator<BudgetAllocator<>>::try_make({}, upstream.clone()).unwrap();
-    auto small    = Layout::from_size_align(usize(64), usize(16)).unwrap();
-    auto large    = Layout::from_size_align(usize(524288), usize(16)).unwrap();
-    auto api      = rstd::as<Allocator>(pool);
-    auto allocation                                    = api.allocate(small).unwrap();
+    auto upstream   = BudgetAllocator<>::try_make(usize(262144)).unwrap();
+    auto pool       = SharedPoolAllocator::try_make({}, upstream.clone()).unwrap();
+    auto small      = Layout::from_size_align(usize(64), usize(16)).unwrap();
+    auto large      = Layout::from_size_align(usize(524288), usize(16)).unwrap();
+    auto api        = rstd::as<Allocator>(pool);
+    auto allocation = api.allocate(small).unwrap();
     static_cast<unsigned char*>(allocation.pointer)[0] = 42;
     rstd_assert(api.grow(allocation.pointer, small, large).is_err());
     rstd_assert(pool.statistics().grows == usize(1));
@@ -345,29 +343,29 @@ static void pool_failures() {
 }
 static void pool_threads() {
     using namespace rstd::alloc;
-    auto pool    = SharedPoolAllocator<VirtualMemoryAllocator>::try_make_in(
-                       VirtualMemoryAllocator {},
-                       PoolOptions { .retained_bytes = usize() },
-                       VirtualMemoryAllocator {})
-                       .unwrap();
-    auto layout  = Layout::from_size_align(usize(128), usize(16)).unwrap();
-    auto pointer = pool.allocate(layout).unwrap().pointer;
-    auto worker  = rstd::thread::builder::Builder::make()
-                       .spawn([owner = pool.clone(), pointer, layout] {
+    auto upstream = ::alloc::sync::Arc<VirtualMemoryAllocator>::make();
+    auto pool     = SharedPoolAllocator::try_make_in(VirtualMemoryAllocator {},
+                                                     PoolOptions { .retained_bytes = usize() },
+                                                     upstream.clone())
+                        .unwrap();
+    auto layout   = Layout::from_size_align(usize(128), usize(16)).unwrap();
+    auto pointer  = pool.allocate(layout).unwrap().pointer;
+    auto worker   = rstd::thread::builder::Builder::make()
+                        .spawn([owner = pool.clone(), pointer, layout] {
                           owner.deallocate(pointer, layout);
                           for (int i = 0; i < 50; ++i) {
                               auto value = owner.allocate(layout).unwrap();
                               owner.deallocate(value.pointer, layout);
                           }
-                       })
-                       .unwrap();
+                        })
+                        .unwrap();
     for (int i = 0; i < 50; ++i) {
         auto value = pool.allocate(layout).unwrap();
         pool.deallocate(value.pointer, layout);
     }
     rstd::move(worker).join().unwrap();
     rstd_assert(pool.statistics().live_bytes == usize());
-    rstd_assert(pool.upstream_statistics().mapped_bytes == usize());
+    rstd_assert(upstream->statistics().mapped_bytes == usize());
 }
 
 TEST(BudgetAllocator, PoolLifetime) {
@@ -409,6 +407,43 @@ TEST(BudgetAllocator, SharedThreadBudget) {
     rstd_assert(shared.statistics().live_bytes == usize());
     rstd_assert(shared.statistics().allocations == usize(8000));
     rstd_assert(shared.statistics().peak_bytes <= usize(512));
+}
+
+TEST(BudgetAllocator, BorrowedDecoratorsSeparateBackingAndControl) {
+    using namespace rstd::alloc;
+    static_assert(! rstd::Impled<Tracking, ThreadSafeAllocator>);
+    static_assert(! rstd::Impled<Budget, ThreadSafeAllocator>);
+    VirtualMemoryAllocator upstream;
+    AllocationTracker      tracker;
+    Tracking               tracking(::alloc::allocator_ref(upstream), tracker);
+    auto                   control = BudgetAllocator<>::try_make(usize(4096)).unwrap();
+
+    tracker.begin_window().unwrap();
+    {
+        auto budget =
+            Budget::try_make_in(control.clone(), usize(64), ::alloc::allocator_ref(tracking))
+                .unwrap();
+        auto clone  = budget.clone();
+        auto layout = Layout::from_size_align(usize(64), usize(32)).unwrap();
+        EXPECT_EQ(control.statistics().allocations, usize(1));
+        EXPECT_EQ(tracker.snapshot().allocations, u64());
+
+        auto value = budget.allocate(layout).unwrap();
+        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value.pointer) % 32, 0u);
+        EXPECT_EQ(tracker.snapshot().live_bytes, u64(64));
+        EXPECT_EQ(upstream.statistics().allocation_calls, usize(1));
+        EXPECT_TRUE(clone.allocate(layout).is_err());
+        EXPECT_EQ(tracker.snapshot().allocations, u64(1));
+        EXPECT_EQ(budget.statistics().failures, usize(1));
+
+        [[unsafe]] { clone.deallocate(value.pointer, layout); }
+        EXPECT_EQ(upstream.statistics().mappings, usize());
+    }
+    auto window = tracker.end_window().unwrap();
+    EXPECT_EQ(window.peak_live_bytes, u64(64));
+    EXPECT_EQ(window.after.live_bytes, u64());
+    EXPECT_EQ(window.after.deallocations, u64(1));
+    EXPECT_EQ(control.statistics().live_bytes, usize());
 }
 
 } // namespace

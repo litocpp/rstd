@@ -198,10 +198,12 @@ TEST(Arena, ResetLimitCountsCompleteSlabsAndNeverAllocates) {
 }
 
 TEST(Arena, FreeAllRunsAfterContainersDropAndAllowsReuse) {
-    ArenaUpstreamState upstream {};
-    alloc::BumpArena   arena(usize(1024), ArenaTestUpstream { &upstream });
+    ArenaUpstreamState         upstream {};
+    ArenaTestUpstream          owner { &upstream };
+    rstd::alloc::BumpAllocator arena(usize(1024), rstd::alloc::allocator_ref(owner));
+    using Allocator = ref<rstd::alloc::BumpAllocator>;
     {
-        auto values = alloc::vec::Vec<int, decltype(arena.allocator())>::make_in(arena.allocator());
+        auto values = alloc::vec::Vec<int, Allocator>::make_in(Allocator::from_ref(arena));
         values.push(42);
         EXPECT_EQ(values[usize()], 42);
     }
@@ -244,10 +246,11 @@ TEST(Arena, RejectsOverflowBeforeCallingUpstream) {
 
 TEST(RecyclingArena, ReusesReleasedLayoutsAndDropsAllSlabs) {
     ArenaUpstreamState upstream {};
+    ArenaTestUpstream  owner { &upstream };
     {
-        alloc::RecyclingArena arena(usize(1024), ArenaTestUpstream { &upstream });
-        auto                  allocator = arena.allocator();
-        auto const layout = rstd::alloc::Layout::from_size_align(usize(128), usize(16)).unwrap();
+        rstd::alloc::RecyclingAllocator arena(usize(1024), rstd::alloc::allocator_ref(owner));
+        auto       allocator = ref<rstd::alloc::RecyclingAllocator>::from_ref(arena);
+        auto const layout    = rstd::alloc::Layout::from_size_align(usize(128), usize(16)).unwrap();
 
         auto first = rstd::as<rstd::alloc::Allocator>(allocator).allocate(layout).unwrap();
         rstd::as<rstd::alloc::Allocator>(allocator).deallocate(first.pointer, layout);
@@ -312,10 +315,9 @@ TEST(RecyclingArena, VecGrowthMakesOldBuffersReusable) {
 }
 
 TEST(RecyclingArena, SupportsRuntimeAllocatorReferences) {
-    alloc::RecyclingArena arena(usize(1024));
-    auto                  concrete  = arena.allocator();
-    auto                  allocator = rstd::alloc::allocator_ref(concrete);
-    using Allocator                 = ref<dyn<rstd::alloc::Allocator>>;
+    rstd::alloc::RecyclingAllocator arena(usize(1024));
+    auto                            allocator = rstd::alloc::allocator_ref(arena);
+    using Allocator                           = ref<dyn<rstd::alloc::Allocator>>;
 
     static_assert(rstd::Impled<Allocator, rstd::alloc::Allocator>);
     {

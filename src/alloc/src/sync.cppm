@@ -537,18 +537,27 @@ public:
         return ArcAllocator(header->allocation->allocator_owner(header));
     }
 
+    /// Constructs the concrete value at its final address before erasing its type.
+    template<typename Concrete, typename A, typename... Args>
+    static auto try_emplace_in(A&& allocator, Args&&... args)
+        -> Result<Arc, rstd::alloc::AllocError>
+        requires(! Impled<T, Sized>) && Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator> &&
+                Impled<Concrete, Sized> && mtp::dyn_traits<T>::template
+    Impled<Concrete>&& __is_constructible(Concrete, Args&&...) {
+        auto result = arc_try_allocate_value_in<Concrete>(rstd::forward<A>(allocator),
+                                                          rstd::forward<Args>(args)...);
+        if (result.is_err()) return Err(rstd::alloc::AllocError {});
+        return Ok(
+            Arc { ArcData<T> { .pointer = T::from_ptr(result.unwrap_unchecked().as_raw_ptr()) } });
+    }
+
     /// Allocation failure leaves the input untouched.
     template<typename A, typename U>
     static auto try_make_in(A allocator, U&& value) -> Result<Arc, rstd::alloc::AllocError>
         requires Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator> && (! Impled<T, Sized>) &&
                  Impled<mtp::rm_cvf<U>, Sized> && mtp::dyn_traits<T>::template
     Impled<mtp::rm_cvf<U>> {
-        using Concrete = mtp::rm_cvf<U>;
-        auto result =
-            arc_try_allocate_value_in<Concrete>(rstd::move(allocator), rstd::forward<U>(value));
-        if (result.is_err()) return Err(rstd::alloc::AllocError {});
-        return Ok(
-            Arc { ArcData<T> { .pointer = T::from_ptr(result.unwrap_unchecked().as_raw_ptr()) } });
+        return try_emplace_in<mtp::rm_cvf<U>>(rstd::move(allocator), rstd::forward<U>(value));
     }
 
     template<typename A, typename... Args>
@@ -566,8 +575,8 @@ public:
         -> Result<Arc, rstd::alloc::AllocError>
         requires Impled<T, Sized, Clone> && Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator>
     {
-        auto result = arc_try_allocate_value_with<T>(
-            rstd::move(allocator), [&](T* pointer, ref<dyn<Allocator>>) {
+        auto result =
+            arc_try_allocate_value_with<T>(allocator, [&](T* pointer, ref<dyn<Allocator>>) {
                 [[unsafe]] { ::alloc::clone_value_into(source, pointer); }
             });
         if (result.is_err()) return Err(rstd::alloc::AllocError {});

@@ -63,13 +63,14 @@ struct FrameAllocationRecord {
 
 class FrameAllocatorState {
 public:
-    PoolAllocator<VirtualMemoryAllocator> pool;
-    FrameAllocationStatistics             records;
-    array<FrameSizeStatistics, 65>        classes {};
-    usize                                 control_bytes;
+    VirtualMemoryAllocator         upstream;
+    PoolAllocator                  pool;
+    FrameAllocationStatistics      records;
+    array<FrameSizeStatistics, 65> classes {};
+    usize                          control_bytes;
 
     explicit FrameAllocatorState(FrameAllocatorOptions options, usize control_bytes)
-        : pool(options.pool, VirtualMemoryAllocator {}), control_bytes(control_bytes) {
+        : pool(options.pool, ::alloc::allocator_ref(upstream)), control_bytes(control_bytes) {
         records.enabled = options.record_allocations;
     }
 
@@ -213,7 +214,7 @@ public:
     auto snapshot() const -> FrameAllocatorSnapshot {
         auto state = state_->lock().unwrap_unchecked();
         return { state->pool.statistics(),
-                 state->pool.upstream_statistics(),
+                 state->upstream.statistics(),
                  state->records,
                  state->classes,
                  state->control_bytes };

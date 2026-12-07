@@ -248,10 +248,10 @@ TEST(Hive, AllocationFailureAndOverflowPreserveKeys) {
 }
 
 TEST(Hive, SupportsBorrowedPoolAllocator) {
-    rstd::alloc::PoolAllocator<> pool;
-    auto                         allocator = ::alloc::allocator_ref(pool);
-    auto                         hive      = Hive<int, decltype(allocator)>::make_in(allocator);
-    auto                         key       = hive.emplace(9);
+    rstd::alloc::PoolAllocator pool;
+    auto                       allocator = ::alloc::allocator_ref(pool);
+    auto                       hive      = Hive<int, decltype(allocator)>::make_in(allocator);
+    auto                       key       = hive.emplace(9);
     EXPECT_EQ(hive.get(key)->get(), 9);
 }
 

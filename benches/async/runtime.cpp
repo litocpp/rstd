@@ -178,7 +178,7 @@ auto thread_pool_join_many_with_frame_allocator(bench::Bench& runner, ref<str> n
     auto builder = async::RuntimeBuilder::multi_thread();
     builder.worker_threads(usize(4));
     if (use_pool) {
-        auto pool = rstd::alloc::SharedPoolAllocator<>::try_make();
+        auto pool = rstd::alloc::SharedPoolAllocator::try_make();
         if (pool.is_err()) return rstd_bench::failed("frame pool allocation failed"_Str);
         builder.frame_allocator(
             rstd::alloc::SharedAllocator::make(rstd::move(pool).unwrap_unchecked()));

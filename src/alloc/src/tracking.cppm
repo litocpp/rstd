@@ -166,6 +166,9 @@ public:
     }
 };
 
+/// The upstream and tracker must outlive the decorator and its allocations.
+using Tracking = TrackingAllocator<ref<dyn<Allocator>>>;
+
 } // namespace rstd::alloc
 
 namespace rstd

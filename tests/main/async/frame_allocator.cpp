@@ -390,7 +390,7 @@ TEST(FrameAllocator, RecordedRequestsSeparateActiveMetadataAndUseActualPoolInput
     EXPECT_GT(single.pool.live_bytes, single.records.live_bytes);
     expect_record_totals(single);
 
-    rstd::alloc::PoolAllocator<> classifier(options.pool);
+    rstd::alloc::PoolAllocator classifier(options.pool);
     auto input   = Layout::from_size_align(single.pool.live_bytes, first_layout.align()).unwrap();
     auto actual  = classifier.classify(input).unwrap();
     auto logical = classifier.classify(first_layout).unwrap();

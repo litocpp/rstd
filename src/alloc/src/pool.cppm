@@ -26,12 +26,12 @@ struct PoolStatistics {
     // Resize requests include failures; copied_bytes counts successful moving resize payloads.
     usize grows {}, shrinks {}, in_place_resizes {}, copied_bytes {};
     usize trims {}, released_bytes {};
+    usize cached_block_bytes {}, cache_hits {}, cache_refills {}, cache_flushes {};
 };
 struct PoolTrimReport {
     usize bytes {}, slabs {};
 };
 
-template<typename Upstream = ::alloc::Global>
 class PoolAllocator {
 public:
     static constexpr unsigned MAX_CLASSES = 68;
@@ -54,13 +54,101 @@ private:
         Layout layout;
         usize  index, stride, live {}, slots;
     };
-    Upstream               upstream_;
+
+public:
+    class CacheList {
+        friend class PoolAllocator;
+
+        Block* head_ {};
+        usize  size_ {};
+
+        void push(Block* block) noexcept {
+            [[unsafe]] {
+                block->next = head_;
+                head_       = block;
+                ++size_;
+            }
+        }
+        auto pop() noexcept -> Block* {
+            [[unsafe]] {
+                auto* block = head_;
+                head_       = block->next;
+                --size_;
+                return block;
+            }
+        }
+
+    public:
+        CacheList() noexcept                           = default;
+        CacheList(const CacheList&)                    = delete;
+        auto operator=(const CacheList&) -> CacheList& = delete;
+        auto size() const noexcept -> usize { return size_; }
+    };
+
+    class CacheAccounting {
+        friend class PoolAllocator;
+
+        sync::atomic::Atomic<usize> live_bytes, peak_live_bytes, cached_block_bytes, allocations;
+    };
+
+private:
+    ref<dyn<Allocator>>    upstream_;
     PoolOptions            options_;
+    CacheAccounting*       cache_accounting_;
     mutable PoolStatistics stats_;
     mutable Slab*          slabs_ {};
     mutable Slab *         empty_head_ {}, *empty_tail_ {};
     mutable Slab*          partial_[MAX_CLASSES] {};
     mutable Slab*          empty_[MAX_CLASSES] {};
+
+    static constexpr auto relaxed = sync::atomic::Ordering::Relaxed;
+
+    static auto block_from(const void* pointer) noexcept -> const Block* {
+        [[unsafe]] {
+            return reinterpret_cast<const Block*>(static_cast<const byte*>(pointer) -
+                                                  sizeof(Block));
+        }
+    }
+    static auto block_from(void* pointer) noexcept -> Block* {
+        [[unsafe]] { return const_cast<Block*>(block_from(static_cast<const void*>(pointer))); }
+    }
+    void record_peak(usize live) const noexcept {
+        [[unsafe]] {
+            if (! cache_accounting_) {
+                stats_.peak_live_bytes = stats_.peak_live_bytes.max(live);
+                return;
+            }
+            auto& peak     = cache_accounting_->peak_live_bytes;
+            auto  previous = peak.load(relaxed);
+            while (previous < live &&
+                   ! peak.compare_exchange_weak(previous, live, relaxed, relaxed)) {
+            }
+        }
+    }
+    void record_size_change(usize previous, usize current) const noexcept {
+        [[unsafe]] {
+            if (! cache_accounting_) {
+                stats_.live_bytes -= previous;
+                stats_.live_bytes += current;
+                record_peak(stats_.live_bytes);
+            } else if (current > previous) {
+                auto delta = current - previous;
+                record_peak(cache_accounting_->live_bytes.fetch_add(delta, relaxed) + delta);
+            } else if (previous > current) {
+                cache_accounting_->live_bytes.fetch_sub(previous - current, relaxed);
+            }
+        }
+    }
+    auto allocate_block(Block* block, Layout layout) const noexcept -> Allocation {
+        [[unsafe]] {
+            block->size = layout.size().to_primitive();
+            record_size_change(usize(), layout.size());
+            return { reinterpret_cast<byte*>(block) + sizeof(Block), layout.size() };
+        }
+    }
+    void deallocate_block(Block* block) const noexcept {
+        [[unsafe]] { record_size_change(usize(block->size), usize()); }
+    }
 
     auto size_class(usize size) const -> PoolSizeClass {
         usize capacity(16), index;
@@ -99,116 +187,178 @@ private:
         return { index, capacity };
     }
     void make_available(Slab* slab, Slab*& head) const {
-        slab->available_next = head;
-        if (head) head->available_previous = slab;
-        head = slab;
+        [[unsafe]] {
+            slab->available_next = head;
+            if (head) head->available_previous = slab;
+            head = slab;
+        }
     }
     void remove_available(Slab* slab, Slab*& head) const {
-        if (slab->available_previous)
-            slab->available_previous->available_next = slab->available_next;
-        else
-            head = slab->available_next;
-        if (slab->available_next)
-            slab->available_next->available_previous = slab->available_previous;
-        slab->available_next = slab->available_previous = nullptr;
+        [[unsafe]] {
+            if (slab->available_previous)
+                slab->available_previous->available_next = slab->available_next;
+            else
+                head = slab->available_next;
+            if (slab->available_next)
+                slab->available_next->available_previous = slab->available_previous;
+            slab->available_next = slab->available_previous = nullptr;
+        }
     }
     void make_empty(Slab* slab) const {
-        make_available(slab, empty_[slab->index.to_primitive()]);
-        slab->empty_previous = empty_tail_;
-        if (empty_tail_)
-            empty_tail_->empty_next = slab;
-        else
-            empty_head_ = slab;
-        empty_tail_ = slab;
-        stats_.retained_bytes += slab->layout.size();
+        [[unsafe]] {
+            make_available(slab, empty_[slab->index.to_primitive()]);
+            slab->empty_previous = empty_tail_;
+            if (empty_tail_)
+                empty_tail_->empty_next = slab;
+            else
+                empty_head_ = slab;
+            empty_tail_ = slab;
+            stats_.retained_bytes += slab->layout.size();
+        }
     }
     void remove_empty(Slab* slab) const {
-        remove_available(slab, empty_[slab->index.to_primitive()]);
-        if (slab->empty_previous)
-            slab->empty_previous->empty_next = slab->empty_next;
-        else
-            empty_head_ = slab->empty_next;
-        if (slab->empty_next)
-            slab->empty_next->empty_previous = slab->empty_previous;
-        else
-            empty_tail_ = slab->empty_previous;
-        slab->empty_previous = slab->empty_next = nullptr;
-        stats_.retained_bytes -= slab->layout.size();
+        [[unsafe]] {
+            remove_available(slab, empty_[slab->index.to_primitive()]);
+            if (slab->empty_previous)
+                slab->empty_previous->empty_next = slab->empty_next;
+            else
+                empty_head_ = slab->empty_next;
+            if (slab->empty_next)
+                slab->empty_next->empty_previous = slab->empty_previous;
+            else
+                empty_tail_ = slab->empty_previous;
+            slab->empty_previous = slab->empty_next = nullptr;
+            stats_.retained_bytes -= slab->layout.size();
+        }
     }
     void release(Slab* slab) const noexcept {
-        auto layout = slab->layout;
-        if (slab->index != usize::MAX) {
-            debug_assert(slab->live == usize());
-            remove_empty(slab);
-        }
-        if (slab->previous)
-            slab->previous->next = slab->next;
-        else
-            slabs_ = slab->next;
-        if (slab->next) slab->next->previous = slab->previous;
-        stats_.metadata_bytes -= usize(sizeof(Slab)) + slab->slots * usize(sizeof(Block));
-        stats_.reserved_bytes -= layout.size();
-        stats_.released_bytes += layout.size();
-        --stats_.slabs;
         [[unsafe]] {
+            auto layout = slab->layout;
+            if (slab->index != usize::MAX) {
+                debug_assert(slab->live == usize());
+                remove_empty(slab);
+            }
+            if (slab->previous)
+                slab->previous->next = slab->next;
+            else
+                slabs_ = slab->next;
+            if (slab->next) slab->next->previous = slab->previous;
+            stats_.metadata_bytes -= usize(sizeof(Slab)) + slab->slots * usize(sizeof(Block));
+            stats_.reserved_bytes -= layout.size();
+            stats_.released_bytes += layout.size();
+            --stats_.slabs;
             rstd::destroy_at(slab);
             as<Allocator>(upstream_).deallocate(slab, layout);
         }
     }
     auto new_slab(usize index, usize payload, usize alignment) const -> Slab* {
-        auto header = usize(sizeof(Slab)).checked_add(usize(sizeof(Block)));
-        if (header.is_none()) return nullptr;
-        auto offset = header->checked_add(alignment - usize(1));
-        if (offset.is_none()) return nullptr;
-        *offset   = (*offset / alignment) * alignment;
-        auto size = offset->checked_add(payload);
-        if (size.is_none()) return nullptr;
-        bool pooled = index != usize::MAX;
-        auto stride = payload + usize(sizeof(Block));
-        if (pooled) {
-            auto budget = size->max(options_.slab_bytes);
-            if (options_.target_blocks_per_slab != usize()) {
-                auto overhead = *offset - usize(sizeof(Block));
-                auto count    = options_.target_blocks_per_slab.min((budget - overhead) / stride);
-                *size = (overhead + count * stride).max(options_.min_slab_bytes.min(budget));
-            } else
-                *size = budget;
+        [[unsafe]] {
+            auto header = usize(sizeof(Slab)).checked_add(usize(sizeof(Block)));
+            if (header.is_none()) return nullptr;
+            auto offset = header->checked_add(alignment - usize(1));
+            if (offset.is_none()) return nullptr;
+            *offset   = (*offset / alignment) * alignment;
+            auto size = offset->checked_add(payload);
+            if (size.is_none()) return nullptr;
+            bool pooled = index != usize::MAX;
+            auto stride = payload + usize(sizeof(Block));
+            if (pooled) {
+                auto budget = size->max(options_.slab_bytes);
+                if (options_.target_blocks_per_slab != usize()) {
+                    auto overhead = *offset - usize(sizeof(Block));
+                    auto count = options_.target_blocks_per_slab.min((budget - overhead) / stride);
+                    *size = (overhead + count * stride).max(options_.min_slab_bytes.min(budget));
+                } else
+                    *size = budget;
+            }
+            auto rounded = Layout::from_size_align(*size, options_.slab_granularity);
+            if (rounded.is_none()) return nullptr;
+            *size       = rounded->pad_to_align().size();
+            auto layout = Layout::from_size_align(*size, alignment);
+            if (layout.is_none()) return nullptr;
+            auto memory = as<Allocator>(upstream_).allocate(*layout);
+            if (memory.is_err()) return nullptr;
+            auto* base  = static_cast<byte*>(memory->pointer);
+            auto  slots = pooled ? (*size - *offset + usize(sizeof(Block))) / stride : usize(1);
+            auto* slab  = rstd::construct_at(reinterpret_cast<Slab*>(base),
+                                             Slab { .next   = slabs_,
+                                                    .layout = *layout,
+                                                    .index  = index,
+                                                    .stride = stride,
+                                                    .slots  = slots });
+            if (slabs_) slabs_->previous = slab;
+            slabs_ = slab;
+            for (usize i; i < slots; ++i) {
+                auto* block = rstd::construct_at(
+                    reinterpret_cast<Block*>(
+                        base + (*offset - usize(sizeof(Block)) + i * stride).to_primitive()),
+                    Block { .slab = slab, .next = slab->free });
+                slab->free = block;
+            }
+            stats_.reserved_bytes += *size;
+            stats_.metadata_bytes += usize(sizeof(Slab)) + slots * usize(sizeof(Block));
+            ++stats_.slabs;
+            if (pooled) make_empty(slab);
+            return slab;
         }
-        auto rounded = Layout::from_size_align(*size, options_.slab_granularity);
-        if (rounded.is_none()) return nullptr;
-        *size       = rounded->pad_to_align().size();
-        auto layout = Layout::from_size_align(*size, alignment);
-        if (layout.is_none()) return nullptr;
-        auto memory = as<Allocator>(upstream_).allocate(*layout);
-        if (memory.is_err()) return nullptr;
-        auto* base  = static_cast<byte*>(memory->pointer);
-        auto  slots = pooled ? (*size - *offset + usize(sizeof(Block))) / stride : usize(1);
-        auto* slab  = rstd::construct_at(reinterpret_cast<Slab*>(base),
-                                         Slab { .next   = slabs_,
-                                                .layout = *layout,
-                                                .index  = index,
-                                                .stride = stride,
-                                                .slots  = slots });
-        if (slabs_) slabs_->previous = slab;
-        slabs_ = slab;
-        for (usize i; i < slots; ++i) {
-            auto* block = rstd::construct_at(
-                reinterpret_cast<Block*>(
-                    base + (*offset - usize(sizeof(Block)) + i * stride).to_primitive()),
-                Block { .slab = slab, .next = slab->free });
-            slab->free = block;
+    }
+    auto acquire_slot(Layout layout, Option<PoolSizeClass> size_class, bool& reused) const
+        -> Block* {
+        [[unsafe]] {
+            const bool pooled = size_class.is_some();
+            const auto index  = pooled ? size_class->index : usize::MAX;
+            auto*      slab   = pooled ? partial_[index.to_primitive()] : nullptr;
+            if (pooled && ! slab) slab = empty_[index.to_primitive()];
+            reused = slab != nullptr;
+            if (! slab)
+                slab = new_slab(index,
+                                pooled ? size_class->capacity : layout.size(),
+                                layout.align().max(usize(16)));
+            if (! slab) return nullptr;
+            const bool was_empty = slab->live == usize();
+            if (pooled && was_empty) remove_empty(slab);
+            auto* block = slab->free;
+            slab->free  = block->next;
+            ++slab->live;
+            stats_.live_block_bytes += slab->stride;
+            if (pooled) {
+                if (was_empty && slab->free)
+                    make_available(slab, partial_[index.to_primitive()]);
+                else if (! was_empty && ! slab->free)
+                    remove_available(slab, partial_[index.to_primitive()]);
+            }
+            return block;
         }
-        stats_.reserved_bytes += *size;
-        stats_.metadata_bytes += usize(sizeof(Slab)) + slots * usize(sizeof(Block));
-        ++stats_.slabs;
-        if (pooled) make_empty(slab);
-        return slab;
+    }
+    void release_slot(Block* block) const noexcept {
+        [[unsafe]] {
+            auto* slab = block->slab;
+            --slab->live;
+            stats_.live_block_bytes -= slab->stride;
+            if (slab->index == usize::MAX) {
+                release(slab);
+                return;
+            }
+            const bool was_full = slab->free == nullptr;
+            block->next         = slab->free;
+            slab->free          = block;
+            const auto index    = slab->index.to_primitive();
+            if (slab->live == usize()) {
+                if (! was_full) remove_available(slab, partial_[index]);
+                make_empty(slab);
+                if (slab->layout.size() > options_.retained_bytes)
+                    release(slab);
+                else
+                    while (stats_.retained_bytes > options_.retained_bytes) release(empty_head_);
+            } else if (was_full)
+                make_available(slab, partial_[index]);
+        }
     }
     auto resize(void* pointer, Layout old_layout, Layout new_layout, bool zeroed) const
         -> Result<Allocation, AllocError> {
         if (old_layout.size() != usize() && new_layout.size() != usize()) {
             [[unsafe]] {
-                auto* block = reinterpret_cast<Block*>(static_cast<byte*>(pointer) - sizeof(Block));
+                auto* block    = block_from(pointer);
                 auto  capacity = block->slab->stride - usize(sizeof(Block));
                 if (new_layout.size() <= capacity && reinterpret_cast<rstd::uintptr_t>(pointer) %
                                                              new_layout.align().to_primitive() ==
@@ -218,10 +368,8 @@ private:
                                               old_layout.size().to_primitive(),
                                           u8(),
                                           new_layout.size() - old_layout.size());
-                    stats_.live_bytes -= old_layout.size();
-                    stats_.live_bytes += new_layout.size();
-                    stats_.peak_live_bytes = stats_.peak_live_bytes.max(stats_.live_bytes);
-                    block->size            = new_layout.size().to_primitive();
+                    record_size_change(usize(block->size), new_layout.size());
+                    block->size = new_layout.size().to_primitive();
                     ++stats_.in_place_resizes;
                     return Ok(Allocation { pointer, new_layout.size() });
                 }
@@ -239,12 +387,17 @@ private:
     }
 
 public:
-    explicit PoolAllocator(PoolOptions options = {}, Upstream upstream = {})
-        : upstream_(rstd::move(upstream)), options_(options) {}
+    /// The upstream must remain valid until this allocator returns its slabs.
+    explicit PoolAllocator(PoolOptions         options = {},
+                           ref<dyn<Allocator>> upstream
+                           [[clang::lifetimebound]] = ::alloc::allocator_ref(::alloc::GLOBAL),
+                           CacheAccounting* cache_accounting = nullptr)
+        : upstream_(upstream), options_(options), cache_accounting_(cache_accounting) {}
     PoolAllocator(const PoolAllocator&) = delete;
     PoolAllocator(PoolAllocator&&)      = delete;
     ~PoolAllocator() {
-        debug_assert(stats_.live_bytes == usize());
+        debug_assert(statistics().live_bytes == usize());
+        debug_assert(statistics().cached_block_bytes == usize());
         while (slabs_) release(slabs_);
     }
     auto class_count() const -> usize {
@@ -266,49 +419,22 @@ public:
     }
     // Pointer queries require a live, nonzero allocation from this pool.
     auto allocation_size(const void* pointer) const noexcept -> usize {
-        auto* block =
-            reinterpret_cast<const Block*>(static_cast<const byte*>(pointer) - sizeof(Block));
-        return usize(block->size);
+        [[unsafe]] { return usize(block_from(pointer)->size); }
     }
     auto usable_size(const void* pointer) const noexcept -> usize {
-        auto* block =
-            reinterpret_cast<const Block*>(static_cast<const byte*>(pointer) - sizeof(Block));
-        return block->slab->stride - usize(sizeof(Block));
+        [[unsafe]] { return block_from(pointer)->slab->stride - usize(sizeof(Block)); }
     }
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), usize() });
-        auto  size_class = classify(layout);
-        auto  index      = size_class.is_some() ? size_class->index : usize::MAX;
-        bool  pooled     = size_class.is_some();
-        auto* slab       = pooled ? partial_[index.to_primitive()] : nullptr;
-        if (pooled && ! slab) slab = empty_[index.to_primitive()];
-        bool reused = slab != nullptr;
-        if (! slab)
-            slab = new_slab(index,
-                            pooled ? size_class->capacity : layout.size(),
-                            layout.align().max(usize(16)));
-        if (! slab) {
+        bool  reused;
+        auto* block = acquire_slot(layout, classify(layout), reused);
+        if (! block) {
             ++stats_.failures;
             return Err(AllocError {});
         }
-        bool was_empty = slab->live == usize();
-        if (pooled && was_empty) remove_empty(slab);
-        auto* block = slab->free;
-        slab->free  = block->next;
-        block->size = layout.size().to_primitive();
-        ++slab->live;
-        if (pooled) {
-            if (was_empty && slab->free)
-                make_available(slab, partial_[index.to_primitive()]);
-            else if (! was_empty && ! slab->free)
-                remove_available(slab, partial_[index.to_primitive()]);
-        }
-        stats_.live_bytes += layout.size();
-        stats_.live_block_bytes += slab->stride;
-        stats_.peak_live_bytes = stats_.peak_live_bytes.max(stats_.live_bytes);
         ++stats_.allocations;
         if (reused) ++stats_.reuses;
-        return Ok(Allocation { reinterpret_cast<byte*>(block) + sizeof(Block), layout.size() });
+        return Ok(allocate_block(block, layout));
     }
     /// The allocation and layouts must satisfy the Allocator growth contract.
     [[unsafe]]
@@ -345,53 +471,119 @@ public:
     void deallocate(void* pointer, Layout layout) const noexcept {
         if (layout.size() == usize()) return;
         [[unsafe]] {
-            auto* block = reinterpret_cast<Block*>(static_cast<byte*>(pointer) - sizeof(Block));
-            auto* slab  = block->slab;
-            stats_.live_bytes -= layout.size();
-            stats_.live_block_bytes -= slab->stride;
-            --slab->live;
-            if (slab->index == usize::MAX) {
-                release(slab);
-                return;
-            }
-            bool was_full = slab->free == nullptr;
-            block->next   = slab->free;
-            slab->free    = block;
-            auto index    = slab->index.to_primitive();
-            if (slab->live == usize()) {
-                if (! was_full) remove_available(slab, partial_[index]);
-                make_empty(slab);
-                if (slab->layout.size() > options_.retained_bytes)
-                    release(slab);
-                else
-                    while (stats_.retained_bytes > options_.retained_bytes) release(empty_head_);
-            } else if (was_full)
-                make_available(slab, partial_[index]);
+            auto* block = block_from(pointer);
+            deallocate_block(block);
+            release_slot(block);
         }
     }
     auto trim(usize retain_bytes = {}) const -> PoolTrimReport {
-        PoolTrimReport report;
-        while (empty_head_ && stats_.retained_bytes > retain_bytes) {
-            report.bytes += empty_head_->layout.size();
-            ++report.slabs;
-            release(empty_head_);
+        [[unsafe]] {
+            PoolTrimReport report;
+            while (empty_head_ && stats_.retained_bytes > retain_bytes) {
+                report.bytes += empty_head_->layout.size();
+                ++report.slabs;
+                release(empty_head_);
+            }
+            ++stats_.trims;
+            return report;
         }
-        ++stats_.trims;
-        return report;
     }
-    auto statistics() const noexcept -> PoolStatistics { return stats_; }
-    auto upstream_statistics() const
-        requires requires { upstream_.statistics(); }
-    {
-        return upstream_.statistics();
+
+    static constexpr auto cache_block_bytes(PoolSizeClass size_class) noexcept -> usize {
+        return size_class.capacity + usize(sizeof(Block));
+    }
+    /// The pointer must be a live allocation from this pool.
+    [[unsafe]]
+    auto cache_size_class(const void* pointer) const noexcept -> Option<PoolSizeClass> {
+        [[unsafe]] {
+            const auto* slab = block_from(pointer)->slab;
+            if (slab->index == usize::MAX) return None();
+            return Some(PoolSizeClass { slab->index, slab->stride - usize(sizeof(Block)) });
+        }
+    }
+    /// The pool lock must be held. The list and size class must belong to this pool.
+    /// Cached slots keep their slabs alive until flushed back to the pool.
+    [[unsafe]]
+    auto refill_cache(CacheList& list, PoolSizeClass size_class, usize count) const -> usize {
+        auto  layout = Layout::from_size_align(size_class.capacity, usize(16)).unwrap_unchecked();
+        usize added;
+        [[unsafe]] {
+            while (added < count) {
+                bool  reused;
+                auto* block = acquire_slot(layout, Some(size_class), reused);
+                if (! block) break;
+                if (added == usize() && reused) ++stats_.reuses;
+                list.push(block);
+                ++added;
+            }
+            if (added == usize())
+                ++stats_.failures;
+            else {
+                cache_accounting_->cached_block_bytes.fetch_add(
+                    added * cache_block_bytes(size_class), relaxed);
+                ++stats_.cache_refills;
+            }
+        }
+        return added;
+    }
+    /// The pool lock must be held. All slots in the list must belong to one class in this pool.
+    [[unsafe]]
+    auto flush_cache(CacheList& list, usize count = usize::MAX) const noexcept -> usize {
+        auto slots = list.size().min(count);
+        if (slots == usize()) return usize();
+        [[unsafe]] {
+            auto bytes = list.head_->slab->stride * slots;
+            for (usize i; i < slots; ++i) release_slot(list.pop());
+            cache_accounting_->cached_block_bytes.fetch_sub(bytes, relaxed);
+            ++stats_.cache_flushes;
+            return bytes;
+        }
+    }
+    /// The non-empty list must belong to this pool and contain slots compatible with the layout.
+    [[unsafe]]
+    auto allocate_cached(CacheList& list, Layout layout) const noexcept -> Allocation {
+        [[unsafe]] {
+            auto* block = list.pop();
+            cache_accounting_->cached_block_bytes.fetch_sub(block->slab->stride, relaxed);
+            cache_accounting_->allocations.fetch_add(usize(1), relaxed);
+            return allocate_block(block, layout);
+        }
+    }
+    /// The live block and destination list must belong to the same pool and size class.
+    [[unsafe]]
+    void deallocate_cached(CacheList& list, void* pointer) const noexcept {
+        [[unsafe]] {
+            auto* block = block_from(pointer);
+            deallocate_block(block);
+            list.push(block);
+            cache_accounting_->cached_block_bytes.fetch_add(block->slab->stride, relaxed);
+        }
+    }
+
+    auto statistics() const noexcept -> PoolStatistics {
+        [[unsafe]] {
+            auto result = stats_;
+            if (cache_accounting_) {
+                result.live_bytes = cache_accounting_->live_bytes.load(relaxed);
+                result.peak_live_bytes =
+                    cache_accounting_->peak_live_bytes.load(relaxed).max(result.live_bytes);
+                result.cached_block_bytes = cache_accounting_->cached_block_bytes.load(relaxed);
+                auto cache_allocations    = cache_accounting_->allocations.load(relaxed);
+                result.live_block_bytes -= result.cached_block_bytes;
+                result.allocations += cache_allocations;
+                result.cache_hits = cache_allocations.saturating_sub(result.cache_refills);
+                result.reuses += result.cache_hits;
+            }
+            return result;
+        }
     }
 };
 } // namespace rstd::alloc
 namespace rstd
 {
-template<typename A>
-struct Impl<alloc::Allocator, alloc::PoolAllocator<A>>
-    : DefaultInImpl<alloc::Allocator, alloc::PoolAllocator<A>> {
+template<>
+struct Impl<alloc::Allocator, alloc::PoolAllocator>
+    : DefaultInImpl<alloc::Allocator, alloc::PoolAllocator> {
     auto allocate(alloc::Layout l) const { return this->self().allocate(l); }
     [[unsafe]]
     auto grow(void* p, alloc::Layout old_layout, alloc::Layout new_layout) const {

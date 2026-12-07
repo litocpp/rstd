@@ -87,7 +87,7 @@ static void global_resize_dispatch() {
     auto  large     = layout(64, 1);
     auto* raw       = ::alloc::alloc(small);
     rstd_assert(last_allocation.align == 1 && last_allocation.size == 16);
-    raw = ::alloc::realloc(raw, small, large.size);
+    raw = ::alloc::realloc(raw, small, large.size());
     rstd_assert(raw && last_resize.align == 1 && last_resize.new_size == 64);
     ::alloc::dealloc(raw, large);
     rstd_assert(last_release.align == 1 && last_release.size == 64);
@@ -200,10 +200,10 @@ void dyn_failure() {
 static void pool_avoids_global_allocator() {
     using namespace rstd::alloc;
     using namespace rstd::literals;
-    auto pool   = SharedPoolAllocator<VirtualMemoryAllocator>::try_make_in(
-                      VirtualMemoryAllocator {},
-                      PoolOptions { .retained_bytes = usize(262144) },
-                      VirtualMemoryAllocator {})
+    auto upstream = ::alloc::sync::Arc<VirtualMemoryAllocator>::make_in(VirtualMemoryAllocator {});
+    auto pool   = SharedPoolAllocator::try_make_in(VirtualMemoryAllocator {},
+                                                   PoolOptions { .retained_bytes = usize(262144) },
+                                                   upstream.clone())
                       .unwrap();
     auto erased = SharedAllocator::try_make_in(VirtualMemoryAllocator {}, pool.clone()).unwrap();
     {
@@ -216,7 +216,7 @@ static void pool_avoids_global_allocator() {
     }
     rstd_assert(pool.statistics().live_bytes == usize());
     pool.trim();
-    rstd_assert(pool.upstream_statistics().mapped_bytes == usize());
+    rstd_assert(upstream->statistics().mapped_bytes == usize());
 }
 
 template<typename F>

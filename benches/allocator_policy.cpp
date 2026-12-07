@@ -43,9 +43,12 @@ struct PolicyOwner<AllocationPolicy::Global, Upstream> {
 
 template<typename Upstream>
 struct PolicyOwner<AllocationPolicy::Recycling, Upstream> {
-    ::alloc::RecyclingArena<Upstream> allocator;
-    explicit PolicyOwner(Upstream upstream): allocator(usize(65536), rstd::move(upstream)) {}
-    auto view() { return allocator.allocator(); }
+    Upstream                        upstream;
+    rstd::alloc::RecyclingAllocator allocator;
+    explicit PolicyOwner(Upstream upstream)
+        : upstream(rstd::move(upstream)),
+          allocator(usize(65536), ::alloc::allocator_ref(this->upstream)) {}
+    auto view() { return ::alloc::allocator_ref(allocator); }
     auto allocate(rstd::alloc::Layout layout) { return allocator.allocate(layout); }
     void deallocate(void* pointer, rstd::alloc::Layout layout) {
         allocator.deallocate(pointer, layout);
@@ -54,8 +57,10 @@ struct PolicyOwner<AllocationPolicy::Recycling, Upstream> {
 
 template<typename Upstream>
 struct PolicyOwner<AllocationPolicy::Pool, Upstream> {
-    rstd::alloc::PoolAllocator<Upstream> allocator;
-    explicit PolicyOwner(Upstream upstream): allocator({}, rstd::move(upstream)) {}
+    Upstream                   upstream;
+    rstd::alloc::PoolAllocator allocator;
+    explicit PolicyOwner(Upstream upstream)
+        : upstream(rstd::move(upstream)), allocator({}, ::alloc::allocator_ref(this->upstream)) {}
     auto view() { return ::alloc::allocator_ref(allocator); }
     auto allocate(rstd::alloc::Layout layout) { return allocator.allocate(layout); }
     void deallocate(void* pointer, rstd::alloc::Layout layout) {
@@ -84,7 +89,7 @@ struct AllocationPolicySession {
         if (pattern == AllocationPattern::VecResize)
             return { .items_per_iteration = u64(1), .bytes_per_iteration = u64(6144) };
         u64 bytes;
-        for (unsigned i = 0; i < count(); ++i) bytes += u64(layout(i).size.to_primitive());
+        for (unsigned i = 0; i < count(); ++i) bytes += u64(layout(i).size().to_primitive());
         if (pattern == AllocationPattern::Burst) bytes += u64(64);
         return { .items_per_iteration =
                      u64(count() + (pattern == AllocationPattern::Burst ? 1 : 0)),

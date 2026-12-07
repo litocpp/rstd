@@ -15,7 +15,11 @@ class SharedTrackingAllocator {
     struct State {
         A                 upstream;
         AllocationTracker tracker;
-        explicit State(A allocator): upstream(rstd::move(allocator)) {}
+        Tracking          tracking;
+
+        explicit State(A allocator)
+            : upstream(rstd::move(allocator)),
+              tracking(::alloc::allocator_ref(upstream), tracker) {}
     };
     using LockedState = rstd::sync::Mutex<State>;
     using Shared      = ::alloc::sync::Arc<LockedState>;
@@ -81,45 +85,39 @@ public:
         return state->upstream.statistics();
     }
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
-        auto state    = state_->lock().unwrap_unchecked();
-        auto tracking = TrackingAllocator(::alloc::allocator_ref(state->upstream), state->tracker);
-        return tracking.allocate(layout);
+        auto state = state_->lock().unwrap_unchecked();
+        return state->tracking.allocate(layout);
     }
     auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
-        auto state    = state_->lock().unwrap_unchecked();
-        auto tracking = TrackingAllocator(::alloc::allocator_ref(state->upstream), state->tracker);
-        return tracking.allocate_zeroed(layout);
+        auto state = state_->lock().unwrap_unchecked();
+        return state->tracking.allocate_zeroed(layout);
     }
     /// The live allocation must belong to this allocator and match `layout`.
     [[unsafe]]
     auto deallocate(void* pointer, Layout layout) const noexcept -> void {
-        auto state    = state_->lock().unwrap_unchecked();
-        auto tracking = TrackingAllocator(::alloc::allocator_ref(state->upstream), state->tracker);
-        [[unsafe]] { tracking.deallocate(pointer, layout); }
+        auto state = state_->lock().unwrap_unchecked();
+        [[unsafe]] { state->tracking.deallocate(pointer, layout); }
     }
     /// Match the allocation's original layout and use a new size at least as large.
     [[unsafe]]
     auto grow(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        auto state    = state_->lock().unwrap_unchecked();
-        auto tracking = TrackingAllocator(::alloc::allocator_ref(state->upstream), state->tracker);
-        [[unsafe]] { return tracking.grow(pointer, old_layout, new_layout); }
+        auto state = state_->lock().unwrap_unchecked();
+        [[unsafe]] { return state->tracking.grow(pointer, old_layout, new_layout); }
     }
     /// Has the same ownership and layout requirements as `grow`.
     [[unsafe]]
     auto grow_zeroed(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        auto state    = state_->lock().unwrap_unchecked();
-        auto tracking = TrackingAllocator(::alloc::allocator_ref(state->upstream), state->tracker);
-        [[unsafe]] { return tracking.grow_zeroed(pointer, old_layout, new_layout); }
+        auto state = state_->lock().unwrap_unchecked();
+        [[unsafe]] { return state->tracking.grow_zeroed(pointer, old_layout, new_layout); }
     }
     /// Match the allocation's original layout and use a new size no larger than the old one.
     [[unsafe]]
     auto shrink(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        auto state    = state_->lock().unwrap_unchecked();
-        auto tracking = TrackingAllocator(::alloc::allocator_ref(state->upstream), state->tracker);
-        [[unsafe]] { return tracking.shrink(pointer, old_layout, new_layout); }
+        auto state = state_->lock().unwrap_unchecked();
+        [[unsafe]] { return state->tracking.shrink(pointer, old_layout, new_layout); }
     }
 };
 } // namespace rstd::alloc

@@ -94,6 +94,9 @@ public:
     }
 };
 
+/// The borrowed upstream must outlive every handle and allocation from this budget.
+using Budget = BudgetAllocator<ref<dyn<Allocator>>>;
+
 } // namespace rstd::alloc
 
 namespace rstd
