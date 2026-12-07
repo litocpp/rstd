@@ -160,6 +160,10 @@ constexpr auto ref<str>::trim() const noexcept -> ref<str> {
     }
 }
 
+constexpr auto mut_ref<str>::trim() const noexcept -> ref<str> {
+    return as_ref().trim();
+}
+
 constexpr auto ref<str>::bytes() const noexcept -> str_::Bytes {
     return str_::Bytes(*this);
 }

@@ -38,7 +38,8 @@ struct XdgEnvironment {
 
 auto valid_absolute(ref<Path> path) -> bool {
     if (! path.is_absolute()) return false;
-    for (auto byte : path.as_os_str().as_encoded_bytes())
+    auto const os_str = path.as_os_str();
+    for (auto byte : os_str.as_encoded_bytes())
         if (byte == u8()) return false;
     return true;
 }
