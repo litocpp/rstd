@@ -5,5 +5,6 @@ export import :collections.btree_set;
 export import :collections.hash_table;
 export import :collections.hash_map;
 export import :collections.hash_set;
+export import :collections.hive;
 export import :collections.lru_map;
 export import :collections.vec_deque;

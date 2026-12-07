@@ -47,6 +47,7 @@ target_sources(
          src/collections/hash_table.cppm
          src/collections/hash_map.cppm
          src/collections/hash_set.cppm
+         src/collections/hive.cppm
          src/collections/lru_map.cppm
          src/collections/vec_deque.cppm
          src/hash/random.cppm)
