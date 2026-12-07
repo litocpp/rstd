@@ -51,6 +51,7 @@ public:
     auto into_owned_socket() && { return rstd::move(stream_).into_owned_socket(); }
     auto close() && { return rstd::move(stream_).close(); }
     auto recv(usize maximum_size = usize(65536)) const { return stream_.recv(maximum_size); }
+    auto recv_into(bytes::BytesMut buffer) const { return stream_.recv_into(rstd::move(buffer)); }
     auto send(bytes::Bytes data) const { return stream_.send(rstd::move(data)); }
     auto send_all(bytes::Bytes data) const { return stream_.send_all(rstd::move(data)); }
     auto shutdown() { return stream_.shutdown(); }
