@@ -496,3 +496,153 @@ TEST(ArcRaw, DynamicRetainReleasePreservesMetadata) {
     ArcDyn::decrement_strong_count(pointer);
     EXPECT_EQ(drops, 1);
 }
+
+namespace
+{
+
+struct SliceCloneCounts {
+    int clones {};
+    int drops {};
+    int throw_on_clone {};
+};
+
+struct alignas(64) SliceCloneValue : rstd::DefaultInClass<SliceCloneValue, rstd::clone::Clone> {
+    SliceCloneCounts& counts;
+    int               value;
+    bool              cloned {};
+
+    SliceCloneValue(SliceCloneCounts& counts, int value, bool cloned = false)
+        : counts(counts), value(value), cloned(cloned) {}
+    SliceCloneValue(const SliceCloneValue&) = delete;
+    SliceCloneValue(SliceCloneValue&&)      = delete;
+    ~SliceCloneValue() {
+        if (cloned) ++counts.drops;
+    }
+
+    auto clone() const -> SliceCloneValue {
+        ++counts.clones;
+#if defined(__cpp_exceptions)
+        if (counts.clones == counts.throw_on_clone) throw value;
+#endif
+        return { counts, value, true };
+    }
+
+    void clone_from(const SliceCloneValue& source) { value = source.value; }
+};
+
+} // namespace
+
+TEST(ArcCloneFromRef, ClonesAlignedSliceAndRetainsItsAllocator) {
+    using rstd::slice;
+    using rstd::u64;
+    using rstd::usize;
+    auto             tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    SliceCloneCounts counts;
+    SliceCloneValue  source[] { { counts, 7 }, { counts, 13 } };
+    auto             arc = Arc<SliceCloneValue[]>::clone_from_ref_in(
+        tracker.clone(), slice<SliceCloneValue>::from_array(source));
+    EXPECT_EQ(arc.deref().len(), usize(2));
+    EXPECT_EQ(arc.deref()[usize()].value, 7);
+    EXPECT_EQ(arc.deref()[usize(1)].value, 13);
+    EXPECT_EQ(
+        reinterpret_cast<rstd::uintptr_t>(arc.as_ptr().as_raw_ptr()) % alignof(SliceCloneValue), 0);
+    EXPECT_EQ(counts.clones, 2);
+    EXPECT_EQ(tracker.snapshot().allocations, u64(1));
+
+    auto weak      = arc.downgrade();
+    auto allocator = arc.allocator_owner();
+    arc.reset();
+    EXPECT_FALSE(weak.upgrade());
+    EXPECT_EQ(counts.drops, 2);
+    EXPECT_EQ(tracker.snapshot().deallocations, u64());
+    weak.reset();
+    EXPECT_EQ(tracker.snapshot().deallocations, u64());
+    std::thread([allocator = rstd::move(allocator)]() mutable {
+        allocator = {};
+    }).join();
+    EXPECT_EQ(tracker.snapshot().deallocations, u64(1));
+    EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+}
+
+TEST(ArcCloneFromRef, CopiesAnEmptyByteSlice) {
+    using rstd::u64;
+    auto tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    auto empty   = Arc<rstd::u8[]>::clone_from_ref_in(tracker.clone(), rstd::slice<rstd::u8> {});
+    EXPECT_EQ(empty.strong_count(), rstd::usize(1));
+    EXPECT_TRUE(empty.deref().is_empty());
+    EXPECT_EQ(tracker.snapshot().allocations, u64(1));
+    empty.reset();
+    EXPECT_EQ(tracker.snapshot().deallocations, u64(1));
+}
+
+TEST(ReferenceCloneFromRef, ClonesSizedValuesAndLeavesSourceUntouchedOnAllocationFailure) {
+    using rstd::rc::Rc;
+    using rstd::u64;
+    using rstd::usize;
+    SliceCloneCounts counts;
+    SliceCloneValue  source[] { { counts, 9 } };
+    auto             allocation_budget = rstd::alloc::BudgetAllocator<>::try_make(usize()).unwrap();
+    auto             view              = rstd::slice<SliceCloneValue>::from_array(source);
+    EXPECT_TRUE(
+        Arc<SliceCloneValue>::try_clone_from_ref_in(allocation_budget.clone(), source[0]).is_err());
+    EXPECT_TRUE(
+        Rc<SliceCloneValue>::try_clone_from_ref_in(allocation_budget.clone(), source[0]).is_err());
+    EXPECT_TRUE(
+        Arc<SliceCloneValue[]>::try_clone_from_ref_in(allocation_budget.clone(), view).is_err());
+    EXPECT_TRUE(
+        Rc<SliceCloneValue[]>::try_clone_from_ref_in(allocation_budget.clone(), view).is_err());
+    EXPECT_EQ(counts.clones, 0);
+    EXPECT_EQ(allocation_budget.statistics().live_bytes, usize());
+
+    auto tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    auto arc     = Arc<SliceCloneValue>::clone_from_ref_in(tracker.clone(), source[0]);
+    auto rc      = Rc<SliceCloneValue>::clone_from_ref_in(tracker.clone(), source[0]);
+    EXPECT_EQ(arc->value, 9);
+    EXPECT_EQ(rc->value, 9);
+    EXPECT_EQ(counts.clones, 2);
+    EXPECT_EQ(tracker.snapshot().allocations, u64(2));
+    const auto byte     = rstd::u8(42);
+    auto       arc_byte = Arc<rstd::u8>::clone_from_ref_in(tracker.clone(), byte);
+    auto       rc_byte  = Rc<rstd::u8>::clone_from_ref_in(tracker.clone(), byte);
+    EXPECT_EQ(*arc_byte.deref(), byte);
+    EXPECT_EQ(*rc_byte.deref(), byte);
+    arc_byte.reset();
+    rc_byte.reset();
+    arc.reset();
+    rc.reset();
+    EXPECT_EQ(counts.drops, 2);
+    EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+}
+
+#if defined(__cpp_exceptions)
+TEST(ReferenceCloneFromRef, DropsInitializedElementsWhenCloningThrows) {
+    using rstd::rc::Rc;
+    using rstd::u64;
+    auto             tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    SliceCloneCounts counts;
+    SliceCloneValue  source[] { { counts, 1 }, { counts, 2 }, { counts, 3 } };
+    auto             view = rstd::slice<SliceCloneValue>::from_array(source);
+    counts.throw_on_clone = 2;
+    try {
+        auto result = Arc<SliceCloneValue[]>::try_clone_from_ref_in(tracker.clone(), view);
+        EXPECT_TRUE(result.is_err());
+    } catch (int value) {
+        EXPECT_EQ(value, 2);
+    }
+    EXPECT_EQ(counts.clones, 2);
+    EXPECT_EQ(counts.drops, 1);
+    EXPECT_EQ(tracker.snapshot().deallocations, u64(1));
+
+    counts.throw_on_clone = 4;
+    try {
+        auto result = Rc<SliceCloneValue[]>::try_clone_from_ref_in(tracker.clone(), view);
+        EXPECT_TRUE(result.is_err());
+    } catch (int value) {
+        EXPECT_EQ(value, 2);
+    }
+    EXPECT_EQ(counts.clones, 4);
+    EXPECT_EQ(counts.drops, 2);
+    EXPECT_EQ(tracker.snapshot().deallocations, u64(2));
+    EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+}
+#endif

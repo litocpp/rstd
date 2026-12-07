@@ -185,12 +185,33 @@ auto arc_header(mut_ptr<T> pointer) noexcept -> ArcHeader* {
     }
 }
 
+// The slice prefix precedes ArcHeader, so the value still locates the header at its usual offset.
+template<typename T, typename A>
+struct alignas(ArcHeader) alignas(typename mut_ptr<T>::storage_type) alignas(A) ArcSliceStorage {
+    [[no_unique_address]]
+    A      allocator;
+    Layout layout;
+};
+
+template<typename T, typename A>
+auto arc_slice_storage(ArcHeader* header) noexcept -> ArcSliceStorage<T, A>* {
+    using Storage = ArcSliceStorage<T, A>;
+    [[unsafe]] {
+        auto* base = reinterpret_cast<rstd::byte*>(header) - sizeof(Storage);
+        return rstd::launder(reinterpret_cast<Storage*>(base));
+    }
+}
+
 template<typename T, typename A>
 struct ArcAllocatorAccess {
     static auto stored(ArcHeader* header) noexcept -> A& {
-        constexpr auto offset = ARC_ALLOCATION_LAYOUT<T, A>->allocator_offset;
-        return *rstd::launder(
-            reinterpret_cast<A*>(reinterpret_cast<rstd::byte*>(header) + offset.to_primitive()));
+        if constexpr (mtp::DSTArray<T>) {
+            return arc_slice_storage<mtp::rm_ext<T>, A>(header)->allocator;
+        } else {
+            constexpr auto offset = ARC_ALLOCATION_LAYOUT<T, A>->allocator_offset;
+            return *rstd::launder(reinterpret_cast<A*>(reinterpret_cast<rstd::byte*>(header) +
+                                                       offset.to_primitive()));
+        }
     }
     static auto allocator(ArcHeader* header) noexcept -> ref<dyn<Allocator>> {
         if constexpr (mtp::same_as<A, ::alloc::Global>)
@@ -226,6 +247,56 @@ void arc_release_allocation(ArcHeader* header) noexcept {
     }
 }
 
+template<typename T, typename A>
+void arc_release_slice(ArcHeader* header) noexcept {
+    auto*      storage   = arc_slice_storage<T, A>(header);
+    auto       allocator = rstd::move(storage->allocator);
+    const auto layout    = storage->layout;
+    rstd::destroy_at(header);
+    rstd::destroy_at(storage);
+    [[unsafe]] { rstd::as<Allocator>(allocator).deallocate(storage, layout); }
+}
+
+template<typename T, typename A>
+auto arc_try_clone_slice_in(A allocator, slice<T> source)
+    -> Result<mut_ptr<T[]>, rstd::alloc::AllocError> {
+    static_assert(__is_nothrow_constructible(A, A&&), "allocator moves must not throw");
+    using Storage                = ArcSliceStorage<T, A>;
+    using Element                = typename mut_ptr<T>::storage_type;
+    constexpr auto prefix        = Layout::make<Storage>();
+    constexpr auto header_layout = Layout::make<ArcHeader>();
+    auto           elements      = Layout::array<T>(source.len());
+    if (! elements) return Err(rstd::alloc::AllocError {});
+    usize header_offset;
+    auto  with_header = prefix.extend(header_layout, header_offset);
+    if (! with_header) return Err(rstd::alloc::AllocError {});
+    usize data_offset;
+    auto  combined = with_header->extend(*elements, data_offset);
+    if (! combined) return Err(rstd::alloc::AllocError {});
+    const auto layout     = combined->pad_to_align();
+    auto       allocation = rstd::as<Allocator>(allocator).allocate(layout);
+    if (allocation.is_err()) return Err(rstd::alloc::AllocError {});
+    auto* base = static_cast<rstd::byte*>(allocation.unwrap_unchecked().pointer);
+    rstd::construct_at(reinterpret_cast<Storage*>(base), rstd::move(allocator), layout);
+    auto* header =
+        rstd::construct_at(reinterpret_cast<ArcHeader*>(base + header_offset.to_primitive()));
+    static constexpr ArcAllocationOps operations { &arc_release_slice<T, A>,
+                                                   &ArcAllocatorAccess<T[], A>::allocator,
+                                                   &ArcAllocatorAccess<T[], A>::owner,
+                                                   false };
+    header->allocation = &operations;
+    struct Guard {
+        ArcHeader* header;
+        ~Guard() {
+            if (header) arc_release_slice<T, A>(header);
+        }
+    } guard { header };
+    auto* data = reinterpret_cast<Element*>(base + data_offset.to_primitive());
+    [[unsafe]] { ::alloc::clone_slice_into(source, mut_ptr<T>::from_raw_parts(data)); }
+    guard.header = nullptr;
+    return Ok(mut_ptr<T[]>::from_raw_parts(data, source.len()));
+}
+
 template<typename T, bool AllocatorBound = false, typename A, typename F>
 auto arc_try_allocate_value_with(A allocator, F&& initialize)
     -> Result<mut_ptr<T>, rstd::alloc::AllocError> {
@@ -255,10 +326,11 @@ auto arc_try_allocate_value_with(A allocator, F&& initialize)
                 if (header) header->allocation->release(header);
             }
         } guard { header };
-        auto* value = reinterpret_cast<T*>(base + allocation.value_offset.to_primitive());
-        initialize(value, header->allocation->allocator(header));
-        guard.header = nullptr;
-        return Ok(mut_ptr<T>::from_raw_parts(value));
+        auto* data = base + allocation.value_offset.to_primitive();
+        initialize(reinterpret_cast<T*>(data), header->allocation->allocator(header));
+        guard.header  = nullptr;
+        using Storage = typename mut_ptr<T>::storage_type;
+        return Ok(mut_ptr<T>::from_raw_parts(reinterpret_cast<Storage*>(data)));
     }
 }
 
@@ -473,6 +545,41 @@ public:
         requires requires { try_make_in(rstd::move(allocator), rstd::forward<Args>(args)...); }
     {
         auto result = try_make_in(rstd::move(allocator), rstd::forward<Args>(args)...);
+        if (result.is_err()) rstd::panic { "Arc allocation failed" };
+        return result.unwrap_unchecked();
+    }
+
+    /// Clones a borrowed value into a new reference-counted allocation.
+    template<typename A>
+    static auto try_clone_from_ref_in(A allocator, const T& source)
+        -> Result<Arc, rstd::alloc::AllocError>
+        requires Impled<T, Sized, Clone> && Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator>
+    {
+        auto result = arc_try_allocate_value_with<T>(
+            rstd::move(allocator), [&](T* pointer, ref<dyn<Allocator>>) {
+                [[unsafe]] { ::alloc::clone_value_into(source, pointer); }
+            });
+        if (result.is_err()) return Err(rstd::alloc::AllocError {});
+        return Ok(Arc { ArcData<T> { .pointer = result.unwrap_unchecked() } });
+    }
+
+    /// Clones a borrowed slice with its control block and elements in one allocation.
+    template<typename A, typename U>
+    static auto try_clone_from_ref_in(A allocator, ref<U> source)
+        -> Result<Arc, rstd::alloc::AllocError>
+        requires Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator> && mtp::same_as<U, T> &&
+                 mtp::DSTArray<U> && (! mtp::is_const<U>) && Impled<mtp::rm_ext<U>, Clone>
+    {
+        auto result = arc_try_clone_slice_in(rstd::move(allocator), source);
+        if (result.is_err()) return Err(rstd::alloc::AllocError {});
+        return Ok(Arc { ArcData<T> { .pointer = result.unwrap_unchecked() } });
+    }
+
+    template<typename A, typename Source>
+    static auto clone_from_ref_in(A allocator, const Source& source) -> Arc
+        requires requires { try_clone_from_ref_in(rstd::move(allocator), source); }
+    {
+        auto result = try_clone_from_ref_in(rstd::move(allocator), source);
         if (result.is_err()) rstd::panic { "Arc allocation failed" };
         return result.unwrap_unchecked();
     }

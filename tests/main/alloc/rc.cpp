@@ -123,6 +123,25 @@ struct RcArrayDropProbe {
     ~RcArrayDropProbe() { ++*drops; }
 };
 
+TEST(RcCloneFromRef, CopiesUtf8IntoOneAllocation) {
+    using namespace rstd::literals;
+    auto       tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    const auto bytes   = "資料庫 · Queue"_str.as_bytes();
+    auto       owner   = Rc<const u8[]>::clone_from_ref_in(tracker.clone(), bytes);
+    EXPECT_EQ(owner.size(), bytes.len());
+    EXPECT_NE(owner.as_ptr().as_raw_ptr(), bytes.as_raw_ptr());
+    for (usize index; index < bytes.len(); ++index) EXPECT_EQ(owner.deref()[index], bytes[index]);
+    EXPECT_EQ(tracker.snapshot().allocations, u64(1));
+
+    auto weak = owner.downgrade();
+    owner.reset();
+    EXPECT_FALSE(weak.upgrade());
+    EXPECT_EQ(tracker.snapshot().deallocations, u64());
+    weak = {};
+    EXPECT_EQ(tracker.snapshot().deallocations, u64(1));
+    EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+}
+
 TEST(Rc, BasicConstruction) {
     Rc<int> empty;
     EXPECT_EQ(empty.get(), nullptr);

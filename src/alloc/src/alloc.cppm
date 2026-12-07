@@ -1,4 +1,5 @@
 module;
+#include <new>
 #include <rstd/macro.hpp>
 #include <rstd/runtime.h>
 
@@ -71,6 +72,45 @@ struct RawAllocationGuard {
         }
     }
 };
+
+/// Initializes storage with a clone of the borrowed value.
+template<typename T>
+[[unsafe]]
+void clone_value_into(const rstd::mtp::rm_const<T>& source, T* destination) {
+    auto* storage = const_cast<void*>(static_cast<const void*>(destination));
+    [[unsafe]] { ::new (storage) T(as<Clone>(source).clone()); }
+}
+
+/// Clones into suitably aligned, non-overlapping uninitialized storage.
+/// On failure, destroys the initialized prefix during unwinding.
+template<typename T>
+[[unsafe]]
+void clone_slice_into(slice<T> source, mut_ptr<T> destination) {
+    if (source.is_empty()) return;
+    if constexpr (Impled<T, Copy>) {
+        [[unsafe]] {
+            rstd::ptr_::copy_nonoverlapping(
+                ptr<T>::from_raw_parts(source.as_raw_ptr()), destination, source.len());
+        }
+    } else {
+        struct Guard {
+            mut_ptr<T> destination;
+            usize      initialized {};
+            ~Guard() {
+                [[unsafe]] {
+                    rstd::ptr_::drop_in_place(destination.template cast_array<T>(initialized));
+                }
+            }
+        } guard { destination };
+        for (const auto& element : source) {
+            [[unsafe]] {
+                ::alloc::clone_value_into(element, destination.add(guard.initialized).as_raw_ptr());
+            }
+            ++guard.initialized;
+        }
+        guard.initialized = {};
+    }
+}
 
 /// Allocates byte storage globally and constructs one T. The caller owns the returned object.
 /// Construction failure releases the storage; allocation failure invokes handle_alloc_error.

@@ -82,12 +82,13 @@ auto rc_pointer(RcData<T> data) noexcept -> mut_ptr<RcTarget<T>> {
     using Target = RcTarget<T>;
     auto* value  = data.header == nullptr ? nullptr : data.header->value;
     if constexpr (mtp::DSTArray<Target>) {
-        using Element = mtp::rm_ext<Target>;
-        return mut_ptr<Target>::from_raw_parts(reinterpret_cast<Element*>(value), data.metadata);
+        using Storage = typename mut_ptr<mtp::rm_ext<Target>>::storage_type;
+        return mut_ptr<Target>::from_raw_parts(static_cast<Storage*>(value), data.metadata);
     } else if constexpr (mtp::DST<Target>) {
         return mut_ptr<Target>::from_raw_parts(value, data.metadata);
     } else {
-        return mut_ptr<Target>::from_raw_parts(static_cast<Target*>(value));
+        using Storage = typename mut_ptr<Target>::storage_type;
+        return mut_ptr<Target>::from_raw_parts(static_cast<Storage*>(value));
     }
 }
 
@@ -203,6 +204,26 @@ struct RcEmbeddedTraitAllocatorHeader : RcHeader {
         rstd::destroy_at(self);
         rstd::as<Allocator>(allocator).deallocate(self,
                                                   Layout::make<RcEmbeddedTraitAllocatorHeader>());
+    }
+};
+
+template<typename A>
+struct RcSliceHeader : RcHeader {
+    [[no_unique_address]]
+    A      allocator;
+    Layout layout;
+
+    RcSliceHeader(A allocator, Layout layout, void* data) noexcept
+        : RcHeader(data, false, &rc_retain_embedded_value, &RcSliceHeader::release_self),
+          allocator(rstd::move(allocator)),
+          layout(layout) {}
+
+    static void release_self(RcHeader* header) noexcept {
+        auto*      self      = static_cast<RcSliceHeader*>(header);
+        auto       allocator = rstd::move(self->allocator);
+        const auto layout    = self->layout;
+        rstd::destroy_at(self);
+        [[unsafe]] { rstd::as<Allocator>(allocator).deallocate(self, layout); }
     }
 };
 
@@ -329,8 +350,8 @@ auto rc_allocate_embedded_value_with(AllocatorType allocator, Args&&... args) ->
     return RcAllocation<T> { .header = header, .pointer = pointer };
 }
 
-template<typename T, typename AllocatorType, typename... Args>
-auto rc_try_allocate_embedded_value_in(AllocatorType allocator, Args&&... args)
+template<typename T, typename AllocatorType, typename F>
+auto rc_try_allocate_embedded_value_with(AllocatorType allocator, F initialize)
     -> Result<RcAllocation<T>, rstd::alloc::AllocError> {
     static_assert(__is_nothrow_constructible(AllocatorType, AllocatorType&&),
                   "allocator moves must not throw");
@@ -346,10 +367,49 @@ auto rc_try_allocate_embedded_value_in(AllocatorType allocator, Args&&... args)
             if (header) Header::release_self(header);
         }
     } guard { header };
-    auto pointer = mut_ptr<T>::from_raw_parts(static_cast<T*>(header->value));
-    rstd::construct_at(pointer.as_raw_ptr(), rstd::forward<Args>(args)...);
-    guard.header = nullptr;
+    initialize(static_cast<T*>(header->value));
+    using Storage = typename mut_ptr<T>::storage_type;
+    auto pointer  = mut_ptr<T>::from_raw_parts(static_cast<Storage*>(header->value));
+    guard.header  = nullptr;
     return Ok(RcAllocation<T> { .header = header, .pointer = pointer });
+}
+
+template<typename T, typename AllocatorType, typename... Args>
+auto rc_try_allocate_embedded_value_in(AllocatorType allocator, Args&&... args)
+    -> Result<RcAllocation<T>, rstd::alloc::AllocError> {
+    return rc_try_allocate_embedded_value_with<T>(rstd::move(allocator), [&](T* pointer) {
+        rstd::construct_at(pointer, rstd::forward<Args>(args)...);
+    });
+}
+
+template<typename T, typename A>
+auto rc_try_clone_slice_in(A allocator, slice<T> source)
+    -> Result<RcAllocation<T[]>, rstd::alloc::AllocError> {
+    static_assert(__is_nothrow_constructible(A, A&&), "allocator moves must not throw");
+    using Header  = RcSliceHeader<A>;
+    using Storage = typename mut_ptr<T>::storage_type;
+    auto elements = Layout::array<T>(source.len());
+    if (! elements) return Err(rstd::alloc::AllocError {});
+    usize offset;
+    auto  combined = Layout::make<Header>().extend(*elements, offset);
+    if (! combined) return Err(rstd::alloc::AllocError {});
+    const auto layout     = combined->pad_to_align();
+    auto       allocation = rstd::as<Allocator>(allocator).allocate(layout);
+    if (allocation.is_err()) return Err(rstd::alloc::AllocError {});
+    auto* base = static_cast<rstd::byte*>(allocation.unwrap_unchecked().pointer);
+    auto* data = reinterpret_cast<Storage*>(base + offset.to_primitive());
+    auto* header =
+        rstd::construct_at(reinterpret_cast<Header*>(base), rstd::move(allocator), layout, data);
+    struct Guard {
+        Header* header;
+        ~Guard() {
+            if (header) Header::release_self(header);
+        }
+    } guard { header };
+    [[unsafe]] { ::alloc::clone_slice_into(source, mut_ptr<T>::from_raw_parts(data)); }
+    guard.header = nullptr;
+    return Ok(RcAllocation<T[]> { .header  = header,
+                                  .pointer = mut_ptr<T[]>::from_raw_parts(data, source.len()) });
 }
 
 template<typename T, alloc::rc::StoragePolicy Policy, typename AllocatorType, typename... Args>
@@ -584,6 +644,43 @@ public:
     Rc(T* pointer, Deleter&& deleter, AllocatorType allocator)
         requires Impled<Pointee, Sized>
         : self(rc_external_data(pointer, rstd::forward<Deleter>(deleter), rstd::move(allocator))) {}
+
+    /// Clones a borrowed value into a new reference-counted allocation.
+    template<typename A>
+    static auto try_clone_from_ref_in(A allocator, const Pointee& source)
+        -> Result<Rc, rstd::alloc::AllocError>
+        requires Impled<A, Allocator> && Impled<Pointee, Sized, Clone>
+    {
+        auto result = rc_try_allocate_embedded_value_with<Pointee>(
+            rstd::move(allocator), [&](Pointee* pointer) {
+                [[unsafe]] { ::alloc::clone_value_into(source, pointer); }
+            });
+        if (result.is_err()) return Err(rstd::alloc::AllocError {});
+        auto allocation = result.unwrap_unchecked();
+        return Ok(Rc(rc_data<T>(allocation.header, allocation.pointer)));
+    }
+
+    /// Clones a borrowed slice with its control block and elements in one allocation.
+    template<typename A, typename U>
+    static auto try_clone_from_ref_in(A allocator, ref<U> source)
+        -> Result<Rc, rstd::alloc::AllocError>
+        requires Impled<A, Allocator> && mtp::same_as<U, Pointee> && mtp::DSTArray<U> &&
+                 Impled<mtp::rm_ext<U>, Clone>
+    {
+        auto result = rc_try_clone_slice_in(rstd::move(allocator), source);
+        if (result.is_err()) return Err(rstd::alloc::AllocError {});
+        auto allocation = result.unwrap_unchecked();
+        return Ok(Rc(rc_data<T>(allocation.header, allocation.pointer)));
+    }
+
+    template<typename A, typename Source>
+    static auto clone_from_ref_in(A allocator, const Source& source) -> Rc
+        requires requires { try_clone_from_ref_in(rstd::move(allocator), source); }
+    {
+        auto result = try_clone_from_ref_in(rstd::move(allocator), source);
+        if (result.is_err()) rstd::panic { "Rc allocation failed" };
+        return result.unwrap_unchecked();
+    }
 
     auto clone() const noexcept(RC_COPY_NOEXCEPT) -> Rc {
         if (self.header != nullptr) self.header->inc_strong();
