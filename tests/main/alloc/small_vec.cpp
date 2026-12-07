@@ -241,6 +241,13 @@ TEST(SmallVec, MoveOnlyElementsKeepTheirLifetimeAcrossInlineMoveAndSpill) {
         }
 
         const auto retained = values.capacity();
+        values.truncate(1_usize);
+        ASSERT_EQ(values.len(), 1_usize);
+        EXPECT_EQ(values[0_usize].value, 3);
+        EXPECT_EQ(values[0_usize].address, &values[0_usize].value);
+        EXPECT_EQ(live, 1);
+        EXPECT_EQ(drops, 2);
+        EXPECT_EQ(values.capacity(), retained);
         values.clear();
         EXPECT_TRUE(values.is_empty());
         EXPECT_EQ(values.capacity(), retained);

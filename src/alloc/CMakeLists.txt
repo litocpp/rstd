@@ -22,6 +22,7 @@ target_sources(
          src/range_arena.cppm
          src/rc.cppm
          src/string.cppm
+         src/small_string.cppm
          src/str.cppm
          src/boxed.cppm
          src/sync.cppm

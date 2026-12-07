@@ -47,9 +47,9 @@ SmallVec {
     auto bytes() const noexcept -> const byte* {
         return spilled_ ? storage_.heap.data.as_byte_ptr() : storage_.in.as_ptr().as_byte_ptr();
     }
-    static void drop_elements(mut_ptr<byte> data, usize len) noexcept {
+    static void drop_elements(mut_ptr<byte> data, usize len, usize start = {}) noexcept {
         if constexpr (! rstd::mtp::triv_drop<T>) {
-            while (len != usize()) {
+            while (len > start) {
                 --len;
                 [[unsafe]] { rstd::ptr_::destroy(slot(data, len)); }
             }
@@ -76,6 +76,17 @@ SmallVec {
     void append_unchecked(T&& value) {
         [[unsafe]] { rstd::ptr_::construct(slot(bytes(), len_), rstd::move(value)); }
         ++len_;
+    }
+    auto source_offset(slice<T> source) const noexcept -> Option<usize> {
+        if (is_empty()) return None();
+        auto address = reinterpret_cast<rstd::uintptr_t>(source.as_raw_ptr());
+        auto base    = reinterpret_cast<rstd::uintptr_t>(bytes());
+        if (address < base) return None();
+        auto delta = address - base;
+        if (delta % sizeof(Slot) != 0) return None();
+        auto offset = usize(delta / sizeof(Slot));
+        if (offset > len_ || source.len() > len_ - offset) return None();
+        return Some(offset);
     }
     void take_elements(SmallVec& source) {
         if (source.spilled_) {
@@ -207,18 +218,7 @@ public:
         requires Impled<T, Clone>
     {
         auto result = with_capacity_in(values.len(), rstd::move(allocator));
-        if constexpr (Impled<T, Copy>) {
-            if (! values.is_empty()) {
-                [[unsafe]] {
-                    rstd::ptr_::copy_nonoverlapping(ptr<T>::from_raw_parts(values.as_raw_ptr()),
-                                                    slot(result.bytes(), usize()),
-                                                    values.len());
-                }
-                result.len_ = values.len();
-            }
-        } else {
-            for (auto const& value : values) result.append_unchecked(as<Clone>(value).clone());
-        }
+        result.extend_from_slice(values);
         return result;
     }
     static auto from_slice(slice<T> values) -> SmallVec
@@ -252,12 +252,39 @@ public:
         if (len_ == capacity()) reserve(usize(1));
         append_unchecked(rstd::move(value));
     }
-    void clear() noexcept {
-        if constexpr (! rstd::mtp::triv_drop<T>) {
-            if (len_ != usize()) drop_elements(bytes(), len_);
+
+    auto try_extend_from_slice(slice<T> source) -> Result<empty, TryReserveError>
+        requires Impled<T, Clone>
+    {
+        if (source.is_empty()) return Ok(empty {});
+        auto count    = source.len();
+        auto offset   = source_offset(source);
+        auto reserved = try_reserve(count);
+        if (reserved.is_err()) return reserved;
+        if (offset) source = as_slice().subslice(*offset, count);
+        if constexpr (Impled<T, Copy>) {
+            [[unsafe]] {
+                rstd::ptr_::copy_nonoverlapping(
+                    ptr<T>::from_raw_parts(source.as_raw_ptr()), slot(bytes(), len_), count);
+            }
+            len_ += count;
+        } else {
+            for (const auto& value : source) append_unchecked(as<Clone>(value).clone());
         }
-        len_ = usize();
+        return Ok(empty {});
     }
+    void extend_from_slice(slice<T> source)
+        requires Impled<T, Clone>
+    {
+        if (try_extend_from_slice(source).is_err()) rstd::panic { "SmallVec allocation failed" };
+    }
+
+    void truncate(usize length) noexcept {
+        if (length >= len_) return;
+        drop_elements(bytes(), len_, length);
+        len_ = length;
+    }
+    void clear() noexcept { truncate(usize()); }
 
     auto as_slice() const noexcept [[clang::lifetimebound]] -> slice<T> {
         if (is_empty()) return {};

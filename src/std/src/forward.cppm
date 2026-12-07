@@ -48,11 +48,13 @@ using rstd_alloc::rc::Weak;
 using rstd_alloc::rc::Rc;
 } // namespace rc
 
-/// UTF-8 encoded, growable string type.
+/// Owning UTF-8 strings.
 export namespace string
 {
 /// A growable UTF-8 encoded string.
 using rstd_alloc::string::String;
+using rstd_alloc::string::SmallString;
+using rstd_alloc::string::SmallStr;
 /// A trait for converting a value to a String.
 using rstd_alloc::string::ToString;
 } // namespace string

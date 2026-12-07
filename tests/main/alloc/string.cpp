@@ -4,6 +4,8 @@ import rstd;
 
 using rstd::as;
 using rstd::to_string;
+using rstd::string::SmallStr;
+using rstd::string::SmallString;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -49,6 +51,133 @@ static_assert(requires(String& value) {
     value->bytes();
     value->chars();
 });
+
+static_assert(sizeof(void*) != 8 || sizeof(SmallStr) == 24);
+static_assert(sizeof(void*) != 8 || SmallStr::inline_capacity == 23);
+static_assert(rstd::Impled<SmallStr, rstd::clone::Clone, rstd::ops::Deref>);
+static_assert(! rstd::Impled<SmallStr, rstd::ops::DerefMut>);
+
+TEST(SmallString, SpillsIntoTheSelectedAllocatorAndAppendsItsOwnView) {
+    using Allocator = rstd::alloc::SharedTrackingAllocator<>;
+    auto tracker    = Allocator::make();
+    {
+        auto text = SmallString<8, Allocator>::make_in("你"_str, tracker.clone());
+        text.push(U'好');
+        EXPECT_EQ(text, "你好"_str);
+        EXPECT_EQ(tracker.snapshot().allocations, 0_u64);
+
+        auto part = text.as_str().get(0_usize, 3_usize).unwrap();
+        EXPECT_TRUE(text.try_push_str(part).is_ok());
+        EXPECT_EQ(text, "你好你"_str);
+        EXPECT_EQ(tracker.snapshot().allocations, 1_u64);
+
+        text.push(U'🙂');
+        EXPECT_EQ(text.pop().unwrap(), rstd::Char::from_char32(U'🙂').unwrap());
+        EXPECT_EQ(text, "你好你"_str);
+        auto capacity = text.capacity();
+        text.truncate(3_usize);
+        EXPECT_EQ(text, "你"_str);
+        EXPECT_EQ(text.capacity(), capacity);
+        EXPECT_TRUE(as<rstd::fmt::Write>(text).write_str("a\0b"_str));
+        EXPECT_EQ(text, "你a\0b"_str);
+        EXPECT_EQ(text.len(), 6_usize);
+    }
+    EXPECT_EQ(tracker.snapshot().live_bytes, 0_u64);
+}
+
+TEST(SmallString, FailedConstructionAndAppendKeepUtf8AndCapacity) {
+    using Allocator = rstd::alloc::BudgetAllocator<>;
+    using Error     = ::alloc::collections::TryReserveError;
+    auto budget     = Allocator::try_make(0_usize).unwrap();
+    auto text       = SmallString<3, Allocator>::try_make_in("界"_str, budget.clone()).unwrap();
+    auto blocked    = SmallString<3, Allocator>::try_make_in("世界"_str, budget.clone());
+    ASSERT_TRUE(blocked.is_err());
+    EXPECT_EQ(blocked.unwrap_err(), Error::AllocError);
+    auto append = text.try_push_str("好"_str);
+    ASSERT_TRUE(append.is_err());
+    EXPECT_EQ(append.unwrap_err(), Error::AllocError);
+    EXPECT_EQ(text, "界"_str);
+    EXPECT_EQ(text.capacity(), 3_usize);
+    EXPECT_EQ(budget.statistics().live_bytes, 0_usize);
+}
+
+TEST(SmallString, CloneUsesTheSourceAllocatorAndCloneFromKeepsTheDestination) {
+    using Allocator            = rstd::alloc::SharedTrackingAllocator<>;
+    auto source_allocator      = Allocator::make();
+    auto destination_allocator = Allocator::make();
+    auto source = SmallString<4, Allocator>::make_in("源字符串"_str, source_allocator.clone());
+    auto copy   = as<rstd::clone::Clone>(source).clone();
+    EXPECT_EQ(copy, source);
+    EXPECT_NE(copy.as_bytes().as_raw_ptr(), source.as_bytes().as_raw_ptr());
+    EXPECT_EQ(source_allocator.snapshot().allocations, 2_u64);
+
+    auto destination = SmallString<4, Allocator>::make_in(destination_allocator.clone());
+    destination.clone_from(source);
+    EXPECT_EQ(destination, source);
+    EXPECT_EQ(source_allocator.snapshot().allocations, 2_u64);
+    EXPECT_EQ(destination_allocator.snapshot().allocations, 1_u64);
+}
+
+TEST(SmallStringDeathTest, TruncateRejectsANonBoundaryByteOffset) {
+    auto text = SmallString<>::make("a右"_str);
+    EXPECT_DEATH(text.truncate(2_usize), "UTF-8 character boundary");
+}
+
+TEST(SmallStr, CopiesInlineBytesAndSharesLongBytes) {
+    const auto sample       = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"_str;
+    const auto boundary     = usize(SmallStr::inline_capacity);
+    const auto short_text   = sample.get(0_usize, boundary).unwrap();
+    const auto long_text    = sample.get(0_usize, boundary + 1_usize).unwrap();
+    auto       tracker      = rstd::alloc::SharedTrackingAllocator<>::make();
+    auto       text         = SmallStr::make_in(short_text, tracker.clone());
+    auto       inline_clone = text.clone();
+    EXPECT_EQ(inline_clone, short_text);
+    EXPECT_NE(inline_clone.as_bytes().as_raw_ptr(), text.as_bytes().as_raw_ptr());
+    EXPECT_EQ(tracker.snapshot().allocations, 0_u64);
+
+    auto shared       = SmallStr::make_in(long_text, tracker.clone());
+    auto shared_clone = shared.clone();
+    EXPECT_EQ(shared_clone.as_bytes().as_raw_ptr(), shared.as_bytes().as_raw_ptr());
+    EXPECT_EQ(tracker.snapshot().allocations, 1_u64);
+    text = rstd::move(shared_clone);
+    shared.clone_from(inline_clone);
+    EXPECT_EQ(shared, short_text);
+    EXPECT_EQ(text, long_text);
+    EXPECT_EQ(rstd::format("{}", text), long_text);
+    EXPECT_EQ(tracker.snapshot().deallocations, 0_u64);
+    text = SmallStr::make();
+    EXPECT_EQ(tracker.snapshot().deallocations, 1_u64);
+    EXPECT_EQ(tracker.snapshot().live_bytes, 0_u64);
+}
+
+TEST(SmallStr, ConvertsFromMutableTextUsingTheDestinationAllocator) {
+    using Allocator  = rstd::alloc::SharedTrackingAllocator<>;
+    auto source      = Allocator::make();
+    auto destination = Allocator::make();
+    auto text = SmallString<4, Allocator>::make_in("一首放在资料库里的歌 · a long song title"_str,
+                                                   source.clone());
+    auto snapshot = text.to_small_str_in(destination.clone());
+    EXPECT_EQ(snapshot, text);
+    EXPECT_EQ(snapshot, String::make(text.as_str()));
+    EXPECT_NE(snapshot.as_bytes().as_raw_ptr(), text.as_bytes().as_raw_ptr());
+    EXPECT_EQ(source.snapshot().allocations, 1_u64);
+    EXPECT_EQ(destination.snapshot().allocations, 1_u64);
+    text.clear();
+    EXPECT_TRUE(text.is_empty());
+    EXPECT_EQ(snapshot, "一首放在资料库里的歌 · a long song title"_str);
+}
+
+TEST(SmallStr, AllocationFailureOnlyAppliesToTheSharedRepresentation) {
+    auto budget = rstd::alloc::BudgetAllocator<>::try_make(0_usize).unwrap();
+    auto local  = SmallStr::try_make_in("短\0文"_str, budget.clone()).unwrap();
+    EXPECT_EQ(local, "短\0文"_str);
+    EXPECT_EQ(local.len(), 7_usize);
+    auto blocked = SmallStr::try_make_in("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"_str,
+                                         budget.clone());
+    EXPECT_TRUE(blocked.is_err());
+    EXPECT_EQ(budget.statistics().failures, 1_usize);
+    EXPECT_EQ(budget.statistics().live_bytes, 0_usize);
+}
 
 TEST(String, CollectAndExtendChars) {
     auto value = rstd::iter::once(U'a').chain(rstd::iter::once(U'ß')).collect<String>();

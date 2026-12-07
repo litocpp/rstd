@@ -14,6 +14,7 @@ export import :pool;
 export import :fixed_buffer;
 export import :ffi;
 export import :string;
+export import :small_string;
 export import :sync;
 export import :collections;
 export import :hash.random;
