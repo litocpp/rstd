@@ -1693,7 +1693,7 @@ TEST(AllocationOwnership, BytesTypedConversionPreservesOriginalLayoutAndRelease)
         auto  raw     = rstd::move(values).into_bytes();
         EXPECT_EQ(state.allocations, before);
         EXPECT_EQ(raw.capacity(), usize(8 * sizeof(u32)));
-        auto bytes = rstd::bytes::Bytes::from_vec(rstd::move(raw));
+        auto bytes = rstd::bytes::Bytes::from_buffer(rstd::move(raw));
         EXPECT_EQ(bytes.data(), pointer);
         EXPECT_EQ(state.allocations, before + 1);
         auto snapshot = bytes.clone();
@@ -1709,7 +1709,7 @@ TEST(AllocationOwnership, BytesTypedConversionPreservesOriginalLayoutAndRelease)
     EXPECT_EQ(state.releases, 1);
 }
 
-TEST(AllocationOwnership, ByteVecNormalizesLayoutWhenTransferredToBox) {
+TEST(AllocationOwnership, ByteBufferNormalizesLayoutWhenTransferredToBox) {
     OwnershipState state;
     {
         auto values =
@@ -1726,6 +1726,30 @@ TEST(AllocationOwnership, ByteVecNormalizesLayoutWhenTransferredToBox) {
         state.fail = false;
         auto boxed = restored.try_into_boxed_slice().unwrap();
         EXPECT_EQ(boxed.as_ptr().len(), usize(sizeof(u32)));
+    }
+    EXPECT_EQ(state.invalid_releases, 0);
+    EXPECT_EQ(state.allocations, state.deallocations);
+    EXPECT_EQ(state.live, usize());
+}
+
+TEST(AllocationOwnership, ByteBufferPreservesAllocationWhenArcControlAllocationFails) {
+    OwnershipState state;
+    {
+        auto allocator = SharedOwner::make(OwnershipAllocator(state));
+        auto buffer    = alloc::vec::ByteBuffer<SharedOwner>::with_capacity_in(
+            usize(16), usize(64), rstd::move(allocator));
+        buffer.resize(usize(2), u8(42));
+        const auto* pointer = buffer.data();
+        state.fail          = true;
+        auto refused        = rstd::move(buffer).try_into_arc();
+        ASSERT_TRUE(refused.is_err());
+        auto restored = rstd::move(refused).unwrap_err();
+        EXPECT_EQ(restored.data(), pointer);
+        EXPECT_EQ(restored.allocation_alignment(), usize(64));
+        EXPECT_EQ(restored.as_slice()[usize(1)], u8(42));
+        state.fail  = false;
+        auto shared = rstd::move(restored).try_into_arc().unwrap();
+        EXPECT_EQ(shared->data(), pointer);
     }
     EXPECT_EQ(state.invalid_releases, 0);
     EXPECT_EQ(state.allocations, state.deallocations);

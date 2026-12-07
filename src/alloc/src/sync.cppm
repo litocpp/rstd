@@ -298,7 +298,7 @@ auto arc_try_clone_slice_in(A allocator, slice<T> source)
 }
 
 template<typename T, bool AllocatorBound = false, typename A, typename F>
-auto arc_try_allocate_value_with(A allocator, F&& initialize)
+auto arc_try_allocate_value_with(A& allocator, F&& initialize)
     -> Result<mut_ptr<T>, rstd::alloc::AllocError> {
     static_assert(__is_nothrow_constructible(A, A&&), "allocator moves must not throw");
     if constexpr (ARC_ALLOCATION_LAYOUT<T, A>.is_none()) {
@@ -337,10 +337,9 @@ auto arc_try_allocate_value_with(A allocator, F&& initialize)
 template<typename T, typename A, typename... Args>
 auto arc_try_allocate_value_in(A allocator, Args&&... args)
     -> Result<mut_ptr<T>, rstd::alloc::AllocError> {
-    return arc_try_allocate_value_with<T>(
-        rstd::move(allocator), [&](T* value, ref<dyn<Allocator>>) {
-            rstd::construct_at(value, rstd::forward<Args>(args)...);
-        });
+    return arc_try_allocate_value_with<T>(allocator, [&](T* value, ref<dyn<Allocator>>) {
+        rstd::construct_at(value, rstd::forward<Args>(args)...);
+    });
 }
 
 template<typename T>
@@ -495,27 +494,39 @@ public:
         return Ok(Arc { ArcData<T> { .pointer = result.unwrap_unchecked() } });
     }
 
+    /// Moves an rvalue allocator only after allocating the control block.
     /// The factory borrows the allocator at its final address in the control block.
     /// The borrow remains valid until the value is destroyed; it must not escape that lifetime.
     /// Values created this way cannot be extracted with try_unwrap.
     template<typename A, typename F>
-    static auto try_make_in_with(A allocator, F factory) -> Result<Arc, rstd::alloc::AllocError>
-        requires Impled<T, Sized> && Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator> &&
+    static auto try_make_in_with(A&& allocator, F factory) -> Result<Arc, rstd::alloc::AllocError>
+        requires Impled<T, Sized> &&
+                 Impled<mtp::rm_cvf<A>, Allocator, rstd::alloc::ThreadSafeAllocator> &&
+                 __is_constructible(mtp::rm_cvf<A>, A&&) &&
                  requires(ref<dyn<Allocator>> borrowed) { T(factory(borrowed)); }
     {
-        auto result = arc_try_allocate_value_with<T, true>(
-            rstd::move(allocator), [&](T* value, ref<dyn<Allocator>> borrowed) {
-                rstd::construct_at(value, factory(borrowed));
-            });
-        if (result.is_err()) return Err(rstd::alloc::AllocError {});
-        return Ok(Arc { ArcData<T> { .pointer = result.unwrap_unchecked() } });
+        using StoredAllocator = mtp::rm_cvf<A>;
+        auto make = [&](StoredAllocator& owned) -> Result<Arc, rstd::alloc::AllocError> {
+            auto result = arc_try_allocate_value_with<T, true>(
+                owned, [&](T* value, ref<dyn<Allocator>> borrowed) {
+                    rstd::construct_at(value, factory(borrowed));
+                });
+            if (result.is_err()) return Err(rstd::alloc::AllocError {});
+            return Ok(Arc { ArcData<T> { .pointer = result.unwrap_unchecked() } });
+        };
+        if constexpr (mtp::same_as<A, StoredAllocator>) {
+            return make(allocator);
+        } else {
+            auto owned = StoredAllocator(rstd::forward<A>(allocator));
+            return make(owned);
+        }
     }
 
     template<typename A, typename F>
-    static auto make_in_with(A allocator, F factory) -> Arc
-        requires requires { try_make_in_with(rstd::move(allocator), rstd::move(factory)); }
+    static auto make_in_with(A&& allocator, F factory) -> Arc
+        requires requires { try_make_in_with(rstd::forward<A>(allocator), rstd::move(factory)); }
     {
-        auto result = try_make_in_with(rstd::move(allocator), rstd::move(factory));
+        auto result = try_make_in_with(rstd::forward<A>(allocator), rstd::move(factory));
         if (result.is_err()) rstd::panic { "Arc allocation failed" };
         return result.unwrap_unchecked();
     }

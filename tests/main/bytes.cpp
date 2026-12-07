@@ -596,10 +596,9 @@ TEST(Bytes, TypedVecTransfersNativeBytesAndAlignment) {
 TEST(BytesAllocator, DetachGrowAndSplitRetainStorageAlignment) {
     auto tracker = SharedTrackingAllocator<>::make();
     {
-        auto values = Vec<u8, SharedTrackingAllocator<>>::with_capacity_aligned_in(
-            usize(32), usize(256), tracker.clone());
+        auto values = BytesMut::with_capacity_aligned_in(usize(32), usize(256), tracker.clone());
         values.extend_from_slice("abcdefghijkl"_bytes);
-        auto bytes = Bytes::from_vec(rstd::move(values));
+        auto bytes = rstd::move(values).freeze();
         EXPECT_EQ(bytes.alignment(), usize(256));
         bytes.advance(usize(4));
         EXPECT_EQ(bytes.alignment(), usize(4));
@@ -719,10 +718,9 @@ TEST(BytesAllocator, SlicesAndSplitsRetainOneAllocationWithoutCopying) {
 TEST(BytesAllocator, EmptySlicesPreserveOffsetCapacityAndAllocator) {
     auto tracker = SharedTrackingAllocator<>::make();
     {
-        auto values = Vec<u8, SharedTrackingAllocator<>>::with_capacity_aligned_in(
-            usize(16), usize(64), tracker.clone());
+        auto values = BytesMut::with_capacity_aligned_in(usize(16), usize(64), tracker.clone());
         values.extend_from_slice("abcd"_bytes);
-        auto  source = Bytes::from_vec(rstd::move(values));
+        auto  source = rstd::move(values).freeze();
         auto* base   = source.data();
         auto  empty  = source.slice(usize(3), usize(3));
         EXPECT_TRUE(empty.is_empty());

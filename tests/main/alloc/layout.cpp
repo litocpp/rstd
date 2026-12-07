@@ -21,6 +21,9 @@ static_assert(! std::is_aggregate_v<Layout>);
 static_assert(empty_layout.size() == usize() && empty_layout.align() == usize(1));
 static_assert(Layout::make<LayoutAligned>().align() == usize(64));
 static_assert(Layout::array<u8>(usize(7))->size() == usize(7));
+static_assert(Layout::array<u8>(usize(7))->align() == Layout::make<u8>().align());
+static_assert(sizeof(Vec<u8>) == sizeof(void*) + 2 * sizeof(usize));
+static_assert(sizeof(String) == sizeof(Vec<u8>));
 static_assert(Layout::array<LayoutAligned>(usize(2))->size() == usize(128));
 static_assert(Layout::from_size_align(usize(1), usize(3)).is_none());
 static_assert(Layout::array<u8>(layout_limit).is_some());
@@ -113,21 +116,21 @@ TEST(Layout, ExtendAndAlignmentAdjustmentPreserveInvariantsAndFailureOffset) {
     EXPECT_GE(cpp.align(), usize(__STDCPP_DEFAULT_NEW_ALIGNMENT__));
 }
 
-TEST(Layout, VecRejectsInvalidOrOversizedAlignedRequestsBeforeAllocation) {
+TEST(Layout, ByteBufferRejectsInvalidOrOversizedAlignedRequestsBeforeAllocation) {
     int calls    = 0;
-    using Values = Vec<u8, LayoutFailingAllocator>;
+    using Values = alloc::vec::ByteBuffer<LayoutFailingAllocator>;
     using Error  = alloc::collections::TryReserveError;
     for (auto alignment : { usize(), usize(3) }) {
-        auto value = Values::try_with_capacity_aligned_in(
-            usize(1), alignment, LayoutFailingAllocator { &calls });
+        auto value =
+            Values::try_with_capacity_in(usize(1), alignment, LayoutFailingAllocator { &calls });
         EXPECT_EQ(value.unwrap_err(), Error::CapacityOverflow);
     }
-    auto oversized = Values::try_with_capacity_aligned_in(
-        layout_limit, usize(64), LayoutFailingAllocator { &calls });
+    auto oversized =
+        Values::try_with_capacity_in(layout_limit, usize(64), LayoutFailingAllocator { &calls });
     EXPECT_EQ(oversized.unwrap_err(), Error::CapacityOverflow);
     EXPECT_EQ(calls, 0);
-    auto valid = Values::try_with_capacity_aligned_in(
-        usize(3), usize(64), LayoutFailingAllocator { &calls });
+    auto valid =
+        Values::try_with_capacity_in(usize(3), usize(64), LayoutFailingAllocator { &calls });
     EXPECT_EQ(valid.unwrap_err(), Error::AllocError);
     EXPECT_EQ(calls, 1);
 }

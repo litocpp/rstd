@@ -38,9 +38,8 @@ TEST(TcpOwned, ReceiveIntoReusesAlignedStorageThroughEofAndHalfClose) {
     auto runtime   = async::RuntimeBuilder::current_thread().enable_all().build().unwrap();
     auto sockets   = pair(runtime);
     auto allocator = rstd::alloc::SharedTrackingAllocator<>::make();
-    auto storage   = Vec<u8, decltype(allocator)>::with_capacity_aligned_in(
-        usize(32), usize(64), allocator.clone());
-    auto buffer   = bytes::BytesMut::from_vec(rstd::move(storage));
+    auto buffer =
+        bytes::BytesMut::with_capacity_aligned_in(usize(32), usize(64), allocator.clone());
     auto pointer  = buffer.data();
     auto capacity = buffer.capacity();
     auto before   = allocator.snapshot();

@@ -143,12 +143,6 @@ TEST(Vec, FallibleCapacityPreservesAllocatorAndClassifiesErrors) {
     }
     EXPECT_EQ(state.allocations, 1);
     EXPECT_EQ(state.deallocations, 1);
-    auto aligned =
-        Vec<u8>::try_with_capacity_aligned_in(usize(16), usize(64), ::alloc::Global {}).unwrap();
-    EXPECT_EQ(aligned.allocation_alignment(), usize(64));
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(aligned.data()) % 64, 0);
-    EXPECT_TRUE(aligned.try_reserve_exact(usize(128)).is_ok());
-    EXPECT_EQ(aligned.allocation_alignment(), usize(64));
 }
 
 TEST(Vec, FailedReservationPreservesAllocationAndElements) {
@@ -669,13 +663,11 @@ TEST(Vec, InPlaceCollectEmptyResultKeepsCompatibleAllocation) {
     EXPECT_EQ(values.capacity(), usize(9));
 }
 
-TEST(Vec, InPlaceCollectPreservesPhysicalLayoutWithTrailingBytes) {
+TEST(Vec, InPlaceCollectNormalizesAllocationWithTrailingBytes) {
     auto source = Vec<InPlaceWide>::with_capacity(usize(3));
     source.push(InPlaceWide { 1, 2, 3 });
     source.push(InPlaceWide { 4, 5, 6 });
     source.push(InPlaceWide { 7, 8, 9 });
-    auto* allocation = source.data();
-
     auto values = rstd::move(source)
                       .into_iter()
                       .map([](InPlaceWide value) {
@@ -683,7 +675,6 @@ TEST(Vec, InPlaceCollectPreservesPhysicalLayoutWithTrailingBytes) {
                       })
                       .collect<Vec<InPlaceNarrow>>();
 
-    EXPECT_EQ(static_cast<void*>(values.data()), static_cast<void*>(allocation));
     EXPECT_EQ(values.capacity(), usize(4));
     ASSERT_EQ(values.len(), usize(3));
     EXPECT_EQ(values[usize()].first, 1);
@@ -750,6 +741,36 @@ TEST(Vec, InPlaceCollectMovesNonTrivialObjectsWithoutByteRelocation) {
     }
     EXPECT_EQ(source_drops, 6);
     EXPECT_EQ(destination_drops, 6);
+}
+
+TEST(Vec, InPlaceCollectFallsBackForNonTrivialRemainder) {
+    struct Wide {
+        InPlaceSourceTracked value;
+        usize                extra {};
+    };
+    static_assert(alignof(Wide) == alignof(InPlaceDestinationTracked));
+    static_assert(sizeof(Wide) % sizeof(InPlaceDestinationTracked) != 0);
+    int source_drops      = 0;
+    int destination_drops = 0;
+    int calls             = 0;
+    {
+        auto source = Vec<Wide>::with_capacity(usize(1));
+        source.push(Wide { InPlaceSourceTracked(7, source_drops) });
+        auto destination =
+            rstd::move(source)
+                .into_iter()
+                .map([&](Wide value) {
+                    ++calls;
+                    return InPlaceDestinationTracked(value.value.value, destination_drops);
+                })
+                .collect<Vec<InPlaceDestinationTracked>>();
+        ASSERT_EQ(destination.len(), usize(1));
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(source_drops, 1);
+        EXPECT_EQ(destination[usize()].value_ptr, &destination[usize()].value);
+        EXPECT_EQ(destination[usize()].value, 7);
+    }
+    EXPECT_EQ(destination_drops, 1);
 }
 
 TEST(Vec, InPlaceCollectTakeDropsSourceTail) {
@@ -2140,9 +2161,12 @@ TEST(Vec, IntoBytesTransfersNativeRepresentationWithoutAllocation) {
     EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
 }
 
-TEST(Vec, AlignedBytesRetainAlignmentAcrossZeroCapacity) {
-    auto bytes = Vec<u8>::with_capacity_aligned_in(usize(32), usize(256), ::alloc::Global {});
-    bytes.push(u8(7));
+TEST(ByteBuffer, RetainsAlignmentAcrossZeroCapacity) {
+    auto bytes =
+        alloc::vec::ByteBuffer<>::with_capacity_in(usize(32), usize(256), ::alloc::Global {});
+    EXPECT_TRUE(bytes.try_reserve_exact(usize(128)).is_ok());
+    EXPECT_EQ(bytes.allocation_alignment(), usize(256));
+    bytes.resize(usize(1), u8(7));
     bytes.shrink_to_fit();
     EXPECT_EQ(bytes.allocation_alignment(), usize(256));
     EXPECT_EQ(bytes.capacity(), usize(1));
@@ -2150,7 +2174,7 @@ TEST(Vec, AlignedBytesRetainAlignmentAcrossZeroCapacity) {
     bytes.shrink_to_fit();
     EXPECT_EQ(bytes.capacity(), usize());
     EXPECT_EQ(bytes.allocation_alignment(), usize(256));
-    bytes.push(u8(9));
+    bytes.resize(usize(1), u8(9));
     EXPECT_EQ(bytes.allocation_alignment(), usize(256));
     EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes.data()) % 256, 0u);
 }

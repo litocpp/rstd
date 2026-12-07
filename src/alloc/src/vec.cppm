@@ -21,24 +21,38 @@ using namespace rstd::prelude;
 
 using alloc::collections::TryReserveError;
 
-/// A low-level utility for managing the backing storage of a `Vec`.
-template<typename T, typename A>
+/// Allocation storage shared by vectors and aligned byte buffers.
+template<typename T, typename A, bool ExplicitAlignment = false>
 struct RawVec {
-    mut_ptr<byte>                 ptr;
-    usize                         cap;
-    Layout                        allocation_layout;
-    RSTD_ATTR_NO_UNIQUE_ADDRESS A allocator;
+    using Alignment = mtp::cond<ExplicitAlignment, usize, empty>;
+
+    mut_ptr<byte>                         ptr;
+    usize                                 cap;
+    RSTD_ATTR_NO_UNIQUE_ADDRESS Alignment explicit_alignment;
+    RSTD_ATTR_NO_UNIQUE_ADDRESS A         allocator;
 
     static constexpr usize MIN_NON_ZERO_CAP =
         sizeof(typename mut_ptr<T>::storage_type) == 1
             ? usize(8)
             : (sizeof(typename mut_ptr<T>::storage_type) <= 1024 ? usize(4) : usize(1));
 
-    constexpr explicit RawVec(A allocator)
-        : ptr(), cap(), allocation_layout(), allocator(rstd::move(allocator)) {}
+    static constexpr auto alignment_state(usize alignment) -> Alignment {
+        if constexpr (ExplicitAlignment)
+            return alignment;
+        else
+            return {};
+    }
 
-    constexpr RawVec(mut_ptr<byte> ptr, usize cap, Layout layout, A allocator)
-        : ptr(ptr), cap(cap), allocation_layout(layout), allocator(rstd::move(allocator)) {}
+    constexpr explicit RawVec(A allocator): RawVec({}, usize(), rstd::move(allocator)) {}
+
+    constexpr RawVec(mut_ptr<byte> ptr,
+                     usize         cap,
+                     A             allocator,
+                     usize         alignment = Layout::make<T>().align())
+        : ptr(ptr),
+          cap(cap),
+          explicit_alignment(alignment_state(alignment)),
+          allocator(rstd::move(allocator)) {}
 
     RawVec(const RawVec&)                    = delete;
     auto operator=(const RawVec&) -> RawVec& = delete;
@@ -46,7 +60,7 @@ struct RawVec {
     constexpr RawVec(RawVec&& other)
         : ptr(other.ptr),
           cap(other.cap),
-          allocation_layout(other.allocation_layout),
+          explicit_alignment(other.explicit_alignment),
           allocator(rstd::move(other.allocator)) {
         other.reset_ptr();
     }
@@ -54,10 +68,10 @@ struct RawVec {
     constexpr auto operator=(RawVec&& other) -> RawVec& {
         if (this == rstd::addressof(other)) return *this;
         drop();
-        ptr               = other.ptr;
-        cap               = other.cap;
-        allocation_layout = other.allocation_layout;
-        allocator         = rstd::move(other.allocator);
+        ptr                = other.ptr;
+        cap                = other.cap;
+        explicit_alignment = other.explicit_alignment;
+        allocator          = rstd::move(other.allocator);
         other.reset_ptr();
         return *this;
     }
@@ -70,28 +84,44 @@ struct RawVec {
     }
 
     auto alignment() const noexcept -> usize {
-        auto natural = Layout::make<T>().align();
-        return allocation_layout.align() > natural ? allocation_layout.align() : natural;
+        if constexpr (ExplicitAlignment)
+            return explicit_alignment;
+        else
+            return Layout::make<T>().align();
     }
 
     static auto layout_for_capacity(usize capacity, usize alignment) -> Option<Layout> {
-        return Layout::array<T>(capacity, alignment);
+        if constexpr (ExplicitAlignment)
+            return Layout::array<T>(capacity, alignment);
+        else
+            return Layout::array<T>(capacity);
     }
 
     auto layout_for_capacity(usize capacity) const -> Option<Layout> {
         return layout_for_capacity(capacity, alignment());
     }
 
+    auto layout() const noexcept -> Layout { return layout_for_capacity(cap).unwrap_unchecked(); }
+
     static auto
     try_with_capacity(usize capacity, A allocator, usize alignment = Layout::make<T>().align())
         -> Result<RawVec, TryReserveError> {
         auto layout = layout_for_capacity(capacity, alignment);
         if (layout.is_none()) return Err(TryReserveError::CapacityOverflow);
-        if (capacity == usize()) return Ok(RawVec({}, capacity, *layout, rstd::move(allocator)));
+        if (capacity == usize()) return Ok(RawVec({}, capacity, rstd::move(allocator), alignment));
         auto result = as<Allocator>(allocator).allocate(*layout);
         if (result.is_err()) return Err(TryReserveError::AllocError);
-        return Ok(
-            RawVec(result->template as_mut_ptr<byte>(), capacity, *layout, rstd::move(allocator)));
+        return Ok(RawVec(
+            result->template as_mut_ptr<byte>(), capacity, rstd::move(allocator), alignment));
+    }
+
+    auto try_reserve(usize len, usize additional, bool exact) -> Result<empty, TryReserveError> {
+        auto required = len.checked_add(additional);
+        if (! required) return Err(TryReserveError::CapacityOverflow);
+        if (*required <= cap) return Ok(empty {});
+        auto capacity =
+            exact ? *required : cap.saturating_mul(usize(2)).max(*required).max(MIN_NON_ZERO_CAP);
+        return try_grow(capacity, len);
     }
 
     /// Reallocates the storage to a new capacity.
@@ -102,12 +132,12 @@ struct RawVec {
         if (checked_layout.is_none()) return Err(TryReserveError::CapacityOverflow);
         auto new_layout = checked_layout.unwrap_unchecked();
 
-        if (allocation_layout.size() == usize()) {
+        if (cap == usize()) {
             auto res = as<Allocator>(allocator).allocate(new_layout);
             if (res.is_err()) return Err(TryReserveError::AllocError);
             ptr = res.unwrap_unchecked().template as_mut_ptr<byte>();
         } else if constexpr (mtp::triv_copyable<T>) {
-            auto old_layout = allocation_layout;
+            auto old_layout = layout();
             auto old_ptr    = ptr;
 
             [[unsafe]] {
@@ -117,7 +147,7 @@ struct RawVec {
                 ptr = res.unwrap_unchecked().template as_mut_ptr<byte>();
             }
         } else {
-            auto old_layout = allocation_layout;
+            auto old_layout = layout();
             auto old_ptr    = ptr.as_raw_ptr();
             auto res        = as<Allocator>(allocator).allocate(new_layout);
             if (res.is_err()) return Err(TryReserveError::AllocError);
@@ -137,14 +167,13 @@ struct RawVec {
             [[unsafe]] { as<Allocator>(allocator).deallocate(old_ptr, old_layout); }
             ptr = mut_ptr<byte>::from_raw_parts(new_ptr);
         }
-        cap               = new_cap;
-        allocation_layout = new_layout;
+        cap = new_cap;
         return Ok(empty {});
     }
 
     auto try_shrink_to(usize capacity, usize len, bool preserve_alignment = true)
         -> Result<empty, TryReserveError> {
-        auto old_layout = allocation_layout;
+        auto old_layout = layout();
         auto new_layout =
             (preserve_alignment ? layout_for_capacity(capacity) : Layout::array<T>(capacity))
                 .unwrap();
@@ -160,7 +189,7 @@ struct RawVec {
                 [[unsafe]] { as<Allocator>(allocator).deallocate(old_ptr, old_layout); }
             }
             reset_ptr();
-            allocation_layout = new_layout;
+            if constexpr (ExplicitAlignment) explicit_alignment = new_layout.align();
             return Ok(empty {});
         }
 
@@ -189,8 +218,8 @@ struct RawVec {
             [[unsafe]] { as<Allocator>(allocator).deallocate(old_ptr, old_layout); }
             ptr = mut_ptr<byte>::from_raw_parts(new_ptr);
         }
-        cap               = capacity;
-        allocation_layout = new_layout;
+        cap = capacity;
+        if constexpr (ExplicitAlignment) explicit_alignment = new_layout.align();
         return Ok(empty {});
     }
 
@@ -204,15 +233,14 @@ struct RawVec {
 
     [[gnu::always_inline]]
     void reset_ptr() {
-        ptr               = {};
-        cap               = usize();
-        allocation_layout = {};
+        ptr = {};
+        cap = usize();
     }
 
     void drop() {
         if (ptr != nullptr) {
-            debug_assert(allocation_layout.size() > usize());
-            [[unsafe]] { as<Allocator>(allocator).deallocate(ptr.as_raw_ptr(), allocation_layout); }
+            debug_assert(cap != usize());
+            [[unsafe]] { as<Allocator>(allocator).deallocate(ptr.as_raw_ptr(), layout()); }
         }
         reset_ptr();
     }
@@ -252,6 +280,9 @@ struct VecIntoIter;
 export template<typename T, typename A = ::alloc::Global>
 class Vec;
 
+export template<typename A = ::alloc::Global>
+class ByteBuffer;
+
 namespace details
 {
 struct InPlaceAccess;
@@ -289,6 +320,8 @@ class SpareCapacity {
 
     template<typename, typename>
     friend class Vec;
+    template<typename>
+    friend class ByteBuffer;
 
 public:
     constexpr SpareCapacity() noexcept = default;
@@ -309,6 +342,131 @@ public:
         if (index >= length_) rstd::panic { "Vec spare capacity index out of bounds" };
         return SpareSlot<T>(pointer_.add(index * usize(sizeof(typename mut_ptr<T>::storage_type)))
                                 .template cast<T>());
+    }
+};
+
+/// Owns initialized bytes and their runtime allocation alignment.
+export template<typename A>
+class [[safety::owner]] ByteBuffer {
+    using Storage = RawVec<u8, A, true>;
+    Storage buffer_;
+    usize   len_ {};
+
+    explicit ByteBuffer(Storage buffer, usize len): buffer_(rstd::move(buffer)), len_(len) {}
+
+    template<typename, typename>
+    friend class Vec;
+    template<typename>
+    friend class ByteBuffer;
+
+public:
+    ByteBuffer(const ByteBuffer&)                    = delete;
+    auto operator=(const ByteBuffer&) -> ByteBuffer& = delete;
+    ByteBuffer(ByteBuffer&& other) noexcept
+        : buffer_(rstd::move(other.buffer_)), len_(rstd::exchange(other.len_, usize())) {}
+    ~ByteBuffer() { buffer_.drop(); }
+
+    static auto try_with_capacity_in(usize capacity, usize alignment, A allocator)
+        -> Result<ByteBuffer, TryReserveError> {
+        auto buffer = Storage::try_with_capacity(capacity, rstd::move(allocator), alignment);
+        if (buffer.is_err()) return Err(buffer.unwrap_err_unchecked());
+        return Ok(ByteBuffer(buffer.unwrap_unchecked(), usize()));
+    }
+
+    static auto with_capacity_in(usize capacity, usize alignment, A allocator) -> ByteBuffer {
+        auto result = try_with_capacity_in(capacity, alignment, rstd::move(allocator));
+        if (result.is_err()) rstd::panic { "ByteBuffer allocation failed" };
+        return result.unwrap_unchecked();
+    }
+
+    auto len() const noexcept -> usize { return len_; }
+    auto capacity() const noexcept -> usize { return buffer_.cap; }
+    auto allocation_alignment() const noexcept -> usize { return buffer_.alignment(); }
+    auto data() noexcept [[clang::lifetimebound]] { return buffer_.ptr.as_raw_ptr(); }
+    auto data() const noexcept [[clang::lifetimebound]] {
+        return buffer_.ptr.as_ptr().as_raw_ptr();
+    }
+
+    auto as_slice() const noexcept [[clang::lifetimebound]] -> slice<u8> {
+        if (len_ == usize()) return {};
+        [[unsafe]] { return slice<u8>::from_raw_parts(data(), len_); }
+    }
+
+    auto try_reserve_exact(usize additional) -> Result<empty, TryReserveError> {
+        return buffer_.try_reserve(len_, additional, true);
+    }
+
+    auto try_reserve(usize additional) -> Result<empty, TryReserveError> {
+        return buffer_.try_reserve(len_, additional, false);
+    }
+
+    void reserve(usize additional) {
+        if (try_reserve(additional).is_err()) rstd::panic { "ByteBuffer allocation failed" };
+    }
+
+    void shrink_to_fit() { buffer_.shrink_to_fit(len_); }
+    void truncate(usize size) noexcept { len_ = len_.min(size); }
+    void clear() noexcept { len_ = usize(); }
+
+    void resize(usize size, u8 value) {
+        if (size > len_) {
+            auto additional = size - len_;
+            reserve(additional);
+            [[unsafe]] { rstd::mem::memset(data() + len_.to_primitive(), value, additional); }
+        }
+        len_ = size;
+    }
+
+    auto spare_capacity_mut() noexcept [[clang::lifetimebound]] -> SpareCapacity<u8> {
+        if (capacity() == len_) return {};
+        return SpareCapacity<u8>(buffer_.ptr_at(len_), capacity() - len_);
+    }
+
+    /// The newly included bytes must already be initialized.
+    [[unsafe]]
+    void set_len_unchecked(usize size) {
+        if (size > capacity()) rstd::panic { "ByteBuffer length exceeds capacity" };
+        len_ = size;
+    }
+
+    auto try_into_boxed_slice() -> Result<Box<u8[], A>, ByteBuffer> {
+        // A boxed slice releases storage using the element layout and slice length.
+        if (buffer_.try_shrink_to(len_, len_, false).is_err()) return Err(rstd::move(*this));
+        auto length = rstd::exchange(len_, usize());
+        auto raw    = length == usize() ? NonNull<u8>::dangling().as_mut_ptr() : buffer_.ptr_at();
+        buffer_.reset_ptr();
+        [[unsafe]] {
+            return Ok(
+                Box<u8[], A>::from_raw_in(mut_ptr<u8[]>::from_raw_parts(raw.as_raw_ptr(), length),
+                                          rstd::move(buffer_.allocator)));
+        }
+    }
+
+    auto
+    try_into_arc() && -> Result<::alloc::sync::Arc<ByteBuffer<ref<dyn<Allocator>>>>, ByteBuffer>
+        requires Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator>
+    {
+        using Borrowed = ref<dyn<Allocator>>;
+        using Buffer   = ByteBuffer<Borrowed>;
+        auto shared    = ::alloc::sync::Arc<Buffer>::try_make_in_with(
+            rstd::move(buffer_.allocator), [&](Borrowed allocator) noexcept {
+                auto storage = RawVec<u8, Borrowed, true>(
+                    buffer_.ptr, capacity(), allocator, allocation_alignment());
+                auto result = Buffer(rstd::move(storage), len_);
+                buffer_.reset_ptr();
+                len_ = usize();
+                return result;
+            });
+        if (shared.is_err()) return Err(rstd::move(*this));
+        return Ok(shared.unwrap_unchecked());
+    }
+
+    auto into_arc() && -> ::alloc::sync::Arc<ByteBuffer<ref<dyn<Allocator>>>>
+        requires Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator>
+    {
+        auto result = rstd::move(*this).try_into_arc();
+        if (result.is_err()) rstd::panic { "ByteBuffer control block allocation failed" };
+        return result.unwrap_unchecked();
     }
 };
 
@@ -488,34 +646,16 @@ public:
         return Ok(Vec(buffer.unwrap_unchecked(), usize()));
     }
 
-    /// Allocates byte storage with an alignment retained by growth and shrinking.
-    static auto with_capacity_aligned_in(usize capacity, usize alignment, A allocator) -> Self
-        requires mtp::same_as<T, u8>
-    {
-        auto result = try_with_capacity_aligned_in(capacity, alignment, rstd::move(allocator));
-        if (result.is_err()) rstd::panic { "Vec allocation failed" };
-        return result.unwrap_unchecked();
-    }
-
-    static auto try_with_capacity_aligned_in(usize capacity, usize alignment, A allocator)
-        -> Result<Self, TryReserveError>
-        requires mtp::same_as<T, u8>
-    {
-        auto buffer = RawVec<T, A>::try_with_capacity(capacity, rstd::move(allocator), alignment);
-        if (buffer.is_err()) return Err(buffer.unwrap_err_unchecked());
-        return Ok(Vec(buffer.unwrap_unchecked(), usize()));
-    }
-
     /// Transfers initialized native representations without copying or changing the allocator.
     /// Length and capacity become byte counts; the original allocation layout is retained.
     /// This does not serialize values or provide a typed view of the resulting bytes.
-    auto into_bytes() && -> Vec<u8, A>
+    auto into_bytes() && -> ByteBuffer<A>
         requires ByteConvertible<T>
     {
         constexpr auto width  = usize(sizeof(typename mut_ptr<T>::storage_type));
-        auto           layout = m_buf.allocation_layout.align_to(m_buf.alignment()).unwrap();
-        auto           result = Vec<u8, A>(
-            RawVec<u8, A>(m_buf.ptr, m_buf.cap * width, layout, rstd::move(m_buf.allocator)),
+        auto           result = ByteBuffer<A>(
+            RawVec<u8, A, true>(
+                m_buf.ptr, m_buf.cap * width, rstd::move(m_buf.allocator), m_buf.alignment()),
             m_len * width);
         m_buf.reset_ptr();
         m_len = usize();
@@ -538,9 +678,7 @@ public:
         using Buffer   = Vec<T, Borrowed>;
         return ::alloc::sync::Arc<Buffer>::make_in_with(
             rstd::move(m_buf.allocator), [&](Borrowed allocator) noexcept {
-                auto result = Buffer(
-                    RawVec<T, Borrowed>(m_buf.ptr, m_buf.cap, m_buf.allocation_layout, allocator),
-                    m_len);
+                auto result = Buffer(RawVec<T, Borrowed>(m_buf.ptr, m_buf.cap, allocator), m_len);
                 m_buf.reset_ptr();
                 m_len = usize();
                 return result;
@@ -557,10 +695,7 @@ public:
             return Vec::make_in(rstd::move(allocator));
         }
         auto pointer = mut_ptr<T>::from_raw_parts(raw.as_raw_ptr());
-        return Vec { RawVec<T, A>(pointer.template cast<byte>(),
-                                  length,
-                                  Layout::array<T>(length).unwrap(),
-                                  rstd::move(allocator)),
+        return Vec { RawVec<T, A>(pointer.template cast<byte>(), length, rstd::move(allocator)),
                      length };
     }
 
@@ -588,19 +723,11 @@ public:
     }
 
     auto try_reserve_exact(usize additional) -> Result<empty, TryReserveError> {
-        auto required = m_len.checked_add(additional);
-        if (required.is_none()) return Err(TryReserveError::CapacityOverflow);
-        return m_buf.try_grow(*required, m_len);
+        return m_buf.try_reserve(m_len, additional, true);
     }
 
     auto try_reserve(usize additional) -> Result<empty, TryReserveError> {
-        auto required = m_len.checked_add(additional);
-        if (required.is_none()) return Err(TryReserveError::CapacityOverflow);
-        if (*required <= m_buf.cap) return Ok(empty {});
-        auto capacity = m_buf.cap.saturating_mul(usize(2));
-        if (capacity < *required) capacity = *required;
-        if (capacity < RawVec<T, A>::MIN_NON_ZERO_CAP) capacity = RawVec<T, A>::MIN_NON_ZERO_CAP;
-        return m_buf.try_grow(capacity, m_len);
+        return m_buf.try_reserve(m_len, additional, false);
     }
 
     void reserve_exact(usize additional) {
@@ -702,14 +829,12 @@ public:
 
     /// Failure returns the original vector, including its allocator and reserved capacity.
     auto try_into_boxed_slice() -> Result<Box<T[], A>, Vec> {
-        // Box reconstructs its layout from T and length, so normalize any retained alignment.
-        if (m_buf.try_shrink_to(m_len, m_len, false).is_err()) return Err(rstd::move(*this));
+        if (m_buf.try_shrink_to(m_len, m_len).is_err()) return Err(rstd::move(*this));
         return Ok(take_boxed_slice());
     }
 
     auto into_boxed_slice() -> Box<T[], A> {
-        if (m_buf.try_shrink_to(m_len, m_len, false).is_err())
-            rstd::panic { "Vec allocation failed" };
+        if (m_buf.try_shrink_to(m_len, m_len).is_err()) rstd::panic { "Vec allocation failed" };
         return take_boxed_slice();
     }
 
@@ -957,7 +1082,6 @@ public:
     constexpr usize capacity() const {
         return m_buf.cap;
     }
-    auto           allocation_alignment() const noexcept -> usize { return m_buf.alignment(); }
     constexpr auto allocator() const noexcept [[clang::lifetimebound]] -> const A& {
         return m_buf.allocator;
     }
@@ -1346,7 +1470,7 @@ struct InPlaceAccess {
 
     template<typename T, typename A>
     static auto allocation_layout(VecIntoIter<T, A>& source) noexcept -> Layout {
-        return source.buffer_.allocation_layout;
+        return source.buffer_.layout();
     }
 
     template<typename T, typename A>
@@ -1360,24 +1484,40 @@ struct InPlaceAccess {
     }
 
     template<typename Destination, typename Source, typename A>
+    static auto can_finish(VecIntoIter<Source, A>& source) noexcept -> bool {
+        if constexpr (mtp::triv_copyable<Destination>) return true;
+        auto width = Layout::make<Destination>().size();
+        return allocation_layout(source).size() % width == usize();
+    }
+
+    template<typename Destination, typename Source, typename A>
     static auto finish(VecIntoIter<Source, A>& source, usize length) -> Vec<Destination, A> {
         source.drop_remaining();
-        auto source_buffer = source.take_buffer();
-        if (source_buffer.allocation_layout.size() == usize()) {
-            debug_assert(length == usize());
-            return Vec<Destination, A>::make_in(rstd::move(source_buffer.allocator));
-        }
-
-        using DestinationStorage = typename mut_ptr<Destination>::storage_type;
-        auto capacity = source_buffer.allocation_layout.size() / usize(sizeof(DestinationStorage));
+        auto& buffer     = source.buffer_;
+        auto  old_layout = buffer.layout();
+        auto  capacity   = old_layout.size() / Layout::make<Destination>().size();
+        auto  new_layout = Layout::array<Destination>(capacity).unwrap_unchecked();
         debug_assert(length <= capacity);
-
-        auto destination_buffer = RawVec<Destination, A>(source_buffer.ptr,
-                                                         capacity,
-                                                         source_buffer.allocation_layout,
-                                                         rstd::move(source_buffer.allocator));
-        source_buffer.reset_ptr();
-        return Vec<Destination, A>(rstd::move(destination_buffer), length);
+        if constexpr (mtp::triv_copyable<Destination>) {
+            if (new_layout.size() != old_layout.size()) {
+                if (capacity == usize()) {
+                    buffer.drop();
+                } else {
+                    [[unsafe]] {
+                        auto resized = as<Allocator>(buffer.allocator)
+                                           .shrink(buffer.ptr.as_raw_ptr(), old_layout, new_layout);
+                        if (resized.is_err()) rstd::panic { "Vec allocation failed" };
+                        buffer.ptr = resized.unwrap_unchecked().template as_mut_ptr<byte>();
+                    }
+                }
+            }
+        } else {
+            debug_assert(new_layout.size() == old_layout.size());
+        }
+        auto allocation = source.take_buffer();
+        return Vec<Destination, A>(
+            RawVec<Destination, A>(allocation.ptr, capacity, rstd::move(allocation.allocator)),
+            length);
     }
 };
 
@@ -1486,8 +1626,11 @@ auto from_trusted_iter(I iterator) -> Vec<T> {
 template<typename T, typename I>
 auto from_iter(I iterator) -> Vec<T> {
     if constexpr (in_place_collectible<T, I>()) {
-        return from_iter_in_place<T>(rstd::move(iterator));
-    } else if constexpr (rstd::Impled<I, rstd::iter::TrustedLen>) {
+        using Traits = rstd::iter::details::InPlaceTraits<I>;
+        if (InPlaceAccess::can_finish<T>(Traits::source(iterator)))
+            return from_iter_in_place<T>(rstd::move(iterator));
+    }
+    if constexpr (rstd::Impled<I, rstd::iter::TrustedLen>) {
         return from_trusted_iter<T>(rstd::move(iterator));
     } else {
         auto first = rstd::as<rstd::iter::Iterator>(iterator).next();

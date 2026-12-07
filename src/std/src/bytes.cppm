@@ -29,16 +29,18 @@ concept BufMut = requires(T& b, usize n, slice<u8> s) {
     b.put_slice(s);
 };
 
-using ByteBuffer  = Vec<u8, ref<dyn<Allocator>>>;
+using ByteBuffer  = ::alloc::vec::ByteBuffer<ref<dyn<Allocator>>>;
 using ByteStorage = Arc<ByteBuffer>;
 
 template<typename A>
     requires Impled<A, Allocator, ThreadSafeAllocator>
 auto try_make_storage(usize capacity, A allocator, usize alignment = usize(1))
     -> Result<ByteStorage, TryReserveError> {
+    if (! rstd::alloc::Layout::array<u8>(capacity, alignment))
+        return Err(TryReserveError::CapacityOverflow);
     auto storage = ByteStorage::try_make_in_with(
         rstd::move(allocator), [alignment](ref<dyn<Allocator>> borrowed) {
-            return ByteBuffer::with_capacity_aligned_in(usize(), alignment, borrowed);
+            return ByteBuffer::with_capacity_in(usize(), alignment, borrowed);
         });
     if (storage.is_err()) return Err(TryReserveError::AllocError);
     auto reserved = storage->deref_mut().get_mut().try_reserve_exact(capacity);
@@ -239,10 +241,14 @@ public:
     template<typename T, typename A>
         requires ::alloc::vec::ByteConvertible<T> && Impled<A, Allocator, ThreadSafeAllocator>
     static auto from_vec(Vec<T, A>&& vec) -> Bytes {
+        return from_buffer(rstd::move(vec).into_bytes());
+    }
+    template<typename A>
+        requires Impled<A, Allocator, ThreadSafeAllocator>
+    static auto from_buffer(::alloc::vec::ByteBuffer<A>&& bytes) -> Bytes {
         if constexpr (mtp::same_as<A, ::alloc::Global>) {
-            if (vec.capacity() == usize() && vec.allocation_alignment() == usize(1)) return {};
+            if (bytes.capacity() == usize() && bytes.allocation_alignment() == usize(1)) return {};
         }
-        auto bytes  = rstd::move(vec).into_bytes();
         auto length = bytes.len();
         return Bytes(rstd::move(bytes).into_arc(), usize(), length);
     }
@@ -254,7 +260,13 @@ public:
         requires Impled<A, Allocator, ThreadSafeAllocator>
     static auto copy_from_slice_in(rstd::slice<u8> src, A allocator) -> Bytes {
         auto storage = make_storage(src.len(), rstd::move(allocator));
-        storage.deref_mut().get_mut().extend_from_slice(src);
+        if (! src.is_empty()) {
+            auto& buffer = storage.deref_mut().get_mut();
+            [[unsafe]] {
+                rstd::mem::memcpy(buffer.data(), src.as_raw_ptr(), src.len());
+                buffer.set_len_unchecked(src.len());
+            }
+        }
         return Bytes(rstd::move(storage), usize(), src.len());
     }
     /// Transfers unique writable storage; failure returns the unchanged view and owner.
@@ -423,17 +435,35 @@ public:
         requires Impled<A, Allocator, ThreadSafeAllocator>
     static auto try_with_capacity_in(usize capacity, A allocator)
         -> Result<BytesMut, TryReserveError> {
-        auto storage = try_make_storage(capacity, rstd::move(allocator));
+        return try_with_capacity_aligned_in(capacity, usize(1), rstd::move(allocator));
+    }
+    template<typename A>
+        requires Impled<A, Allocator, ThreadSafeAllocator>
+    static auto with_capacity_aligned_in(usize capacity, usize alignment, A allocator) -> BytesMut {
+        auto result = try_with_capacity_aligned_in(capacity, alignment, rstd::move(allocator));
+        if (result.is_err()) rstd::panic { "Bytes allocation failed" };
+        return result.unwrap_unchecked();
+    }
+    template<typename A>
+        requires Impled<A, Allocator, ThreadSafeAllocator>
+    static auto try_with_capacity_aligned_in(usize capacity, usize alignment, A allocator)
+        -> Result<BytesMut, TryReserveError> {
+        auto storage = try_make_storage(capacity, rstd::move(allocator), alignment);
         if (storage.is_err()) return Err(storage.unwrap_err_unchecked());
         return Ok(BytesMut(storage.unwrap_unchecked()));
     }
     template<typename T, typename A>
         requires ::alloc::vec::ByteConvertible<T> && Impled<A, Allocator, ThreadSafeAllocator>
     static auto from_vec(Vec<T, A>&& vec) -> BytesMut {
+        return from_buffer(rstd::move(vec).into_bytes());
+    }
+    template<typename A>
+        requires Impled<A, Allocator, ThreadSafeAllocator>
+    static auto from_buffer(::alloc::vec::ByteBuffer<A>&& bytes) -> BytesMut {
         if constexpr (mtp::same_as<A, ::alloc::Global>) {
-            if (vec.capacity() == usize() && vec.allocation_alignment() == usize(1)) return {};
+            if (bytes.capacity() == usize() && bytes.allocation_alignment() == usize(1)) return {};
         }
-        return BytesMut(rstd::move(vec).into_bytes().into_arc());
+        return BytesMut(rstd::move(bytes).into_arc());
     }
     auto len() const noexcept -> usize { return m_end - m_pos; }
     auto size() const noexcept -> usize { return len(); }

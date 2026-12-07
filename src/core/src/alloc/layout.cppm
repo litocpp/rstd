@@ -66,6 +66,7 @@ public:
         return Layout(usize(sizeof(Storage)), usize(alignof(Storage)));
     }
 
+    /// Returns the checked layout of `n` contiguous elements in their native storage.
     template<typename T>
     static constexpr auto array(usize n) -> Option<Layout> {
         using Storage            = typename mut_ptr<T>::storage_type;
