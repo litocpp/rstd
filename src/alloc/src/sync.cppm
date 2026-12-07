@@ -904,71 +904,10 @@ struct Impl<ops::DerefMut, ::alloc::sync::Arc<T>> : ImplBase<::alloc::sync::Arc<
 
 namespace rstd
 {
-template<typename A>
-    requires(Impled<A, alloc::Allocator> || mtp::same_as<A, dyn<alloc::Allocator>>)
-struct Impl<alloc::Allocator, ::alloc::sync::Arc<A>> : ImplBase<::alloc::sync::Arc<A>> {
-    auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
-        auto allocator = this->self().deref();
-        if constexpr (Impled<A, Sized>)
-            return as<alloc::Allocator>(*allocator).allocate(layout);
-        else
-            return allocator->allocate(layout);
-    }
-    auto allocate_zeroed(alloc::Layout layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        auto allocator = this->self().deref();
-        if constexpr (Impled<A, Sized>)
-            return as<alloc::Allocator>(*allocator).allocate_zeroed(layout);
-        else
-            return allocator->allocate_zeroed(layout);
-    }
-    [[unsafe]]
-    auto deallocate(void* pointer, alloc::Layout layout) const noexcept -> void {
-        auto allocator = this->self().deref();
-        [[unsafe]] {
-            if constexpr (Impled<A, Sized>)
-                return as<alloc::Allocator>(*allocator).deallocate(pointer, layout);
-            else
-                return allocator->deallocate(pointer, layout);
-        }
-    }
-    [[unsafe]]
-    auto grow(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        auto allocator = this->self().deref();
-        [[unsafe]] {
-            if constexpr (Impled<A, Sized>)
-                return as<alloc::Allocator>(*allocator).grow(pointer, old_layout, new_layout);
-            else
-                return allocator->grow(pointer, old_layout, new_layout);
-        }
-    }
-    [[unsafe]]
-    auto grow_zeroed(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        auto allocator = this->self().deref();
-        [[unsafe]] {
-            if constexpr (Impled<A, Sized>)
-                return as<alloc::Allocator>(*allocator)
-                    .grow_zeroed(pointer, old_layout, new_layout);
-            else
-                return allocator->grow_zeroed(pointer, old_layout, new_layout);
-        }
-    }
-    [[unsafe]]
-    auto shrink(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        auto allocator = this->self().deref();
-        [[unsafe]] {
-            if constexpr (Impled<A, Sized>)
-                return as<alloc::Allocator>(*allocator).shrink(pointer, old_layout, new_layout);
-            else
-                return allocator->shrink(pointer, old_layout, new_layout);
-        }
-    }
+template<AllocatorPointee A>
+struct Impl<alloc::Allocator, ::alloc::sync::Arc<A>> : ForwardAllocatorImpl<::alloc::sync::Arc<A>> {
 };
-template<typename A>
-    requires(Impled<A, alloc::Allocator> || mtp::same_as<A, dyn<alloc::Allocator>>)
+template<AllocatorPointee A>
 struct Impl<alloc::AllocatorClone, ::alloc::sync::Arc<A>> {};
 template<typename A>
     requires Impled<A, alloc::ThreadSafeAllocator>

@@ -256,54 +256,67 @@ auto allocator_ref(A& allocator [[clang::lifetimebound]]) noexcept -> ref<dyn<Al
 
 } // namespace alloc
 
-template<>
-struct rstd::Impl<rstd::alloc::Allocator, rstd::ref<rstd::dyn<rstd::alloc::Allocator>>>
-    : rstd::ImplBase<rstd::ref<rstd::dyn<rstd::alloc::Allocator>>> {
-private:
-    using Self = rstd::ref<rstd::dyn<rstd::alloc::Allocator>>;
+namespace rstd
+{
+template<typename A>
+concept AllocatorPointee = Impled<A, alloc::Allocator> || mtp::same_as<A, dyn<alloc::Allocator>>;
 
-    auto allocator() const noexcept -> Self { return this->self(); }
+template<typename Pointer>
+struct ForwardAllocatorImpl : ImplBase<Pointer> {
+private:
+    decltype(auto) allocator() const {
+        auto target = this->self().deref();
+        if constexpr (mtp::same_as<decltype(target), ref<dyn<alloc::Allocator>>>) {
+            return typename decltype(target)::delegate_t(*target);
+        } else {
+            return as<alloc::Allocator>(*target);
+        }
+    }
 
 public:
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
-        return allocator()->allocate(layout);
+        return allocator().allocate(layout);
     }
 
     auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
-        return allocator()->allocate_zeroed(layout);
+        return allocator().allocate_zeroed(layout);
     }
 
     [[unsafe]]
     void deallocate(void* ptr, Layout layout) const noexcept {
-        [[unsafe]] { allocator()->deallocate(ptr, layout); }
+        [[unsafe]] { allocator().deallocate(ptr, layout); }
     }
 
     [[unsafe]]
     auto grow(void* ptr, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        [[unsafe]] { return allocator()->grow(ptr, old_layout, new_layout); }
+        [[unsafe]] { return allocator().grow(ptr, old_layout, new_layout); }
     }
 
     [[unsafe]]
     auto grow_zeroed(void* ptr, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        [[unsafe]] { return allocator()->grow_zeroed(ptr, old_layout, new_layout); }
+        [[unsafe]] { return allocator().grow_zeroed(ptr, old_layout, new_layout); }
     }
 
     [[unsafe]]
     auto shrink(void* ptr, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        [[unsafe]] { return allocator()->shrink(ptr, old_layout, new_layout); }
+        [[unsafe]] { return allocator().shrink(ptr, old_layout, new_layout); }
     }
 };
 
-// Explicit opt-in: copying Global or a borrowed allocator preserves its domain.
+/// The pointee must outlive the borrowed allocator and its allocations.
+template<AllocatorPointee A>
+struct Impl<alloc::Allocator, ref<A>> : ForwardAllocatorImpl<ref<A>> {};
+template<AllocatorPointee A>
+struct Impl<alloc::AllocatorClone, ref<A>> {};
+} // namespace rstd
+
 template<>
 struct rstd::Impl<rstd::alloc::AllocatorClone, ::alloc::Global> {};
 template<>
 struct rstd::Impl<rstd::alloc::ThreadSafeAllocator, ::alloc::Global> {};
-template<>
-struct rstd::Impl<rstd::alloc::AllocatorClone, rstd::ref<rstd::dyn<rstd::alloc::Allocator>>> {};
 
 export namespace rstd::alloc
 {

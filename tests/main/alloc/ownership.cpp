@@ -500,10 +500,15 @@ void check_forwarding(A allocator, ForwardCounts& counts) {
                   usize(index == 2 ? 2 : 1));
 }
 
-TEST(AllocationOwnership, ArcRcDynAndTrackingForwardEveryOperation) {
-    ForwardCounts arc, rc, dyn, tracked, arc_dyn, rc_dyn;
-    auto          arc_backend = Arc<ForwardAllocator>::make(arc);
-    auto          rc_backend  = alloc::rc::make_rc<ForwardAllocator>(rc);
+TEST(AllocationOwnership, AllocatorHandlesAndTrackingForwardEveryOperation) {
+    ForwardCounts    arc, rc, dyn, tracked, arc_dyn, rc_dyn, borrowed, borrowed_dyn;
+    ForwardAllocator borrowed_backend(borrowed);
+    ForwardAllocator borrowed_dyn_backend(borrowed_dyn);
+    auto             borrowed_ref = ref<ForwardAllocator>::from_ref(borrowed_backend);
+    check_forwarding(rstd::alloc::clone_allocator(borrowed_ref), borrowed);
+    check_forwarding(alloc::allocator_ref(borrowed_dyn_backend), borrowed_dyn);
+    auto arc_backend = Arc<ForwardAllocator>::make(arc);
+    auto rc_backend  = alloc::rc::make_rc<ForwardAllocator>(rc);
     check_forwarding(arc_backend.clone(), arc);
     check_forwarding(rc_backend.clone(), rc);
     auto dynamic_arc = Arc<rstd::dyn<Allocator>>::make(ForwardAllocator(arc_dyn));
