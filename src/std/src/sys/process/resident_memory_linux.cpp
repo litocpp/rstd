@@ -21,18 +21,23 @@ auto parse_status_rss(slice<u8> status) -> io::Result<ResidentMemory> {
         const auto columns = (*line).split_once(":"_str);
         if (!columns) continue;
 
-        const auto key = columns->get<0>();
-        Option<u64>* field;
-        if (key == "VmRSS"_str) field = &total;
-        else if (key == "RssAnon"_str) field = &anonymous;
-        else if (key == "RssFile"_str) field = &file;
-        else if (key == "RssShmem"_str) field = &shared_memory;
-        else continue;
-
         const auto amount = columns->get<1>().trim().strip_suffix(" kB"_str);
         if (!amount) continue;
         const auto kib = rstd::from_str<u64>(amount->trim());
-        if (kib) *field = kib->checked_mul(u64(1024));
+        if (! kib) continue;
+        const auto bytes = kib->checked_mul(u64(1024));
+        const auto key   = columns->get<0>();
+        if (key == "VmRSS"_str)
+            total = bytes;
+        else if (key == "RssAnon"_str)
+            anonymous = bytes;
+        else if (key == "RssFile"_str)
+            file = bytes;
+        else if (key == "RssShmem"_str)
+            shared_memory = bytes;
+        else
+            continue;
+
         if (total && anonymous && file && shared_memory) {
             return Ok(ResidentMemory { *total, Some(ResidentMemoryBreakdown::Linux(
                                                   *anonymous, *file, *shared_memory)) });
