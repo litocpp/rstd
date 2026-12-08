@@ -156,6 +156,7 @@ target_sources(
          src/error.cppm
          src/panicking.cppm
          src/process/mod.cppm
+         src/process/resident_memory.cppm
          src/signal/mod.cppm
          src/sys/signal/mod.cppm
          src/async/signal.cppm
@@ -301,6 +302,9 @@ target_sources(
   rstd.std
   PRIVATE src/sys/mem/mod.cpp
           src/sys/process/linux.cpp
+          src/sys/process/resident_memory_linux.cpp
+          src/sys/process/resident_memory_macos.cpp
+          src/sys/process/resident_memory_windows.cpp
           src/io/error.cpp
           src/random/mod.cpp
           src/sys/random/mod.cpp

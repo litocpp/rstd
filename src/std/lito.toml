@@ -8,10 +8,23 @@ authors.workspace = true
 name = "rstd-std"
 module = "rstd"
 archive = "rstd"
-when = [{ condition = 'target.os == "macos"', source-groups = ["dirs-apple"] }]
+when = [
+    { condition = 'target.os == "macos"', source-groups = ["dirs-apple", "resident-memory-macos"] },
+    { condition = 'target.os == "windows"', source-groups = ["resident-memory-windows"] },
+    { condition = 'target.os == "linux" || target.os == "android"', source-groups = ["resident-memory-linux"] },
+]
 
 [source-groups.dirs-apple]
 sources = ["src/dirs/native_apple.mm"]
+
+[source-groups.resident-memory-linux]
+sources = ["src/sys/process/resident_memory_linux.cpp"]
+
+[source-groups.resident-memory-macos]
+sources = ["src/sys/process/resident_memory_macos.cpp"]
+
+[source-groups.resident-memory-windows]
+sources = ["src/sys/process/resident_memory_windows.cpp"]
 
 [dependencies]
 rstd-core = { workspace = true, pub = true }

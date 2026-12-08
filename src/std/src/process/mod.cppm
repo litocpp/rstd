@@ -1,6 +1,7 @@
 export module rstd:process;
 export import :process.exit_status;
 export import :process.command;
+export import :process.resident_memory;
 
 export namespace rstd::process
 {

@@ -41,6 +41,12 @@ auto rstd::process::id() -> u32 {
     return sys::pal::getpid_internal();
 }
 
+#if !RSTD_OS_LINUX && !RSTD_OS_WINDOWS && !RSTD_OS_MACOS
+auto rstd::process::resident_memory() -> io::Result<ResidentMemory> {
+    return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::Unsupported }));
+}
+#endif
+
 // ── ExitStatus::from_raw (Unix) ──────────────────────────────────────────
 #if RSTD_OS_UNIX
 auto rstd::process::ExitStatus::from_raw(i32 raw) noexcept -> ExitStatus {
