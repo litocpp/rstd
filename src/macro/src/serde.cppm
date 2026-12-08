@@ -1,8 +1,10 @@
-export module rstd.serde.macro;
+export module rstd.macro:serde;
 
 import std;
 import pmacro;
 
+namespace rstd::macro::serde
+{
 using Output = std::expected<pmacro::TokenStream, pmacro::Error>;
 
 auto failure(pmacro::Context&          context,
@@ -295,8 +297,7 @@ auto derive_payload(pmacro::DeriveInput        input,
             "rstd::serde::ConstructedRecordDefinition<{}>,{}}};}}>", definition, constructor)));
 }
 
-[[pmacro::define("serde")]]
-auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
+export auto expand(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
     auto snapshot = context.declaration();
     if (! snapshot)
         return failure(
@@ -529,3 +530,4 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Out
     if (! output || expressions.empty()) return output;
     return context.splice(*output, expressions);
 }
+} // namespace rstd::macro::serde

@@ -10,7 +10,7 @@ rstd-std = { path = "../../src/std" }
 rstd-test = { path = "../../src/test" }
 rstd-serde = { path = "../../src/serde" }
 rstd-json = { path = "../../src/json" }
-rstd-serde-macro = { path = "../../src/serde-macro" }
+rstd-macro = { path = "../../src/macro" }
 
 [compile-test]
 

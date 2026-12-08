@@ -27,7 +27,6 @@ rstd-test = { path = "../../src/test" }
 rstd-macro = { path = "../../src/macro" }
 rstd-serde = { path = "../../src/serde" }
 rstd-json = { path = "../../src/json" }
-rstd-serde-macro = { path = "../../src/serde-macro" }
 
 [compile-test]
 
