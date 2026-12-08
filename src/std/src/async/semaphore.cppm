@@ -237,9 +237,10 @@ export class SemaphoreAcquire {
     friend class Semaphore;
 
     void cancel() {
+        if (! state_) return;
         auto state  = rstd::move(state_);
         auto waiter = rstd::move(waiter_);
-        if (state) state->cancel(*waiter);
+        state->cancel(*waiter);
     }
 
 public:
