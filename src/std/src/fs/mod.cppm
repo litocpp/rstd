@@ -267,6 +267,7 @@ public:
 
     auto as_raw_fd() const noexcept -> RawFd { return m_fd.as_raw_fd(); }
     auto as_fd() const noexcept [[clang::lifetimebound]] -> BorrowedFd { return m_fd.as_fd(); }
+    auto into_owned_fd() && noexcept -> OwnedFd { return rstd::move(m_fd); }
     auto into_raw_fd() && noexcept -> RawFd { return rstd::move(m_fd).into_raw_fd(); }
 
     /// Takes ownership of an open file descriptor.
