@@ -99,11 +99,11 @@ auto readiness_waker(int& wakes) -> task::Waker {
 }
 
 struct OrderedWake {
-    async::RegistrationState* state;
-    int*                      count;
-    int*                      order;
-    bool*                     unlocked;
-    int                       value;
+    const async::RegistrationState& state;
+    int*                            count;
+    int*                            order;
+    bool*                           unlocked;
+    int                             value;
 };
 
 extern const task::RawWakerVTable ORDERED_WAKER_VTABLE;
@@ -114,7 +114,7 @@ auto ordered_waker_clone(voidp data) -> task::RawWaker {
 
 void ordered_waker_wake(voidp data) {
     auto& record                    = *static_cast<OrderedWake*>(data);
-    auto  fields                    = record.state->fields.try_lock();
+    auto  fields                    = record.state.fields.try_lock();
     *record.unlocked                = *record.unlocked && fields.is_ok();
     record.order[(*record.count)++] = record.value;
 }
@@ -130,8 +130,8 @@ TEST(RstdAsyncReactor, ConcurrentReadinessWakesWriteThenReadOutsideLock) {
     auto        state = async::RegistrationArc::make(os::fd::INVALID_RAW_FD);
     int         count {}, order[2] {};
     bool        unlocked = true;
-    OrderedWake read { state.deref_mut().as_raw_ptr(), &count, order, &unlocked, 1 };
-    OrderedWake write { state.deref_mut().as_raw_ptr(), &count, order, &unlocked, 2 };
+    OrderedWake read { *state, &count, order, &unlocked, 1 };
+    OrderedWake write { *state, &count, order, &unlocked, 2 };
     {
         auto fields         = state->fields.lock().unwrap();
         fields->read_waker  = Some(task::Waker::from_raw(ordered_waker_clone(&read)));

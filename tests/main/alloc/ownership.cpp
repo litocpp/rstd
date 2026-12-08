@@ -349,7 +349,7 @@ TEST(AllocationOwnership, ArcDynFailureUninitAndTryUnwrap) {
         EXPECT_FALSE(bool(weak.upgrade()));
         weak.reset();
         auto uninit = Arc<int>::make_uninit_in(root.clone());
-        uninit->write(61);
+        uninit.get_mut().unwrap()->write(61);
         auto initialized = uninit.assume_init();
         auto last        = initialized.downgrade();
         EXPECT_EQ(initialized.try_unwrap().unwrap(), 61);
