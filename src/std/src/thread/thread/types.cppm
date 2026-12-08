@@ -72,7 +72,7 @@ namespace thread
 struct alignas(8) Inner {
     Option<ThreadNameString> name;
     ThreadId                 id;
-    Parker                   parker;
+    mutable Parker           parker;
 };
 
 /// A handle to a thread.

@@ -238,7 +238,7 @@ void IoOperationState::begin() {
         rstd::io::Error::from_kind(rstd::io::ErrorKind { rstd::io::ErrorKind::NotConnected }))));
 }
 
-auto IoOperationState::poll_operation() -> PollOperation {
+auto IoOperationState::poll_operation() const -> PollOperation {
     auto attach_source = [this](PollOperation operation) {
         operation.set_source_key(source.source_key());
         return operation;
@@ -296,7 +296,7 @@ auto IoOperationState::poll_operation() -> PollOperation {
     rstd::unreachable();
 }
 
-auto IoOperationState::finish(PollCompletion completion) -> rstd::io::Result<IoCompletion> {
+auto IoOperationState::finish(PollCompletion completion) const -> rstd::io::Result<IoCompletion> {
     auto flags = completion.flags();
     if (payload.is<PollOperationKind::Accept>()) {
         if (! completion.has_resource()) {
@@ -354,7 +354,7 @@ auto IoOperationState::finish(PollCompletion completion) -> rstd::io::Result<IoC
     return Ok(IoCompletion { transferred, flags, bytes::Bytes::make() });
 }
 
-auto IoOperationState::finish(PollEventData event) -> rstd::io::Result<IoCompletion> {
+auto IoOperationState::finish(PollEventData event) const -> rstd::io::Result<IoCompletion> {
     if (event.kind() == PollEventKind::Completion) {
         auto completion = event.take_completion();
         if (completion.is_error()) return Err(completion.take_error());

@@ -115,7 +115,8 @@ public:
     auto clone() const -> ThreadPoolHandle { return ThreadPoolHandle { m_state.clone() }; }
 
     template<typename F>
-    auto post_or_return(F&& task) -> rstd::result::Result<empty, mtp::rm_cvf<F>>
+    auto post_or_return(F&& task [[safety::retains]]) const
+        -> rstd::result::Result<empty, mtp::rm_cvf<F>>
         requires mtp::same_as<mtp::invoke_result_t<F>, void>
     {
         auto owned = mtp::rm_cvf<F>(rstd::forward<F>(task));
@@ -135,7 +136,8 @@ public:
     }
 
     template<typename F>
-    auto post(F&& task) -> rstd::result::Result<empty, ThreadPoolPostError>
+    auto post(F&& task [[safety::retains]]) const
+        -> rstd::result::Result<empty, ThreadPoolPostError>
         requires mtp::same_as<mtp::invoke_result_t<F>, void>
     {
         auto posted = post_or_return(rstd::forward<F>(task));

@@ -60,7 +60,7 @@ public:
 #endif
         auto scope  = FrameAllocatorScope { inner->frame_allocator() };
         auto driver = make_runtime_driver(into_coro(rstd::move(awaitable)));
-        return ::spawn_driver_on(*inner.as_ptr().as_raw_ptr(), rstd::move(driver), creation);
+        return ::spawn_driver_on(*inner, rstd::move(driver), creation);
     }
 
     /// Invokes the callable on the calling thread with this runtime's frame allocator.
@@ -69,7 +69,7 @@ public:
     /// Returned values and detached work must not outlive references to the callable.
     template<typename F>
         requires AwaitableInput<mtp::invoke_result_t<mtp::rm_cvf<F>&>>
-    auto spawn_with(F&& function
+    auto spawn_with(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                     ,
                     debug::TaskInfo info     = {},
@@ -82,12 +82,11 @@ public:
 #if LITO_FEAT_ASYNC_DEBUG
         creation = TaskCreationInfo { info, location };
 #endif
-        return ::spawn_factory_on(
-            *inner.as_ptr().as_raw_ptr(), rstd::forward<F>(function), creation);
+        return ::spawn_factory_on(*inner, rstd::forward<F>(function), creation);
     }
 
     template<typename F>
-    auto spawn_blocking(F&& function
+    auto spawn_blocking(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                         ,
                         debug::TaskInfo info     = {},
@@ -102,8 +101,7 @@ public:
 #if LITO_FEAT_ASYNC_DEBUG
         creation = TaskCreationInfo { info, location };
 #endif
-        return ::spawn_blocking_on(
-            *inner.as_ptr().as_raw_ptr(), rstd::forward<F>(function), creation);
+        return ::spawn_blocking_on(*inner, rstd::forward<F>(function), creation);
     }
 };
 
@@ -127,7 +125,8 @@ export class Runtime {
                                                 rstd::move(frame_allocator))),
           m_workers(Vec<thread::JoinHandle<void>>::make()),
           m_current_worker(None()) {
-        m_inner->init_self(m_inner.downgrade());
+        // Set the self reference before the runtime is published.
+        [[unsafe]] { m_inner.as_ptr()->init_self(m_inner.downgrade()); }
     }
 
     static auto make(RuntimeKind             kind,
@@ -252,7 +251,7 @@ public:
 #endif
         auto scope  = FrameAllocatorScope { m_inner->frame_allocator() };
         auto driver = make_runtime_driver(into_coro(rstd::move(awaitable)));
-        return ::spawn_driver_on(*m_inner.as_ptr().as_raw_ptr(), rstd::move(driver), creation);
+        return ::spawn_driver_on(*m_inner, rstd::move(driver), creation);
     }
 
     template<AwaitableInput A>
@@ -272,7 +271,7 @@ public:
 #endif
         auto scope  = FrameAllocatorScope { m_inner->frame_allocator() };
         auto driver = make_runtime_driver(into_coro(rstd::move(awaitable)));
-        return ::spawn_driver_on(*m_inner.as_ptr().as_raw_ptr(), rstd::move(driver), creation);
+        return ::spawn_driver_on(*m_inner, rstd::move(driver), creation);
     }
 
     /// Invokes the callable on the calling thread with this runtime's frame allocator.
@@ -281,7 +280,7 @@ public:
     /// Returned values and detached work must not outlive references to the callable.
     template<typename F>
         requires AwaitableInput<mtp::invoke_result_t<mtp::rm_cvf<F>&>>
-    auto spawn_with(F&& function
+    auto spawn_with(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                     ,
                     debug::TaskInfo info     = {},
@@ -292,13 +291,12 @@ public:
 #if LITO_FEAT_ASYNC_DEBUG
         creation = TaskCreationInfo { info, location };
 #endif
-        return ::spawn_factory_on(
-            *m_inner.as_ptr().as_raw_ptr(), rstd::forward<F>(function), creation);
+        return ::spawn_factory_on(*m_inner, rstd::forward<F>(function), creation);
     }
 
     template<typename F>
         requires AwaitableInput<mtp::invoke_result_t<mtp::rm_cvf<F>&>>
-    auto spawn_local_with(F&& function
+    auto spawn_local_with(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                           ,
                           debug::TaskInfo info     = {},
@@ -316,7 +314,7 @@ public:
     }
 
     template<typename F>
-    auto spawn_blocking(F&& function
+    auto spawn_blocking(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                         ,
                         debug::TaskInfo info     = {},
@@ -327,8 +325,7 @@ public:
 #if LITO_FEAT_ASYNC_DEBUG
         creation = TaskCreationInfo { info, location };
 #endif
-        return ::spawn_blocking_on(
-            *m_inner.as_ptr().as_raw_ptr(), rstd::forward<F>(function), creation);
+        return ::spawn_blocking_on(*m_inner, rstd::forward<F>(function), creation);
     }
 
     template<AwaitableInput A>
@@ -345,7 +342,7 @@ public:
         creation = TaskCreationInfo { debug::TaskInfo { "block_on"_str, location }, location };
 #endif
         using Output  = await_output_t<A>;
-        auto* runtime = m_inner.as_ptr().as_raw_ptr();
+        const auto* runtime = m_inner.deref().as_raw_ptr();
         if (m_inner->is_thread_pool()) {
             if (CURRENT_RUNTIME == runtime && has_current_runtime_worker() &&
                 current_execution_domain() == ExecutionDomainKind::RuntimeWorker) {

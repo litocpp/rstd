@@ -60,12 +60,12 @@ struct State {
 
     explicit State(T value): value(rstd::move(value)) {}
 
-    void retain_sender() {
+    void retain_sender() const {
         auto state = status.lock().unwrap_unchecked();
         if (state->senders == usize::MAX) rstd::panic { "watch sender count exhausted" };
         ++state->senders;
     }
-    void drop_sender() {
+    void drop_sender() const {
         Vec<task::Waker> wake;
         {
             auto state = status.lock().unwrap_unchecked();
@@ -73,7 +73,7 @@ struct State {
         }
         for (auto& waker : wake) rstd::move(waker).wake();
     }
-    auto send_replace(T next) -> T {
+    auto send_replace(T next) const -> T {
         Option<T>        previous;
         Vec<task::Waker> wake;
         {
@@ -90,7 +90,7 @@ struct State {
         auto state = status.lock().unwrap_unchecked();
         return state->version;
     }
-    void cancel(Waiter& waiter) {
+    void cancel(Waiter& waiter) const {
         Option<task::Waker> discarded;
         {
             auto state = status.lock().unwrap_unchecked();
@@ -98,7 +98,7 @@ struct State {
             discarded = waiter.waker.take();
         }
     }
-    auto poll(Waiter& waiter, u64& seen, task::Context& cx)
+    auto poll(Waiter& waiter, u64& seen, task::Context& cx) const
         -> task::Poll<Result<empty, RecvError>> {
         using Output = task::Poll<Result<empty, RecvError>>;
         Option<task::Waker> discarded;
@@ -169,12 +169,12 @@ public:
 export template<typename T>
 class Changed {
     Arc<State<T>> state_;
-    Arc<Waiter>   waiter_;
+    Box<Waiter>   waiter_;
     u64*          seen_;
     bool          completed_ {};
 
     Changed(Arc<State<T>> state, u64& seen)
-        : state_(rstd::move(state)), waiter_(Arc<Waiter>::make()), seen_(&seen) {}
+        : state_(rstd::move(state)), waiter_(Box<Waiter>::make()), seen_(&seen) {}
     friend class Receiver<T>;
 
     void cancel() {

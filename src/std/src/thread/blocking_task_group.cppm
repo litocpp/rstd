@@ -295,7 +295,7 @@ public:
     }
 
     template<typename F>
-    auto submit(F&& task) -> rstd::result::Result<usize, BlockingSubmitError>
+    auto submit(F&& task [[safety::retains]]) -> rstd::result::Result<usize, BlockingSubmitError>
         requires mtp::same_as<mtp::invoke_result_t<F>, T>
     {
         usize index {};

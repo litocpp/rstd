@@ -226,7 +226,8 @@ struct IoOperationState {
 #if LITO_FEAT_ASYNC_DEBUG
     ReleaseObservation release_observation;
 #endif
-    Payload                        payload;
+    // The operation lifecycle and its backend lease govern access to the payload.
+    mutable Payload                payload;
     sync::Mutex<IoOperationFields> fields;
 
     IoOperationState(CompletionSource source, usize read_len, Option<u64> offset = None());
@@ -253,11 +254,11 @@ struct IoOperationState {
 
     ~IoOperationState();
 
-    auto poll_operation() -> PollOperation;
+    auto poll_operation() const -> PollOperation;
 
-    auto finish(PollCompletion completion) -> io::Result<IoCompletion>;
+    auto finish(PollCompletion completion) const -> io::Result<IoCompletion>;
 
-    auto finish(PollEventData event) -> io::Result<IoCompletion>;
+    auto finish(PollEventData event) const -> io::Result<IoCompletion>;
 
     auto required_capability() const noexcept -> PollCapability;
 

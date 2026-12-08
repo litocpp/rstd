@@ -43,7 +43,7 @@ public:
     ~ExecutorJob() { cancel(); }
 
     template<typename F>
-    static auto make(F run) -> ExecutorJob {
+    static auto make(F run [[safety::retains]]) -> ExecutorJob {
         return dispatch([run = rstd::move(run)](ExecutorJobAction action) mutable {
             if (action == ExecutorJobAction::Run) {
                 run();
@@ -52,7 +52,7 @@ public:
     }
 
     template<typename F, typename C>
-    static auto make(F run, C cancel) -> ExecutorJob {
+    static auto make(F run [[safety::retains]], C cancel [[safety::retains]]) -> ExecutorJob {
         return dispatch(
             [run = rstd::move(run), cancel = rstd::move(cancel)](ExecutorJobAction action) mutable {
                 if (action == ExecutorJobAction::Run) {
@@ -64,7 +64,7 @@ public:
     }
 
     template<typename F>
-    static auto dispatch(F dispatch) -> ExecutorJob {
+    static auto dispatch(F dispatch [[safety::retains]]) -> ExecutorJob {
         return ExecutorJob { ExecutorJobFn::make(rstd::move(dispatch)) };
     }
 
@@ -92,10 +92,12 @@ export struct Executor {
 
         // Returning true transfers the job to executor ownership. An accepted job
         // must be run or canceled; dropping it performs cancellation automatically.
-        auto post_job(ExecutorJob job) -> bool { return trait_call<0>(this, rstd::move(job)); }
-        auto post(ExecutorJob job) -> bool { return post_job(rstd::move(job)); }
+        auto post_job(ExecutorJob job) const -> bool {
+            return trait_call<0>(this, rstd::move(job));
+        }
+        auto post(ExecutorJob job) const -> bool { return post_job(rstd::move(job)); }
         // A closed executor rejects new posts; it may still have accepted jobs to drain.
-        auto is_closed() -> bool { return trait_call<1>(this); }
+        auto is_closed() const -> bool { return trait_call<1>(this); }
     };
 
     template<typename Self>
@@ -124,18 +126,18 @@ struct ExecutorAwaitShared {
     explicit ExecutorAwaitShared(E executor)
         : executor(rstd::move(executor)), result(Option<bool> {}) {}
 
-    auto post_job(ExecutorJob job) -> bool {
+    auto post_job(ExecutorJob job) const -> bool {
         return as<Executor>(executor).post_job(rstd::move(job));
     }
 
-    auto is_closed() -> bool { return as<Executor>(executor).is_closed(); }
+    auto is_closed() const -> bool { return as<Executor>(executor).is_closed(); }
 
-    auto load_result() -> Option<bool> {
+    auto load_result() const -> Option<bool> {
         auto value = result.lock().unwrap_unchecked();
         return *value;
     }
 
-    void store_result(bool value) {
+    void store_result(bool value) const {
         auto current = result.lock().unwrap_unchecked();
         *current     = Some(value);
     }
@@ -234,7 +236,7 @@ struct LocalExecutorState {
 
     LocalExecutorState(): jobs(Vec<ExecutorJob>::make()), closed(false) {}
 
-    auto post(ExecutorJob job) -> bool {
+    auto post(ExecutorJob job) const -> bool {
         auto is_closed = closed.lock().unwrap_unchecked();
         if (*is_closed) {
             return false;
@@ -244,14 +246,14 @@ struct LocalExecutorState {
         return true;
     }
 
-    auto take_ready() -> Vec<ExecutorJob> {
+    auto take_ready() const -> Vec<ExecutorJob> {
         auto queue = jobs.lock().unwrap_unchecked();
         auto out   = rstd::move(*queue);
         *queue     = Vec<ExecutorJob>::make();
         return out;
     }
 
-    auto run_ready() -> usize {
+    auto run_ready() const -> usize {
         auto ready = take_ready();
         auto ran   = usize {};
         while (! ready.is_empty()) {
@@ -262,12 +264,12 @@ struct LocalExecutorState {
         return ran;
     }
 
-    void close() {
+    void close() const {
         auto is_closed = closed.lock().unwrap_unchecked();
         *is_closed     = true;
     }
 
-    auto is_closed() -> bool {
+    auto is_closed() const -> bool {
         auto is_closed = closed.lock().unwrap_unchecked();
         return *is_closed;
     }
@@ -289,7 +291,7 @@ public:
 
     auto clone() const -> LocalExecutor { return LocalExecutor { m_state.clone() }; }
 
-    auto post_job(ExecutorJob job) -> bool {
+    auto post_job(ExecutorJob job) const -> bool {
         auto state = m_state.upgrade();
         if (! state) {
             return false;
@@ -298,11 +300,11 @@ public:
     }
 
     template<typename F>
-    auto post(F job) -> bool {
+    auto post(F job [[safety::retains]]) const -> bool {
         return post_job(ExecutorJob::make(rstd::move(job)));
     }
 
-    auto is_closed() -> bool {
+    auto is_closed() const -> bool {
         auto state = m_state.upgrade();
         return ! state || state->is_closed();
     }
@@ -326,14 +328,14 @@ public:
 
     auto executor() -> LocalExecutor { return LocalExecutor { m_state.downgrade() }; }
 
-    auto run_ready() -> usize {
+    auto run_ready() const -> usize {
         if (! m_state) {
             return usize();
         }
         return m_state->run_ready();
     }
 
-    void close() {
+    void close() const {
         if (m_state) {
             m_state->close();
         }
@@ -352,9 +354,9 @@ struct AnyExecutorInner {
 
     explicit AnyExecutorInner(Box<dyn<Executor>> executor): executor(rstd::move(executor)) {}
 
-    auto post_job(ExecutorJob job) -> bool { return executor->post(rstd::move(job)); }
+    auto post_job(ExecutorJob job) const -> bool { return executor->post(rstd::move(job)); }
 
-    auto is_closed() -> bool { return executor->is_closed(); }
+    auto is_closed() const -> bool { return executor->is_closed(); }
 };
 
 export class AnyExecutor {
@@ -372,7 +374,7 @@ public:
 
     auto clone() const -> AnyExecutor { return AnyExecutor { m_inner.clone() }; }
 
-    auto post_job(ExecutorJob job) -> bool {
+    auto post_job(ExecutorJob job) const -> bool {
         if (! m_inner) {
             return false;
         }
@@ -380,11 +382,11 @@ public:
     }
 
     template<typename F>
-    auto post(F job) -> bool {
+    auto post(F job [[safety::retains]]) const -> bool {
         return post_job(ExecutorJob::make(rstd::move(job)));
     }
 
-    auto is_closed() -> bool { return ! m_inner || m_inner->is_closed(); }
+    auto is_closed() const -> bool { return ! m_inner || m_inner->is_closed(); }
 };
 
 template<typename E>

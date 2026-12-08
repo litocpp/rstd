@@ -43,9 +43,10 @@ auto try_make_storage(usize capacity, A allocator, usize alignment = usize(1))
             return ByteBuffer::with_capacity_in(usize(), alignment, borrowed);
         });
     if (storage.is_err()) return Err(TryReserveError::AllocError);
-    auto reserved = storage->deref_mut().get_mut().try_reserve_exact(capacity);
+    auto owner    = rstd::move(storage).unwrap_unchecked();
+    auto reserved = owner.get_mut().unwrap()->try_reserve_exact(capacity);
     if (reserved.is_err()) return Err(reserved.unwrap_err_unchecked());
-    return Ok(storage.unwrap_unchecked());
+    return Ok(rstd::move(owner));
 }
 template<typename A>
     requires Impled<A, Allocator, ThreadSafeAllocator>
@@ -261,7 +262,7 @@ public:
     static auto copy_from_slice_in(rstd::slice<u8> src, A allocator) -> Bytes {
         auto storage = make_storage(src.len(), rstd::move(allocator));
         if (! src.is_empty()) {
-            auto& buffer = storage.deref_mut().get_mut();
+            auto& buffer = storage.get_mut().unwrap().get_mut();
             [[unsafe]] {
                 rstd::mem::memcpy(buffer.data(), src.as_raw_ptr(), src.len());
                 buffer.set_len_unchecked(src.len());
@@ -346,8 +347,10 @@ export class [[safety::owner]] BytesMut {
     friend struct rstd::Impl<BytesStorage, ByteBuffer>;
     explicit BytesMut(ByteStorage storage)
         : m_storage(Some(rstd::move(storage))), m_end((*m_storage)->len()) {}
-    // Only Bytes can share the private Arc; writable access requires a single strong owner.
-    auto buffer() noexcept -> ByteBuffer& { return m_storage->deref_mut().get_mut(); }
+    // BytesMut owns the only value reference. Allocator handles can keep the allocation alive.
+    auto buffer() noexcept -> ByteBuffer& {
+        [[unsafe]] { return m_storage->as_ptr().as_mut_ref().get_mut(); }
+    }
     auto buffer() const noexcept -> const ByteBuffer& { return m_storage->deref().get(); }
     void ensure_storage() {
         if (m_storage.is_none()) m_storage = Some(make_storage(usize(), ::alloc::Global {}));
@@ -371,10 +374,11 @@ export class [[safety::owner]] BytesMut {
         }
         auto storage = try_make_storage(usize(), ::alloc::Global {});
         if (storage.is_err()) return Err(storage.unwrap_err_unchecked());
-        auto& value  = storage->deref_mut().get_mut();
+        auto  owner  = rstd::move(storage).unwrap_unchecked();
+        auto& value  = owner.get_mut().unwrap().get_mut();
         auto  result = exact ? value.try_reserve_exact(additional) : value.try_reserve(additional);
         if (result.is_err()) return result;
-        m_storage = Some(storage.unwrap_unchecked());
+        m_storage = Some(rstd::move(owner));
         return Ok(empty {});
     }
 

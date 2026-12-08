@@ -74,20 +74,22 @@ struct JoinState {
 
     JoinState(): fields(Fields {}), ready_cvar(sync::Condvar::make()) {}
 
-    void set_task(TaskRef task) { set_cancellation(JoinCancellation::task(rstd::move(task))); }
+    void set_task(TaskRef task) const {
+        set_cancellation(JoinCancellation::task(rstd::move(task)));
+    }
 
-    void set_blocking(rstd::async::BlockingJobCancellation cancellation) {
+    void set_blocking(rstd::async::BlockingJobCancellation cancellation) const {
         set_cancellation(JoinCancellation::blocking(rstd::move(cancellation)));
     }
 
-    void set_cancellation(JoinCancellation cancellation) {
+    void set_cancellation(JoinCancellation cancellation) const {
         auto f = fields.lock().unwrap_unchecked();
         if (f->terminal.is_pending()) {
             f->cancellation = Some(rstd::move(cancellation));
         }
     }
 
-    auto complete_value(Stored in) -> Option<task::Waker> {
+    auto complete_value(Stored in) const -> Option<task::Waker> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -105,7 +107,7 @@ struct JoinState {
         return waker;
     }
 
-    auto complete_abort() -> Option<task::Waker> {
+    auto complete_abort() const -> Option<task::Waker> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -123,7 +125,7 @@ struct JoinState {
         return waker;
     }
 
-    auto poll(task::Context& cx) -> task::Poll<Output> {
+    auto poll(task::Context& cx) const -> task::Poll<Output> {
         Option<task::Waker> discarded;
         auto                f = fields.lock().unwrap_unchecked();
         if (f->terminal.is_ready()) {
@@ -147,7 +149,7 @@ struct JoinState {
         return f->terminal.is_terminal();
     }
 
-    auto wait() -> Output {
+    auto wait() const -> Output {
         auto f = fields.lock().unwrap_unchecked();
         ready_cvar.wait_while(f, [](Fields const& state) {
             return state.terminal.is_pending();
@@ -161,7 +163,7 @@ struct JoinState {
         return f->terminal.take();
     }
 
-    void abort_task() {
+    void abort_task() const {
 #if LITO_FEAT_ASYNC_DEBUG
         diagnostic.cancel();
 #endif
@@ -209,7 +211,7 @@ public:
 };
 
 template<typename T>
-auto spawn_driver_on(RuntimeInner&                     runtime,
+auto spawn_driver_on(const RuntimeInner&               runtime,
                      rstd::async::RuntimeCoroDriver<T> driver,
                      TaskCreationInfo                  creation) -> rstd::async::JoinHandle<T>;
 
@@ -224,7 +226,7 @@ auto invoke_blocking_function(F function) -> mtp::void_empty_t<mtp::invoke_resul
 }
 
 template<typename F>
-auto spawn_blocking_on(RuntimeInner& runtime, F&& function, TaskCreationInfo creation)
+auto spawn_blocking_on(const RuntimeInner& runtime, F&& function, TaskCreationInfo creation)
     -> io::Result<rstd::async::JoinHandle<mtp::invoke_result_t<F>>>;
 #if LITO_FEAT_ASYNC_DEBUG
 
@@ -541,11 +543,11 @@ public:
     ~ScopedTaskStorage() { task_control().detach(); }
 
     auto task() const -> TaskRef { return owner.clone(); }
-    void spawn(RuntimeInner& runtime) { runtime.spawn(owner.clone()); }
+    void spawn(const RuntimeInner& runtime) { runtime.spawn(owner.clone()); }
 };
 
 template<typename T>
-auto spawn_driver_on(RuntimeInner&                     runtime,
+auto spawn_driver_on(const RuntimeInner&               runtime,
                      rstd::async::RuntimeCoroDriver<T> driver,
                      TaskCreationInfo                  creation) -> rstd::async::JoinHandle<T> {
     auto join    = sync::Arc<JoinState<T>>::make();
@@ -560,7 +562,7 @@ auto spawn_driver_on(RuntimeInner&                     runtime,
 
 template<typename F>
     requires rstd::async::AwaitableInput<mtp::invoke_result_t<mtp::rm_cvf<F>&>>
-auto spawn_factory_on(RuntimeInner& runtime, F&& function, TaskCreationInfo creation)
+auto spawn_factory_on(const RuntimeInner& runtime, F&& function, TaskCreationInfo creation)
     -> rstd::async::JoinHandle<rstd::async::await_output_t<mtp::invoke_result_t<mtp::rm_cvf<F>&>>> {
     using Output  = rstd::async::await_output_t<mtp::invoke_result_t<mtp::rm_cvf<F>&>>;
     using Factory = TaskFactory<mtp::rm_cvf<F>>;
@@ -578,7 +580,7 @@ auto spawn_factory_on(RuntimeInner& runtime, F&& function, TaskCreationInfo crea
 }
 
 template<typename F>
-auto spawn_blocking_on(RuntimeInner&                     runtime,
+auto spawn_blocking_on(const RuntimeInner&               runtime,
                        F&&                               function,
                        [[maybe_unused]] TaskCreationInfo creation)
     -> io::Result<rstd::async::JoinHandle<mtp::invoke_result_t<F>>> {
@@ -587,7 +589,7 @@ auto spawn_blocking_on(RuntimeInner&                     runtime,
     auto join = sync::Arc<JoinState<Output>>::make();
 #if LITO_FEAT_ASYNC_DEBUG
     auto parent = rstd::async::debug::current();
-    join->diagnostic =
+    join.get_mut().unwrap()->diagnostic =
         (parent.same_store(runtime.diagnostic) ? parent : runtime.diagnostic.without_parent())
             .child(rstd::async::debug::Kind::BlockingJob, creation.diagnostic);
     join->diagnostic.state(rstd::async::debug::State::Queued);
@@ -678,7 +680,7 @@ auto spawn_local(A awaitable
 /// Returned values and detached work must not outlive references to the callable.
 export template<typename F>
     requires AwaitableInput<mtp::invoke_result_t<mtp::rm_cvf<F>&>>
-auto spawn_with(F&& function
+auto spawn_with(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                 ,
                 debug::TaskInfo info     = {},
@@ -698,7 +700,7 @@ auto spawn_with(F&& function
 /// Returned values and detached work must not outlive references to the callable.
 export template<typename F>
     requires AwaitableInput<mtp::invoke_result_t<mtp::rm_cvf<F>&>>
-auto spawn_local_with(F&& function
+auto spawn_local_with(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                       ,
                       debug::TaskInfo info     = {},
@@ -718,7 +720,7 @@ auto spawn_local_with(F&& function
 }
 
 export template<typename F>
-auto spawn_blocking(F&& function
+auto spawn_blocking(F&& function [[safety::retains]]
 #if LITO_FEAT_ASYNC_DEBUG
                     ,
                     debug::TaskInfo info     = {},

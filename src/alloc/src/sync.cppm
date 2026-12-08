@@ -10,10 +10,12 @@ using rstd::mem::maybe_uninit::maybe_uninit_traits;
 using rstd::mem::maybe_uninit::MaybeUninit;
 using rstd::ptr_::non_null::NonNull;
 using rstd::sync::atomic::Atomic;
+using rstd::sync::atomic::Ordering;
 namespace mtp = rstd::mtp;
 using namespace rstd::prelude;
 
 constexpr usize ARC_MAX_REFCOUNT = usize::MAX / usize(2);
+constexpr usize ARC_WEAK_LOCK    = usize::MAX;
 
 struct ArcHeader;
 struct ArcAllocationOps {
@@ -37,9 +39,29 @@ struct ArcHeader {
     }
 
     void inc_weak() {
-        [[maybe_unused]]
-        auto old = weak.fetch_add(usize(1), rstd::sync::atomic::Ordering::Relaxed);
-        debug_assert(old < ARC_MAX_REFCOUNT);
+        auto count = weak.load(Ordering::Relaxed);
+        for (;;) {
+            if (count == ARC_WEAK_LOCK) {
+                rstd::hint::spin_loop();
+                count = weak.load(Ordering::Relaxed);
+            } else {
+                debug_assert(count < ARC_MAX_REFCOUNT);
+                if (weak.compare_exchange_weak(
+                        count, count + usize(1), Ordering::Acquire, Ordering::Relaxed))
+                    return;
+            }
+        }
+    }
+
+    bool is_unique() noexcept {
+        auto implicit = usize(1);
+        if (! weak.compare_exchange_strong(
+                implicit, ARC_WEAK_LOCK, Ordering::Acquire, Ordering::Relaxed))
+            return false;
+        // Exclude both a concurrent downgrade and an upgrade from an outstanding Weak.
+        const auto unique = strong.load(Ordering::Acquire) == usize(1);
+        weak.store(usize(1), Ordering::Release);
+        return unique;
     }
 
     bool try_inc_strong() {
@@ -438,6 +460,14 @@ class [[safety::owner]] Arc : public DefaultInClass<Arc<T>, Clone> {
 
     constexpr explicit Arc(ArcData<T> data) noexcept: self(data) {}
 
+    auto read_view() const noexcept [[clang::lifetimebound]] -> ref<T> {
+        [[unsafe]] { return self.pointer.as_ref(); }
+    }
+
+    auto write_view() noexcept [[clang::lifetimebound]] -> mut_ref<T> {
+        [[unsafe]] { return self.pointer.as_mut_ref(); }
+    }
+
 public:
     USE_TRAIT(Arc)
 
@@ -685,8 +715,10 @@ public:
         return Arc<Value> { ArcData<Value> { .pointer = pointer } };
     }
 
-    auto deref() const noexcept -> ref<T> { return self.pointer.as_ref(); }
-    auto deref_mut() const noexcept -> mut_ref<T> { return self.pointer.as_mut_ref(); }
+    [[safety::borrow(shared)]]
+    auto deref() const noexcept [[clang::lifetimebound]] -> ref<T> {
+        return read_view();
+    }
 
     explicit operator bool() const noexcept { return self.pointer != nullptr; }
 
@@ -700,6 +732,7 @@ public:
         if (self.pointer == nullptr) return usize();
         auto* header = arc_header(self.pointer);
         auto  weak   = header->weak.load(rstd::sync::atomic::Ordering::Acquire);
+        if (weak == ARC_WEAK_LOCK) return usize();
         auto  strong = header->strong.load(rstd::sync::atomic::Ordering::Acquire);
         if (strong == usize()) return weak;
         return weak > usize() ? weak - usize(1) : usize();
@@ -707,6 +740,7 @@ public:
 
     auto downgrade() const noexcept -> Weak<T>;
 
+    /// Raw interop pointer. Access to the value must obey the shared ownership contract.
     auto as_ptr() const noexcept -> mut_ptr<T> {
         if (self.pointer == nullptr) [[unlikely]] {
             rstd::panic { "Arc::as_ptr called on an empty Arc" };
@@ -719,14 +753,13 @@ public:
     }
 
     static bool is_unique(const Arc& arc) noexcept {
-        if (arc.self.pointer == nullptr) return false;
-        auto* header = arc_header(arc.self.pointer);
-        return header->strong.load(rstd::sync::atomic::Ordering::Acquire) == usize(1) &&
-               header->weak.load(rstd::sync::atomic::Ordering::Acquire) == usize(1);
+        return arc.self.pointer != nullptr && arc_header(arc.self.pointer)->is_unique();
     }
 
-    auto get_mut() const noexcept -> Option<mut_ref<T>> {
-        if (is_unique(*this)) return Some(self.pointer.as_mut_ref());
+    /// Exclusively borrows the value if this is its sole strong owner and there are no weak owners.
+    [[safety::borrow(exclusive)]]
+    auto get_mut() & noexcept [[clang::lifetimebound]] -> Option<mut_ref<T>> {
+        if (is_unique(*this)) return Some(write_view());
         return None();
     }
 
@@ -900,13 +933,6 @@ struct Impl<ops::Deref, ::alloc::sync::Arc<T>> : ImplBase<::alloc::sync::Arc<T>>
     using Target = T;
 
     auto deref() const noexcept -> ref<Target> { return this->self().deref(); }
-};
-
-template<typename T>
-struct Impl<ops::DerefMut, ::alloc::sync::Arc<T>> : ImplBase<::alloc::sync::Arc<T>> {
-    auto deref_mut() const noexcept -> mut_ref<ops::deref_target_t<::alloc::sync::Arc<T>>> {
-        return this->self().deref_mut();
-    }
 };
 
 } // namespace rstd

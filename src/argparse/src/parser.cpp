@@ -415,18 +415,29 @@ auto rstd::argparse::Parser::render_error(const ParseError& error) const -> Erro
 
 auto rstd::argparse::Parser::run(Vec<OsString> argv, bool known, usize index_offset) const
     -> Result<RunOutcome, ParseError> {
-    return run_with_globals(rstd::move(argv), known, index_offset, Arc<GlobalMatches>::make());
+    GlobalMatches global_matches;
+    auto          result = run_with_globals(rstd::move(argv), known, index_offset, global_matches);
+    if (result.is_ok() && result->is_Parsed()) {
+        auto  globals = Arc<GlobalMatches>::make(rstd::move(global_matches));
+        auto* matches = rstd::addressof(result->as_Parsed().value.matches);
+        while (true) {
+            matches->global_matches_ = Some(globals.clone());
+            if (matches->subcommand_matches_.is_none()) break;
+            matches = rstd::addressof(**matches->subcommand_matches_);
+        }
+    }
+    return result;
 }
 
-auto rstd::argparse::Parser::run_with_globals(Vec<OsString>      argv,
-                                              bool               known,
-                                              usize              index_offset,
-                                              Arc<GlobalMatches> global_matches) const
+auto rstd::argparse::Parser::run_with_globals(Vec<OsString>  argv,
+                                              bool           known,
+                                              usize          index_offset,
+                                              GlobalMatches& global_matches) const
     -> Result<RunOutcome, ParseError> {
     auto display_path = argv.is_empty() ? schema_->command_path.clone()
                                         : argv[usize()].as_os_str().to_string_lossy();
-    auto result       = run_impl(
-        rstd::move(argv), known, index_offset, display_path.as_str(), rstd::move(global_matches));
+    auto result =
+        run_impl(rstd::move(argv), known, index_offset, display_path.as_str(), global_matches);
     if (result.is_ok()) return result;
     auto error = rstd::move(result).unwrap_err();
     if (error.command_path().size() == usize()) {
@@ -435,18 +446,18 @@ auto rstd::argparse::Parser::run_with_globals(Vec<OsString>      argv,
     return Err(rstd::move(error));
 }
 
-auto rstd::argparse::Parser::run_impl(Vec<OsString>      argv,
-                                      bool               known,
-                                      usize              index_offset,
-                                      ref<str>           display_path,
-                                      Arc<GlobalMatches> global_matches) const
+auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
+                                      bool           known,
+                                      usize          index_offset,
+                                      ref<str>       display_path,
+                                      GlobalMatches& global_matches) const
     -> Result<RunOutcome, ParseError> {
     auto matched = Vec<MatchedArg>::with_capacity(schema_->args.len());
     for (usize slot {}; slot < schema_->args.len(); ++slot) {
         matched.push(MatchedArg {});
         const auto& spec = schema_->args[slot];
         if (spec.global && spec.owner_command == schema_->command_token) {
-            global_matches.deref_mut()->args.push(GlobalMatchedArg {
+            global_matches.args.push(GlobalMatchedArg {
                 .schema  = schema_.clone(),
                 .slot    = slot,
                 .matched = MatchedArg {},
@@ -680,7 +691,7 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>      argv,
                 }
                 auto child_parser = Parser { subcommand.schema.clone() };
                 auto child_result = child_parser.run_with_globals(
-                    rstd::move(child_argv), known, absolute(index), global_matches.clone());
+                    rstd::move(child_argv), known, absolute(index), global_matches);
                 if (child_result.is_err()) {
                     return Err(rstd::move(child_result).unwrap_err());
                 }
@@ -751,7 +762,7 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>      argv,
     for (usize slot {}; slot < schema_->args.len(); ++slot) {
         const auto& spec = schema_->args[slot];
         if (! spec.global || matched[slot].occurrences == usize()) continue;
-        for (auto& global : global_matches.deref_mut()->args) {
+        for (auto& global : global_matches.args) {
             if (global.schema->command_token != spec.owner_command ||
                 global.slot != spec.owner_slot) {
                 continue;
@@ -769,7 +780,7 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>      argv,
         if (! spec.global) {
             return ref<MatchedArg>::from_ref(matched[slot]);
         }
-        for (const auto& global : global_matches->args) {
+        for (const auto& global : global_matches.args) {
             if (global.schema->command_token == spec.owner_command &&
                 global.slot == spec.owner_slot) {
                 return ref<MatchedArg>::from_ref(global.matched);
@@ -839,7 +850,6 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>      argv,
                                         rstd::move(matched),
                                         rstd::move(subcommand_name),
                                         rstd::move(subcommand_matches) };
-    matches.global_matches_ = Some(rstd::move(global_matches));
     return Ok(RunOutcome::Parsed(ParseRun { rstd::move(matches), rstd::move(unknown) }));
 }
 

@@ -51,12 +51,12 @@ struct MutexState {
     };
 
     sync::Mutex<Queue> queue;
-    T                  value;
+    mutable T          value;
 
     template<typename... Args>
     explicit MutexState(Args&&... args): queue(Queue {}), value(rstd::forward<Args>(args)...) {}
 
-    auto acquire(MutexWaiter& waiter, task::Context& cx) -> bool {
+    auto acquire(MutexWaiter& waiter, task::Context& cx) const -> bool {
         Option<task::Waker> discarded;
         auto                q = queue.lock().unwrap_unchecked();
         if (waiter.granted) return true;
@@ -81,7 +81,7 @@ struct MutexState {
         return false;
     }
 
-    void release() {
+    void release() const {
         Option<task::Waker> wake;
         {
             auto q = queue.lock().unwrap_unchecked();
@@ -90,7 +90,7 @@ struct MutexState {
         if (wake.is_some()) rstd::move(*wake).wake();
     }
 
-    void cancel(MutexWaiter& waiter) {
+    void cancel(MutexWaiter& waiter) const {
         Option<task::Waker> wake;
         Option<task::Waker> discarded;
         {
@@ -139,9 +139,9 @@ public:
 export template<typename T>
 class MutexLock {
     Arc<MutexState<T>> state;
-    Arc<MutexWaiter>   waiter;
+    Box<MutexWaiter>   waiter;
     explicit MutexLock(Arc<MutexState<T>> state)
-        : state(rstd::move(state)), waiter(Arc<MutexWaiter>::make()) {}
+        : state(rstd::move(state)), waiter(Box<MutexWaiter>::make()) {}
     friend class Mutex<T>;
 
     void cancel() {

@@ -78,12 +78,12 @@ struct CompletionState {
         }
     }
 
-    void add_handle() {
+    void add_handle() const {
         auto f = fields.lock().unwrap_unchecked();
         ++f->handles;
     }
 
-    auto complete(T value) -> Result<empty, T> {
+    auto complete(T value) const -> Result<empty, T> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -99,7 +99,7 @@ struct CompletionState {
         return Ok(empty {});
     }
 
-    auto fail(E error) -> Result<empty, E> {
+    auto fail(E error) const -> Result<empty, E> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -116,7 +116,7 @@ struct CompletionState {
         return Ok(empty {});
     }
 
-    auto cancel() -> bool {
+    auto cancel() const -> bool {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -132,7 +132,7 @@ struct CompletionState {
         return true;
     }
 
-    void drop_handle() {
+    void drop_handle() const {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -148,18 +148,18 @@ struct CompletionState {
         wake(rstd::move(waker));
     }
 
-    void close_receiver() {
+    void close_receiver() const {
         auto f   = fields.lock().unwrap_unchecked();
         f->waker = None();
         f->terminal.close();
     }
 
-    auto is_closed() -> bool {
+    auto is_closed() const -> bool {
         auto f = fields.lock().unwrap_unchecked();
         return f->terminal.is_terminal();
     }
 
-    auto wait(const task::Waker& waker) -> Option<Output> {
+    auto wait(const task::Waker& waker) const -> Option<Output> {
         auto f = fields.lock().unwrap_unchecked();
         if (f->terminal.is_consumed()) {
             rstd::panic { "async::Completion awaited after completion" };

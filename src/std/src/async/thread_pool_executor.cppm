@@ -22,7 +22,7 @@ public:
 
     auto clone() const -> ThreadPoolExecutor { return ThreadPoolExecutor { m_pool.clone() }; }
 
-    auto post_job(ExecutorJob job) -> bool {
+    auto post_job(ExecutorJob job) const -> bool {
         return m_pool
             .post([job = rstd::move(job)]() mutable {
                 job.run();
@@ -31,11 +31,11 @@ public:
     }
 
     template<typename F>
-    auto post(F job) -> bool {
+    auto post(F job [[safety::retains]]) const -> bool {
         return post_job(ExecutorJob::make(rstd::move(job)));
     }
 
-    auto is_closed() -> bool { return m_pool.is_closed(); }
+    auto is_closed() const -> bool { return m_pool.is_closed(); }
 };
 
 } // namespace rstd::async

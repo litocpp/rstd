@@ -166,7 +166,7 @@ TaskAccess::~TaskAccess() {
     }
 }
 
-void RuntimeInner::spawn(TaskRef task) {
+void RuntimeInner::spawn(TaskRef task) const {
     auto owner = Option<RuntimeWorkerId> {};
     {
         auto st = m_shared.state.lock().unwrap_unchecked();
@@ -197,7 +197,7 @@ void RuntimeInner::spawn(TaskRef task) {
     (*access)->apply(rstd::move(action));
 }
 
-auto RuntimeInner::submit_blocking(async::BlockingJob job)
+auto RuntimeInner::submit_blocking(async::BlockingJob job) const
     -> io::Result<async::BlockingJobCancellation> {
     if (! is_running()) {
         return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::NotConnected }));
@@ -205,7 +205,7 @@ auto RuntimeInner::submit_blocking(async::BlockingJob job)
     return blocking_spawner().submit(rstd::move(job));
 }
 
-auto RuntimeInner::schedule(ScheduleTicket ticket) -> Result<empty, ScheduleTicket> {
+auto RuntimeInner::schedule(ScheduleTicket ticket) const -> Result<empty, ScheduleTicket> {
     auto owner = ticket.owner();
     if (CURRENT_RUNTIME == this && CURRENT_RUNTIME_WORKER_CONTEXT != nullptr &&
         current_execution_domain() == async::ExecutionDomainKind::RuntimeWorker &&
@@ -215,7 +215,7 @@ auto RuntimeInner::schedule(ScheduleTicket ticket) -> Result<empty, ScheduleTick
     return m_shared.worker(owner).schedule(rstd::move(ticket));
 }
 
-auto RuntimeInner::current_poll_worker() -> io::Result<WorkerHandle> {
+auto RuntimeInner::current_poll_worker() const -> io::Result<WorkerHandle> {
     if (CURRENT_RUNTIME != this || ! has_current_runtime_worker() ||
         current_execution_domain() != async::ExecutionDomainKind::RuntimeWorker) {
         return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::Unsupported }));
@@ -223,7 +223,8 @@ auto RuntimeInner::current_poll_worker() -> io::Result<WorkerHandle> {
     return Ok(m_shared.worker_handle(current_runtime_worker_id()));
 }
 
-auto RuntimeInner::reserve_current_operation(PollEventOwner owner) -> io::Result<OperationKey> {
+auto RuntimeInner::reserve_current_operation(PollEventOwner owner) const
+    -> io::Result<OperationKey> {
     if (CURRENT_RUNTIME != this || CURRENT_RUNTIME_WORKER_CONTEXT == nullptr ||
         current_execution_domain() != async::ExecutionDomainKind::RuntimeWorker) {
         return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::Unsupported }));
@@ -231,14 +232,14 @@ auto RuntimeInner::reserve_current_operation(PollEventOwner owner) -> io::Result
     [[unsafe]] { return CURRENT_RUNTIME_WORKER_CONTEXT->reserve_operation(rstd::move(owner)); }
 }
 
-void RuntimeInner::abandon_current_operation(OperationKey key) {
+void RuntimeInner::abandon_current_operation(OperationKey key) const {
     if (CURRENT_RUNTIME != this || CURRENT_RUNTIME_WORKER_CONTEXT == nullptr) {
         rstd::panic { "operation abandoned outside its runtime worker" };
     }
     [[unsafe]] { CURRENT_RUNTIME_WORKER_CONTEXT->abandon_operation(key); }
 }
 
-auto RuntimeInner::defer_current_poll(PollCommand command) -> Result<empty, PollCommand> {
+auto RuntimeInner::defer_current_poll(PollCommand command) const -> Result<empty, PollCommand> {
     if (CURRENT_RUNTIME != this || CURRENT_RUNTIME_WORKER_CONTEXT == nullptr ||
         current_execution_domain() != async::ExecutionDomainKind::RuntimeWorker) {
         return Err(rstd::move(command));
@@ -246,21 +247,21 @@ auto RuntimeInner::defer_current_poll(PollCommand command) -> Result<empty, Poll
     [[unsafe]] { return CURRENT_RUNTIME_WORKER_CONTEXT->defer_poll(rstd::move(command)); }
 }
 
-auto RuntimeInner::lifecycle() -> RuntimeLifecycle {
+auto RuntimeInner::lifecycle() const -> RuntimeLifecycle {
     auto st = m_shared.state.lock().unwrap_unchecked();
     return st->m_lifecycle;
 }
 
-auto RuntimeInner::is_running() -> bool {
+auto RuntimeInner::is_running() const -> bool {
     return lifecycle() == RuntimeLifecycle::Running;
 }
 
-auto RuntimeInner::is_stopping() -> bool {
+auto RuntimeInner::is_stopping() const -> bool {
     auto state = lifecycle();
     return state == RuntimeLifecycle::Stopping || state == RuntimeLifecycle::Stopped;
 }
 
-void RuntimeInner::retire(TaskRefControl* task) {
+void RuntimeInner::retire(TaskRefControl* task) const {
     {
         auto st = m_shared.state.lock().unwrap_unchecked();
         st->m_registry.remove(task);
@@ -268,7 +269,7 @@ void RuntimeInner::retire(TaskRefControl* task) {
     m_shared.task_cvar.notify_all();
 }
 
-auto RuntimeInner::complete_facility(FacilityEvent event) -> Result<empty, FacilityEvent> {
+auto RuntimeInner::complete_facility(FacilityEvent event) const -> Result<empty, FacilityEvent> {
     auto owner = event.token().owner_worker;
     if (CURRENT_RUNTIME == this && CURRENT_RUNTIME_WORKER_CONTEXT != nullptr &&
         current_execution_domain() == async::ExecutionDomainKind::RuntimeWorker &&
@@ -318,7 +319,7 @@ auto FacilityCompletionToken::complete_poll(PollEventData event) -> bool {
     return false;
 }
 
-auto RuntimeInner::complete_facility_batch(FacilityEventBatch batch)
+auto RuntimeInner::complete_facility_batch(FacilityEventBatch batch) const
     -> Result<empty, FacilityEventBatch> {
     auto owner = batch.owner_worker();
     return m_shared.worker(owner).complete_facility_batch(rstd::move(batch));
@@ -806,7 +807,7 @@ void poll_runtime_task(RuntimeExecutionLease lease) {
     task_state.apply(rstd::move(action));
 }
 
-RuntimeWorker::RuntimeWorker(RuntimeInner& runtime, WorkerHandle handle)
+RuntimeWorker::RuntimeWorker(const RuntimeInner& runtime, WorkerHandle handle)
     :
 #if LITO_FEAT_ASYNC_DEBUG
       diagnostic(runtime.diagnostic.child(async::debug::Kind::Worker, { "worker"_str })),
@@ -1025,7 +1026,7 @@ void RuntimeWorker::dispatch_poll_batch(PollBatch batch) {
     }
 }
 
-void RuntimeInner::worker_loop(RuntimeWorkerId worker) {
+void RuntimeInner::worker_loop(RuntimeWorkerId worker) const {
     RuntimeWorker { *this, m_shared.worker_handle(worker) }.run();
 }
 
@@ -1061,7 +1062,7 @@ void RuntimeWorker::run() {
     }
 }
 
-void RuntimeInner::worker_started() {
+void RuntimeInner::worker_started() const {
     {
         auto state = m_shared.state.lock().unwrap_unchecked();
         ++state->m_running_workers;
@@ -1069,7 +1070,7 @@ void RuntimeInner::worker_started() {
     m_shared.worker_cvar.notify_all();
 }
 
-void RuntimeInner::worker_start_failed(io::Error error) {
+void RuntimeInner::worker_start_failed(io::Error error) const {
     {
         auto state = m_shared.state.lock().unwrap_unchecked();
         if (state->m_worker_start_error.is_none()) {
@@ -1079,7 +1080,7 @@ void RuntimeInner::worker_start_failed(io::Error error) {
     m_shared.worker_cvar.notify_all();
 }
 
-auto RuntimeInner::wait_for_startup() -> io::Result<empty> {
+auto RuntimeInner::wait_for_startup() const -> io::Result<empty> {
     auto state = m_shared.state.lock().unwrap_unchecked();
     m_shared.worker_cvar.wait_while(state, [this](RuntimeSharedState const& shared) {
         return shared.m_lifecycle == RuntimeLifecycle::Building &&
@@ -1097,7 +1098,7 @@ auto RuntimeInner::wait_for_startup() -> io::Result<empty> {
     return Ok(empty {});
 }
 
-auto RuntimeInner::begin_shutdown() -> bool {
+auto RuntimeInner::begin_shutdown() const -> bool {
     auto state = m_shared.state.lock().unwrap_unchecked();
     if (state->m_lifecycle == RuntimeLifecycle::Stopping ||
         state->m_lifecycle == RuntimeLifecycle::Stopped) {
@@ -1111,7 +1112,7 @@ auto RuntimeInner::begin_shutdown() -> bool {
     return true;
 }
 
-void RuntimeInner::stop_workers() {
+void RuntimeInner::stop_workers() const {
     m_shared.request_worker_stop();
     if (! is_thread_pool()) {
         m_shared.worker(RuntimeWorkerId::current_thread()).clear_inbox();
@@ -1119,7 +1120,7 @@ void RuntimeInner::stop_workers() {
     }
 }
 
-void RuntimeInner::finish_shutdown() {
+void RuntimeInner::finish_shutdown() const {
     {
         auto state         = m_shared.state.lock().unwrap_unchecked();
         state->m_lifecycle = RuntimeLifecycle::Stopped;
@@ -1134,7 +1135,7 @@ void RuntimeInner::finish_shutdown() {
     m_shared.worker_cvar.notify_all();
 }
 
-void RuntimeInner::abort_all_tasks() {
+void RuntimeInner::abort_all_tasks() const {
     auto tasks = Vec<TaskRef>::make();
     {
         auto st = m_shared.state.lock().unwrap_unchecked();

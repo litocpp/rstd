@@ -42,7 +42,7 @@ class CoroFutureState {
             : driver(Some(rstd::move(value))), frame_allocator(rstd::move(allocator)) {}
     };
     sync::Mutex<Fields> fields_;
-    AtomicWaker         waker_;
+    mutable AtomicWaker waker_;
 
     struct Job {
         sync::Arc<CoroFutureState> state;
@@ -73,7 +73,7 @@ class CoroFutureState {
         }
     }
 
-    void finish(Fields& fields) {
+    static void finish(Fields& fields) {
         if constexpr (mtp::is_void<T>) {
             fields.driver->take_result();
             fields.result = Some(empty {});
@@ -83,7 +83,7 @@ class CoroFutureState {
         fields.driver = None();
     }
 
-    void run(const sync::Arc<CoroFutureState>& self, usize generation) {
+    void run(const sync::Arc<CoroFutureState>& self, usize generation) const {
         Option<FacilityEndpoint>  endpoint;
         Option<FrameAllocatorRef> submit_allocator;
         bool                      wake = false;
@@ -113,7 +113,7 @@ class CoroFutureState {
         if (wake) waker_.wake();
     }
 
-    void cancel(usize generation) {
+    void cancel(usize generation) const {
         {
             auto fields = fields_.lock().unwrap_unchecked();
             if (fields->closed || ! fields->queued || fields->generation != generation) return;
@@ -128,7 +128,7 @@ public:
 
     void handoff(const sync::Arc<CoroFutureState>& self,
                  FacilityEndpoint                  endpoint,
-                 const task::Waker&                waker) {
+                 const task::Waker&                waker) const {
         usize generation {};
         waker_.register_waker(waker);
         {
@@ -139,7 +139,7 @@ public:
         submit(self, rstd::move(endpoint), generation);
     }
 
-    auto poll(const sync::Arc<CoroFutureState>& self, task::Context& cx) -> task::Poll<T> {
+    auto poll(const sync::Arc<CoroFutureState>& self, task::Context& cx) const -> task::Poll<T> {
         Option<FacilityEndpoint> endpoint;
         Option<Stored>           completed;
         usize                    generation {};
@@ -183,7 +183,7 @@ public:
     }
 
     // Wait for an executing segment before releasing its frame and borrowed inputs.
-    void close() {
+    void close() const {
         {
             auto fields    = fields_.lock().unwrap_unchecked();
             fields->closed = true;

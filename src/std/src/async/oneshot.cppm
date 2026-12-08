@@ -27,7 +27,7 @@ struct State {
 
     State(): fields(Fields {}) {}
 
-    auto send(T value) -> Result<empty, T> {
+    auto send(T value) const -> Result<empty, T> {
         auto receiver_waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -45,7 +45,7 @@ struct State {
         return Ok(empty {});
     }
 
-    void drop_sender() {
+    void drop_sender() const {
         auto receiver_waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -61,7 +61,7 @@ struct State {
         }
     }
 
-    void drop_receiver() {
+    void drop_receiver() const {
         auto sender_waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -78,7 +78,7 @@ struct State {
         }
     }
 
-    auto poll_receiver(task::Context& cx) -> task::Poll<Result<T, Canceled>> {
+    auto poll_receiver(task::Context& cx) const -> task::Poll<Result<T, Canceled>> {
         auto value        = Option<T> {};
         auto sender_waker = Option<task::Waker> {};
         auto canceled     = false;
@@ -114,7 +114,7 @@ struct State {
         return task::Poll<Result<T, Canceled>>::Ready(Ok(rstd::move(value).unwrap_unchecked()));
     }
 
-    auto poll_canceled(task::Context& cx) -> task::Poll<void> {
+    auto poll_canceled(task::Context& cx) const -> task::Poll<void> {
         auto f = fields.lock().unwrap_unchecked();
         if (f->receiver_closed) {
             return task::Poll<void>::Ready();

@@ -19,13 +19,14 @@ namespace rstd::thread::lifecycle
 template<typename T>
 struct Packet {
     Option<Arc<ScopeData>> scope;
-    Option<Result<T>>      result;
+    // Only the child writes this slot until the parent joins the native thread.
+    mutable Option<Result<T>> result;
 };
 
 template<>
 struct Packet<void> {
     Option<Arc<ScopeData>> scope;
-    Option<Result<empty>>  result;
+    mutable Option<Result<empty>> result;
 };
 
 template<typename T>

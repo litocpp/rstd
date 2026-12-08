@@ -61,7 +61,7 @@ struct NotifyState {
 
     sync::Mutex<Queue> queue { Queue {} };
 
-    auto notify() -> io::Result<empty> {
+    auto notify() const -> io::Result<empty> {
         Option<task::Waker> wake;
         {
             auto state = queue.lock().unwrap_unchecked();
@@ -71,7 +71,7 @@ struct NotifyState {
         return Ok(empty {});
     }
 
-    auto poll(NotifyWaiter& waiter, task::Context& cx) -> bool {
+    auto poll(NotifyWaiter& waiter, task::Context& cx) const -> bool {
         Option<task::Waker> discarded;
         auto                state = queue.lock().unwrap_unchecked();
         if (waiter.granted) {
@@ -99,7 +99,7 @@ struct NotifyState {
         return false;
     }
 
-    void cancel(NotifyWaiter& waiter) {
+    void cancel(NotifyWaiter& waiter) const {
         Option<task::Waker> wake;
         Option<task::Waker> discarded;
         {
@@ -163,11 +163,11 @@ public:
 
 export class NotifyFuture {
     sync::Arc<NotifyState>  m_state;
-    sync::Arc<NotifyWaiter> m_waiter;
+    Box<NotifyWaiter>       m_waiter;
     bool                    m_completed { false };
 
     explicit NotifyFuture(sync::Arc<NotifyState> state)
-        : m_state(rstd::move(state)), m_waiter(sync::Arc<NotifyWaiter>::make()) {}
+        : m_state(rstd::move(state)), m_waiter(Box<NotifyWaiter>::make()) {}
 
     friend class Notify;
 

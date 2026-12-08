@@ -52,7 +52,7 @@ struct CompletionState {
     explicit CompletionState(pal_poll::PollWake wake)
         : completions(Vec<BlockingFileCompletion>::make()), wake(rstd::move(wake)) {}
 
-    void publish(BlockingFileCompletion completion) {
+    void publish(BlockingFileCompletion completion) const {
         {
             auto pending = completions.lock().unwrap_unchecked();
             pending->push(rstd::move(completion));
@@ -60,7 +60,7 @@ struct CompletionState {
         (void)wake.wake();
     }
 
-    auto take() -> Vec<BlockingFileCompletion> {
+    auto take() const -> Vec<BlockingFileCompletion> {
         auto pending = completions.lock().unwrap_unchecked();
         auto result  = rstd::move(*pending);
         *pending     = Vec<BlockingFileCompletion>::make();

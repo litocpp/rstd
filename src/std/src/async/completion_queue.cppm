@@ -46,7 +46,7 @@ struct CompletionQueueState {
         }
     }
 
-    auto wake() -> io::Result<empty> {
+    auto wake() const -> io::Result<empty> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -56,12 +56,12 @@ struct CompletionQueueState {
         return Ok(empty {});
     }
 
-    void add_handle() {
+    void add_handle() const {
         auto f = fields.lock().unwrap_unchecked();
         ++f->handles;
     }
 
-    auto push(T item) -> Result<empty, T> {
+    auto push(T item) const -> Result<empty, T> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -77,7 +77,7 @@ struct CompletionQueueState {
         return Ok(empty {});
     }
 
-    void close_queue() {
+    void close_queue() const {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -90,7 +90,7 @@ struct CompletionQueueState {
         wake_waiter(rstd::move(waker));
     }
 
-    void drop_handle() {
+    void drop_handle() const {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -106,7 +106,7 @@ struct CompletionQueueState {
         wake_waiter(rstd::move(waker));
     }
 
-    void close_receiver() {
+    void close_receiver() const {
         auto waker = Option<task::Waker> {};
         {
             auto f             = fields.lock().unwrap_unchecked();
@@ -118,12 +118,12 @@ struct CompletionQueueState {
         wake_waiter(rstd::move(waker));
     }
 
-    auto is_closed() -> bool {
+    auto is_closed() const -> bool {
         auto f = fields.lock().unwrap_unchecked();
         return f->receiver_closed || f->closed;
     }
 
-    auto wait_next(const task::Waker& waker) -> Option<io::Result<Option<T>>> {
+    auto wait_next(const task::Waker& waker) const -> Option<io::Result<Option<T>>> {
         auto f = fields.lock().unwrap_unchecked();
         if (! f->items.is_empty()) {
             return Some<io::Result<Option<T>>>(Ok(Some(f->items.remove(usize()))));

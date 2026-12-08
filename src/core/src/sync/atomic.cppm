@@ -65,7 +65,7 @@ private:
         }
     }();
 
-    alignas(storage_alignment) Native val {};
+    alignas(storage_alignment) mutable Native val {};
 
     static constexpr auto to_native(T value) noexcept -> Native {
         if constexpr (num::Numeric<T>) {
@@ -102,24 +102,24 @@ public:
         return from_native(ret);
     }
 
-    void store(T v, memory_order order = memory_order::seq_cst) noexcept {
+    void store(T v, memory_order order = memory_order::seq_cst) const noexcept {
         auto native = to_native(v);
         __atomic_store(&val, &native, static_cast<int>(order));
     }
 
-    void store(T v, memory_order order = memory_order::seq_cst) volatile noexcept {
+    void store(T v, memory_order order = memory_order::seq_cst) const volatile noexcept {
         auto native = to_native(v);
         __atomic_store(&val, &native, static_cast<int>(order));
     }
 
-    auto exchange(T v, memory_order order = memory_order::seq_cst) noexcept -> T {
+    auto exchange(T v, memory_order order = memory_order::seq_cst) const noexcept -> T {
         auto   native = to_native(v);
         Native ret;
         __atomic_exchange(&val, &native, &ret, static_cast<int>(order));
         return from_native(ret);
     }
 
-    auto exchange(T v, memory_order order = memory_order::seq_cst) volatile noexcept -> T {
+    auto exchange(T v, memory_order order = memory_order::seq_cst) const volatile noexcept -> T {
         auto   native = to_native(v);
         Native ret;
         __atomic_exchange(&val, &native, &ret, static_cast<int>(order));
@@ -129,7 +129,8 @@ public:
     auto compare_exchange_weak(T&           expected,
                                T            desired,
                                memory_order success = memory_order::seq_cst,
-                               memory_order failure = memory_order::seq_cst) noexcept -> bool {
+                               memory_order failure = memory_order::seq_cst) const noexcept
+        -> bool {
         auto       native_expected = to_native(expected);
         auto       native_desired  = to_native(desired);
         const bool exchanged       = __atomic_compare_exchange(&val,
@@ -145,7 +146,7 @@ public:
     auto compare_exchange_weak(T&           expected,
                                T            desired,
                                memory_order success = memory_order::seq_cst,
-                               memory_order failure = memory_order::seq_cst) volatile noexcept
+                               memory_order failure = memory_order::seq_cst) const volatile noexcept
         -> bool {
         auto       native_expected = to_native(expected);
         auto       native_desired  = to_native(desired);
@@ -162,7 +163,8 @@ public:
     auto compare_exchange_strong(T&           expected,
                                  T            desired,
                                  memory_order success = memory_order::seq_cst,
-                                 memory_order failure = memory_order::seq_cst) noexcept -> bool {
+                                 memory_order failure = memory_order::seq_cst) const noexcept
+        -> bool {
         auto       native_expected = to_native(expected);
         auto       native_desired  = to_native(desired);
         const bool exchanged       = __atomic_compare_exchange(&val,
@@ -178,8 +180,8 @@ public:
     auto compare_exchange_strong(T&           expected,
                                  T            desired,
                                  memory_order success = memory_order::seq_cst,
-                                 memory_order failure = memory_order::seq_cst) volatile noexcept
-        -> bool {
+                                 memory_order failure = memory_order::seq_cst) const
+        volatile noexcept -> bool {
         auto       native_expected = to_native(expected);
         auto       native_desired  = to_native(desired);
         const bool exchanged       = __atomic_compare_exchange(&val,
@@ -192,43 +194,43 @@ public:
         return exchanged;
     }
 
-    auto fetch_add(T arg, memory_order order = memory_order::seq_cst) noexcept -> T {
+    auto fetch_add(T arg, memory_order order = memory_order::seq_cst) const noexcept -> T {
         return from_native(__atomic_fetch_add(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_add(T arg, memory_order order = memory_order::seq_cst) volatile noexcept -> T {
+    auto fetch_add(T arg, memory_order order = memory_order::seq_cst) const volatile noexcept -> T {
         return from_native(__atomic_fetch_add(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_sub(T arg, memory_order order = memory_order::seq_cst) noexcept -> T {
+    auto fetch_sub(T arg, memory_order order = memory_order::seq_cst) const noexcept -> T {
         return from_native(__atomic_fetch_sub(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_sub(T arg, memory_order order = memory_order::seq_cst) volatile noexcept -> T {
+    auto fetch_sub(T arg, memory_order order = memory_order::seq_cst) const volatile noexcept -> T {
         return from_native(__atomic_fetch_sub(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_and(T arg, memory_order order = memory_order::seq_cst) noexcept -> T {
+    auto fetch_and(T arg, memory_order order = memory_order::seq_cst) const noexcept -> T {
         return from_native(__atomic_fetch_and(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_and(T arg, memory_order order = memory_order::seq_cst) volatile noexcept -> T {
+    auto fetch_and(T arg, memory_order order = memory_order::seq_cst) const volatile noexcept -> T {
         return from_native(__atomic_fetch_and(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_or(T arg, memory_order order = memory_order::seq_cst) noexcept -> T {
+    auto fetch_or(T arg, memory_order order = memory_order::seq_cst) const noexcept -> T {
         return from_native(__atomic_fetch_or(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_or(T arg, memory_order order = memory_order::seq_cst) volatile noexcept -> T {
+    auto fetch_or(T arg, memory_order order = memory_order::seq_cst) const volatile noexcept -> T {
         return from_native(__atomic_fetch_or(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_xor(T arg, memory_order order = memory_order::seq_cst) noexcept -> T {
+    auto fetch_xor(T arg, memory_order order = memory_order::seq_cst) const noexcept -> T {
         return from_native(__atomic_fetch_xor(&val, to_native(arg), static_cast<int>(order)));
     }
 
-    auto fetch_xor(T arg, memory_order order = memory_order::seq_cst) volatile noexcept -> T {
+    auto fetch_xor(T arg, memory_order order = memory_order::seq_cst) const volatile noexcept -> T {
         return from_native(__atomic_fetch_xor(&val, to_native(arg), static_cast<int>(order)));
     }
 

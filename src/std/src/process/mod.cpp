@@ -281,7 +281,7 @@ auto Child::wait_with_output(OutputObserver observer) -> io::Result<Output> {
     int out_fd = stdout_pipe.is_some() ? (*stdout_pipe).sync_fd() : -1;
     int err_fd = stderr_pipe.is_some() ? (*stderr_pipe).sync_fd() : -1;
 
-    auto stderr_reader = rstd::thread::spawn([err_fd, &read_all]() {
+    auto stderr_reader = rstd::thread::spawn([err_fd, read_all]() {
         return read_all(err_fd, OutputStream::Stderr);
     });
     if (stderr_reader.is_err()) {

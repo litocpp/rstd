@@ -183,7 +183,8 @@ public:
     }
 
     template<typename F>
-    auto try_submit(F&& task) -> rstd::result::Result<usize, BlockingTaskSetSubmitError>
+    auto try_submit(F&& task [[safety::retains]])
+        -> rstd::result::Result<usize, BlockingTaskSetSubmitError>
         requires mtp::same_as<mtp::invoke_result_t<F>, T>
     {
         usize id {};

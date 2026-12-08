@@ -70,17 +70,21 @@ struct PipeState {
         co_return Ok(offset);
     }
     static auto close_owned(sync::Arc<PipeState> state) -> coro<io::Result<empty>> {
-        state->closing.store(true);
+        auto owner = state.get_mut();
+        if (owner.is_none())
+            co_return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::ResourceBusy }));
+        auto& pipe = owner.unwrap().get_mut();
+        pipe.closing.store(true);
         Option<IoOperation>  operation;
         Option<bytes::Bytes> buffered;
         {
-            auto reads = state->reads.lock().unwrap();
+            auto reads = pipe.reads.lock().unwrap();
             operation  = reads->operation.take();
             buffered   = reads->buffered.take();
         }
         operation = None();
         buffered  = None();
-        co_return co_await rstd::move(state->source).release();
+        co_return co_await rstd::move(pipe.source).release();
     }
 };
 
@@ -281,8 +285,12 @@ struct PipeState {
 #endif
     }
     static auto close_owned(sync::Arc<PipeState> state) -> coro<io::Result<empty>> {
-        state->closing.store(true);
-        co_return co_await rstd::move(state->registration).deregister();
+        auto owner = state.get_mut();
+        if (owner.is_none())
+            co_return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::ResourceBusy }));
+        auto& pipe = owner.unwrap().get_mut();
+        pipe.closing.store(true);
+        co_return co_await rstd::move(pipe.registration).deregister();
     }
 };
 

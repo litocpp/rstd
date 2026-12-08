@@ -23,7 +23,7 @@ enum class UnixConnectPhase
 };
 struct UnixConnectState {
     sync::Mutex<UnixConnectPhase> phase { UnixConnectPhase::Fresh };
-    Option<UnixStream>            stream;
+    mutable Option<UnixStream>    stream;
     bytes::Bytes                  name;
     bool                          abstract;
     UnixConnectState(UnixStream stream, bytes::Bytes name, bool abstract)

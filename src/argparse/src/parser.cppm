@@ -91,16 +91,15 @@ class Parser {
 
     auto run(Vec<OsString> argv, bool known, usize index_offset) const
         -> Result<RunOutcome, ParseError>;
-    auto run_with_globals(Vec<OsString>      argv,
-                          bool               known,
-                          usize              index_offset,
-                          Arc<GlobalMatches> global_matches) const
-        -> Result<RunOutcome, ParseError>;
-    auto run_impl(Vec<OsString>      argv,
-                  bool               known,
-                  usize              index_offset,
-                  ref<str>           display_path,
-                  Arc<GlobalMatches> global_matches) const -> Result<RunOutcome, ParseError>;
+    auto run_with_globals(Vec<OsString>  argv,
+                          bool           known,
+                          usize          index_offset,
+                          GlobalMatches& global_matches) const -> Result<RunOutcome, ParseError>;
+    auto run_impl(Vec<OsString>  argv,
+                  bool           known,
+                  usize          index_offset,
+                  ref<str>       display_path,
+                  GlobalMatches& global_matches) const -> Result<RunOutcome, ParseError>;
     [[nodiscard]]
     auto render_usage_for(ref<str> display_path) const -> String;
     [[nodiscard]]

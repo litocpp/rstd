@@ -198,7 +198,7 @@ struct TaskControl {
     bool            cancel_requested { false };
 };
 
-inline thread_local RuntimeInner*   CURRENT_RUNTIME { nullptr };
+inline thread_local const RuntimeInner* CURRENT_RUNTIME { nullptr };
 inline thread_local RuntimeWorkerId CURRENT_RUNTIME_WORKER {};
 inline thread_local bool            CURRENT_RUNTIME_WORKER_ACTIVE { false };
 inline thread_local RuntimeWorker*  CURRENT_RUNTIME_WORKER_CONTEXT { nullptr };
@@ -1442,7 +1442,7 @@ class RuntimeWorker {
 #if LITO_FEAT_ASYNC_DEBUG
     async::debug::Recorder diagnostic;
 #endif
-    RuntimeInner*     m_runtime;
+    const RuntimeInner* m_runtime;
     WorkerHandle      m_handle;
     ReadyQueue        m_ready;
     Vec<PollCommand>  m_local_poll_commands;
@@ -1458,7 +1458,7 @@ class RuntimeWorker {
     void poll_backend(PollTimeout timeout);
 
 public:
-    RuntimeWorker(RuntimeInner& runtime, WorkerHandle handle);
+    RuntimeWorker(const RuntimeInner& runtime, WorkerHandle handle);
     ~RuntimeWorker();
 
     auto poll_initialized() const noexcept -> bool { return m_poll_state.is_some(); }
@@ -1478,7 +1478,7 @@ public:
 struct RuntimeInner {
 #if LITO_FEAT_ASYNC_DEBUG
     async::debug::Recorder                  diagnostic;
-    Option<async::debug::CollectionSession> diagnostic_session;
+    mutable Option<async::debug::CollectionSession> diagnostic_session;
 #endif
     RuntimeKind                            m_kind;
     RuntimeConfig                          m_config;
@@ -1521,7 +1521,7 @@ struct RuntimeInner {
                                            : None<async::FrameAllocatorRef>();
     }
 
-    auto weak() -> sync::Weak<RuntimeInner> { return self.clone(); }
+    auto weak() const -> sync::Weak<RuntimeInner> { return self.clone(); }
 
     auto is_thread_pool() const -> bool { return m_kind == RuntimeKind::ThreadPool; }
 
@@ -1534,35 +1534,37 @@ struct RuntimeInner {
 
     auto blocking_spawner() const -> async::BlockingSpawner { return m_blocking_pool.spawner(); }
     auto blocking_thread_count() const -> usize { return m_blocking_pool.thread_count(); }
-    void set_blocking_keep_alive(time::Duration keep_alive) {
+    void set_blocking_keep_alive(time::Duration keep_alive) const {
         m_blocking_pool.set_keep_alive(keep_alive);
     }
-    void fail_next_blocking_spawn() { m_blocking_pool.fail_next_spawn(); }
-    auto submit_blocking(async::BlockingJob job) -> io::Result<async::BlockingJobCancellation>;
-    void begin_blocking_shutdown() { m_blocking_pool.begin_shutdown(); }
-    void join_blocking_pool() { m_blocking_pool.join(); }
+    void fail_next_blocking_spawn() const { m_blocking_pool.fail_next_spawn(); }
+    auto submit_blocking(async::BlockingJob job) const
+        -> io::Result<async::BlockingJobCancellation>;
+    void begin_blocking_shutdown() const { m_blocking_pool.begin_shutdown(); }
+    void join_blocking_pool() const { m_blocking_pool.join(); }
 
-    auto current_poll_worker() -> io::Result<WorkerHandle>;
-    auto reserve_current_operation(PollEventOwner owner) -> io::Result<OperationKey>;
-    void abandon_current_operation(OperationKey key);
-    auto defer_current_poll(PollCommand command) -> Result<empty, PollCommand>;
+    auto current_poll_worker() const -> io::Result<WorkerHandle>;
+    auto reserve_current_operation(PollEventOwner owner) const -> io::Result<OperationKey>;
+    void abandon_current_operation(OperationKey key) const;
+    auto defer_current_poll(PollCommand command) const -> Result<empty, PollCommand>;
 
-    void spawn(TaskRef task);
-    auto schedule(ScheduleTicket ticket) -> Result<empty, ScheduleTicket>;
-    auto lifecycle() -> RuntimeLifecycle;
-    auto is_running() -> bool;
-    auto is_stopping() -> bool;
-    void retire(TaskRefControl* task);
-    auto complete_facility(FacilityEvent event) -> Result<empty, FacilityEvent>;
-    auto complete_facility_batch(FacilityEventBatch batch) -> Result<empty, FacilityEventBatch>;
-    void worker_loop(RuntimeWorkerId worker);
-    void worker_started();
-    void worker_start_failed(io::Error error);
-    auto wait_for_startup() -> io::Result<empty>;
-    auto begin_shutdown() -> bool;
-    void stop_workers();
-    void finish_shutdown();
-    void abort_all_tasks();
+    void spawn(TaskRef task) const;
+    auto schedule(ScheduleTicket ticket) const -> Result<empty, ScheduleTicket>;
+    auto lifecycle() const -> RuntimeLifecycle;
+    auto is_running() const -> bool;
+    auto is_stopping() const -> bool;
+    void retire(TaskRefControl* task) const;
+    auto complete_facility(FacilityEvent event) const -> Result<empty, FacilityEvent>;
+    auto complete_facility_batch(FacilityEventBatch batch) const
+        -> Result<empty, FacilityEventBatch>;
+    void worker_loop(RuntimeWorkerId worker) const;
+    void worker_started() const;
+    void worker_start_failed(io::Error error) const;
+    auto wait_for_startup() const -> io::Result<empty>;
+    auto begin_shutdown() const -> bool;
+    void stop_workers() const;
+    void finish_shutdown() const;
+    void abort_all_tasks() const;
 };
 
 #if LITO_FEAT_ASYNC_DEBUG
@@ -1663,10 +1665,10 @@ struct TaskStateBase {
 auto make_task_waker(const TaskRef& task) -> task::Waker;
 
 struct RuntimeScope {
-    RuntimeInner*              previous;
+    const RuntimeInner*        previous;
     async::FrameAllocatorScope frame_scope;
 
-    explicit RuntimeScope(RuntimeInner& runtime)
+    explicit RuntimeScope(const RuntimeInner& runtime)
         : previous(CURRENT_RUNTIME), frame_scope(runtime.frame_allocator()) {
         CURRENT_RUNTIME = rstd::addressof(runtime);
     }

@@ -63,7 +63,7 @@ export struct Builder {
     /// \param f The closure or function to execute in the new thread.
     /// \return A JoinHandle on success, or an I/O error on failure.
     template<typename F>
-    auto spawn(F&& f) -> io::Result<JoinHandle<mtp::invoke_result_t<F>>>
+    auto spawn(F&& f [[safety::retains]]) -> io::Result<JoinHandle<mtp::invoke_result_t<F>>>
     // requires Impled<mtp::rm_cvf<F>, FnOnce<void()>> &&
     // mtp::same_as<mtp::rm_cvf<F>, Box<dyn<FnOnce<void()>>>
     {

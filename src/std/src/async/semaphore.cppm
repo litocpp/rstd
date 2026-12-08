@@ -107,7 +107,7 @@ struct SemaphoreState {
 
     explicit SemaphoreState(usize permits): queue(permits) {}
 
-    auto poll(SemaphoreWaiter& waiter, task::Context& cx) -> Result<bool, AcquireError> {
+    auto poll(SemaphoreWaiter& waiter, task::Context& cx) const -> Result<bool, AcquireError> {
         auto                replacement = Some(cx.waker().clone());
         Option<task::Waker> discarded;
         auto                q = queue.lock().unwrap_unchecked();
@@ -127,7 +127,7 @@ struct SemaphoreState {
         return Ok(false);
     }
 
-    auto try_acquire(usize permits) -> Result<empty, TryAcquireError> {
+    auto try_acquire(usize permits) const -> Result<empty, TryAcquireError> {
         auto q = queue.lock().unwrap_unchecked();
         if (q->closed) return Err(TryAcquireError::Closed);
         if ((permits != usize() && q->head) || q->available < permits)
@@ -136,7 +136,7 @@ struct SemaphoreState {
         return Ok(empty {});
     }
 
-    void release(usize permits) {
+    void release(usize permits) const {
         // Keep the unassigned remainder out of available while waiters remain.
         while (permits != usize()) {
             SemaphoreWakes wakes;
@@ -148,7 +148,7 @@ struct SemaphoreState {
         }
     }
 
-    void cancel(SemaphoreWaiter& waiter) {
+    void cancel(SemaphoreWaiter& waiter) const {
         usize               permits;
         Option<task::Waker> discarded;
         {
@@ -162,7 +162,7 @@ struct SemaphoreState {
         release(permits);
     }
 
-    void close() {
+    void close() const {
         for (;;) {
             SemaphoreWakes wakes;
             bool           empty;
@@ -230,10 +230,10 @@ public:
 
 export class SemaphoreAcquire {
     Arc<SemaphoreState>  state_;
-    Arc<SemaphoreWaiter> waiter_;
+    Box<SemaphoreWaiter> waiter_;
 
     SemaphoreAcquire(Arc<SemaphoreState> state, usize permits)
-        : state_(rstd::move(state)), waiter_(Arc<SemaphoreWaiter>::make(permits)) {}
+        : state_(rstd::move(state)), waiter_(Box<SemaphoreWaiter>::make(permits)) {}
     friend class Semaphore;
 
     void cancel() {
@@ -267,8 +267,8 @@ public:
             return task::Poll<Output>::Ready(Err(rstd::move(acquired).unwrap_err()));
         }
         if (! *acquired) return task::Poll<Output>::Pending();
-        auto permit = OwnedSemaphorePermit(rstd::move(self->state_), self->waiter_->requested);
-        self->waiter_.reset();
+        auto waiter = rstd::move(self->waiter_);
+        auto permit = OwnedSemaphorePermit(rstd::move(self->state_), waiter->requested);
         return task::Poll<Output>::Ready(Ok(rstd::move(permit)));
     }
 };

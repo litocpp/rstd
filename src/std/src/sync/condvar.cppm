@@ -15,7 +15,7 @@ export struct WaitTimeoutResult {
 };
 
 export class Condvar {
-    sys_condvar_t m_inner;
+    mutable sys_condvar_t m_inner;
 
 public:
     Condvar(): m_inner(sys_condvar_t::make()) {}
@@ -26,24 +26,24 @@ public:
     static auto make() -> Condvar { return {}; }
 
     template<typename T>
-    void wait(MutexGuard<T>& guard) {
+    void wait(MutexGuard<T>& guard) const {
         m_inner.wait(guard.raw_lock());
     }
 
     template<typename T, typename F>
-    void wait_while(MutexGuard<T>& guard, F condition) {
+    void wait_while(MutexGuard<T>& guard, F condition) const {
         while (condition(*guard)) {
             wait(guard);
         }
     }
 
     template<typename T>
-    auto wait_timeout(MutexGuard<T>& guard, time::Duration timeout) -> WaitTimeoutResult {
+    auto wait_timeout(MutexGuard<T>& guard, time::Duration timeout) const -> WaitTimeoutResult {
         return WaitTimeoutResult { ! m_inner.wait_timeout(guard.raw_lock(), timeout) };
     }
 
     template<typename T, typename F>
-    auto wait_timeout_while(MutexGuard<T>& guard, time::Duration timeout, F condition)
+    auto wait_timeout_while(MutexGuard<T>& guard, time::Duration timeout, F condition) const
         -> WaitTimeoutResult {
         auto start = time::Instant::now();
 
@@ -59,9 +59,9 @@ public:
         return WaitTimeoutResult { false };
     }
 
-    void notify_one() noexcept { m_inner.notify_one(); }
+    void notify_one() const noexcept { m_inner.notify_one(); }
 
-    void notify_all() noexcept { m_inner.notify_all(); }
+    void notify_all() const noexcept { m_inner.notify_all(); }
 };
 
 } // namespace rstd::sync

@@ -33,11 +33,11 @@ struct State {
 
     explicit State(usize count): capacity(count) {}
 
-    void add_sender() {
+    void add_sender() const {
         auto data = fields.lock().unwrap_unchecked();
         ++data->senders;
     }
-    void remove_sender() {
+    void remove_sender() const {
         bool last;
         {
             auto data = fields.lock().unwrap_unchecked();
@@ -45,7 +45,7 @@ struct State {
         }
         if (last) (void)readable.notifier().notify();
     }
-    void close(bool drop) {
+    void close(bool drop) const {
         Option<VecDeque<Entry>> discarded;
         {
             auto data    = fields.lock().unwrap_unchecked();
@@ -59,7 +59,8 @@ struct State {
         capacity.close();
         (void)readable.notifier().notify();
     }
-    auto push(T value, OwnedSemaphorePermit permit) -> Result<empty, sync::mpmc::SendError<T>> {
+    auto push(T value, OwnedSemaphorePermit permit) const
+        -> Result<empty, sync::mpmc::SendError<T>> {
         {
             auto data = fields.lock().unwrap_unchecked();
             if (data->closed) return Err(sync::mpmc::SendError<T> { rstd::move(value) });

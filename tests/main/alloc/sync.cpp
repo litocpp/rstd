@@ -85,8 +85,15 @@ static_assert(! HasOpaqueRaw<ArcDynRaw>);
 static_assert(std::is_same_v<decltype(rstd::declval<ArcDyn&>().as_ptr()), ArcDynPtr>);
 
 static_assert(rstd::Impled<Arc<int>, rstd::ops::Deref>);
-static_assert(rstd::Impled<Arc<int>, rstd::ops::DerefMut>);
+static_assert(! rstd::Impled<Arc<int>, rstd::ops::DerefMut>);
 static_assert(! rstd::Impled<Weak<int>, rstd::ops::Deref>);
+
+template<typename T>
+concept CanGetMut = requires(T&& value) { rstd::forward<T>(value).get_mut(); };
+
+static_assert(CanGetMut<Arc<int>&>);
+static_assert(! CanGetMut<const Arc<int>&>);
+static_assert(! CanGetMut<Arc<int>>);
 
 namespace
 {
@@ -154,24 +161,20 @@ TEST(ArcBasic, MakeAndDeref) {
     EXPECT_EQ(a.weak_count(), rstd::usize());
 }
 
-TEST(ArcBasic, DerefSupportsSharedMutation) {
+TEST(ArcBasic, SharedDerefIsReadOnly) {
     auto arc    = Arc<Payload>::make(5);
     auto shared = arc.clone();
 
     EXPECT_EQ(arc.deref().as_raw_ptr(), arc.as_ptr());
     EXPECT_EQ(rstd::as<rstd::ops::Deref>(arc).deref().as_raw_ptr(), arc.as_ptr());
-    EXPECT_EQ(rstd::as<rstd::ops::DerefMut>(arc).deref_mut().as_raw_ptr(), arc.as_ptr());
     EXPECT_EQ(&*arc, arc.as_ptr());
-    static_assert(std::is_same_v<decltype(*arc), Payload&>);
-
-    arc->x = 8;
-    EXPECT_EQ(shared->x, 8);
+    static_assert(std::is_same_v<decltype(*arc), const Payload&>);
+    EXPECT_TRUE(arc.get_mut().is_none());
 
     const auto& const_handle = arc;
-    static_assert(rstd::ops::ConstDerefMut<Arc<Payload>>);
-    static_assert(std::is_same_v<decltype(*const_handle), Payload&>);
-    const_handle->x = 13;
-    EXPECT_EQ(shared->x, 13);
+    static_assert(! rstd::ops::ConstDerefMut<Arc<Payload>>);
+    static_assert(std::is_same_v<decltype(*const_handle), const Payload&>);
+    EXPECT_EQ(shared->x, 5);
 }
 
 TEST(ArcDyn, FnDispatchesThroughSharedHandle) {
@@ -384,6 +387,32 @@ TEST(ArcUnique, IsUniqueTracksStrongAndWeak) {
     EXPECT_FALSE(Arc<int>::is_unique(b));
     b.reset();
     EXPECT_TRUE(Arc<int>::is_unique(a));
+}
+
+TEST(ArcUnique, ConcurrentWeakUpgradeKeepsAnOwner) {
+    auto              a = Arc<int>::make(1);
+    std::atomic<bool> started { false };
+    std::atomic<bool> done { false };
+    std::thread       worker([weak = a.downgrade(), &started, &done]() mutable {
+        started.store(true, std::memory_order_release);
+        while (! done.load(std::memory_order_acquire)) {
+            auto owner = weak.upgrade();
+            weak.reset();
+            weak = owner.downgrade();
+        }
+    });
+    while (! started.load(std::memory_order_acquire)) std::this_thread::yield();
+    bool observed_unique = false;
+    for (int i = 0; i < 100000; ++i) {
+        if (a.get_mut().is_some()) {
+            observed_unique = true;
+            break;
+        }
+    }
+    done.store(true, std::memory_order_release);
+    worker.join();
+    EXPECT_FALSE(observed_unique);
+    EXPECT_TRUE(a.get_mut().is_some());
 }
 
 TEST(ArcPtrEq, ClonesShareAllocation) {

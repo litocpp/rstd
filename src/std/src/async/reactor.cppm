@@ -741,13 +741,13 @@ public:
         return poll_registration_readiness(m_state, cx, interest, waiter_id);
     }
 
-    void clear_readiness(Ready ready) {
+    void clear_readiness(Ready ready) const {
         if (! m_state) return;
         auto fields = m_state->fields.lock().unwrap_unchecked();
         fields->ready.remove(ready);
     }
 
-    void clear_readiness(ReadyEvent event) {
+    void clear_readiness(ReadyEvent event) const {
         if (! m_state) return;
         auto fields = m_state->fields.lock().unwrap_unchecked();
         if (fields->tick == event.tick()) {
@@ -933,7 +933,7 @@ export class ReadinessFuture {
 public:
     using Output = io::Result<ReadyEvent>;
 
-    ReadinessFuture(Registration& registration, Interest interest)
+    ReadinessFuture(const Registration& registration, Interest interest)
         : m_state(registration.m_state.clone()), m_interest(interest), m_facility_result(None()) {}
 
     ReadinessFuture(const ReadinessFuture&)                    = delete;

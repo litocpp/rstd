@@ -39,7 +39,7 @@ struct JobState {
               JobFields { JobLifecycle::Queued, Some(rstd::move(run)), Some(rstd::move(cancel)) }) {
     }
 
-    void run() {
+    void run() const {
         auto function = Option<JobFn> {};
         {
             auto state = fields.lock().unwrap_unchecked();
@@ -55,7 +55,7 @@ struct JobState {
         state->lifecycle = JobLifecycle::Completed;
     }
 
-    auto cancel_queued() -> bool {
+    auto cancel_queued() const -> bool {
         auto function = Option<JobFn> {};
         {
             auto state = fields.lock().unwrap_unchecked();
@@ -111,7 +111,8 @@ public:
     auto operator=(BlockingJob&&) noexcept -> BlockingJob& = default;
 
     template<typename Run, typename Cancel>
-    static auto make(Run&& run, Cancel&& cancel) -> BlockingJob {
+    static auto make(Run&& run [[safety::retains]], Cancel&& cancel [[safety::retains]])
+        -> BlockingJob {
         return BlockingJob { Arc<blocking_pool::JobState>::make(
             blocking_pool::JobFn::make(rstd::forward<Run>(run)),
             blocking_pool::JobFn::make(rstd::forward<Cancel>(cancel))) };
@@ -212,7 +213,7 @@ void worker(Arc<PoolState> state) {
     }
 }
 
-auto take_finished_workers(PoolState& state) -> Vec<thread::JoinHandle<void>> {
+auto take_finished_workers(const PoolState& state) -> Vec<thread::JoinHandle<void>> {
     auto finished = Vec<thread::JoinHandle<void>>::make();
     auto fields   = state.fields.lock().unwrap_unchecked();
     for (auto index = fields->workers.len(); index > usize();) {
@@ -355,17 +356,17 @@ public:
         return fields->current_threads;
     }
 
-    void set_keep_alive(time::Duration keep_alive) {
+    void set_keep_alive(time::Duration keep_alive) const {
         auto fields        = m_state->fields.lock().unwrap_unchecked();
         fields->keep_alive = keep_alive;
     }
 
-    void fail_next_spawn() {
+    void fail_next_spawn() const {
         auto fields = m_state->fields.lock().unwrap_unchecked();
         ++fields->forced_spawn_failures;
     }
 
-    void begin_shutdown() {
+    void begin_shutdown() const {
         auto cancelled = Vec<BlockingJob>::make();
         {
             auto fields = m_state->fields.lock().unwrap_unchecked();
@@ -386,7 +387,7 @@ public:
         }
     }
 
-    void join() {
+    void join() const {
         begin_shutdown();
         auto workers = Vec<thread::JoinHandle<void>>::make();
         {
