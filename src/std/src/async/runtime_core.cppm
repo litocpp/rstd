@@ -541,6 +541,8 @@ public:
     auto take_task() -> TaskRef { return rstd::move(m_task); }
 };
 
+export template class rstd::option::Option<FacilityExecutionLease>;
+
 class FacilityExecutionToken {
     TaskRef       m_task;
     FacilityToken m_token;

@@ -483,7 +483,9 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
         }
     }
 
-    auto _clone_some() const {
+    auto _clone_some() const
+        requires Impled<union_value_t, clone::Clone>
+    {
         if constexpr (mtp::is_ref<T>) {
             return Some<T>(*as<clone::Clone>(*this->_ptr()).clone());
         } else {
@@ -562,12 +564,11 @@ public:
 
     /// Converts from `Option<T>` to `Option<const T&>`.
     /// \return An `Option` containing a const reference to the inner value, or `None`.
-    constexpr auto as_ref() const -> Option<mtp::add_ref<mtp::add_const<T>>> {
+    constexpr auto as_ref() const -> Option<const mtp::rm_ref<T>&> {
         if (this->is_some()) {
-            return option::Some(_get(*this));
-        } else {
-            return option::None();
+            return option::Some<const mtp::rm_ref<T>&>(_get(*this));
         }
+        return option::None();
     }
 
     /// Returns the contained value, consuming the option. Panics with the given message if `None`.

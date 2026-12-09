@@ -184,6 +184,8 @@ struct JoinState {
     }
 };
 
+export template struct JoinState<void>;
+
 template<typename T>
 class JoinStateOwner {
     Option<sync::Arc<JoinState<T>>> m_owned;
@@ -280,6 +282,8 @@ public:
         return out;
     }
 };
+
+export template class JoinHandle<void>;
 
 export template<typename T>
 class AbortOnDropHandle {

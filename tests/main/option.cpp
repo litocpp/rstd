@@ -9,6 +9,8 @@ static_assert(mtp::same_as<decltype(Some(None<int>())), Option<Option<int>>>);
 static_assert(mtp::same_as<decltype(None(None<int>())), Option<Option<int>>>);
 static_assert(sizeof(Option<int&>) == sizeof(int*));
 
+template class rstd::option::Option<std::unique_ptr<int>>;
+
 struct TrivialMoveWithoutAssignment {
     int value;
     explicit constexpr TrivialMoveWithoutAssignment(int n): value(n) {}
@@ -226,6 +228,22 @@ TEST(Option, Map) {
 }
 
 TEST(Option, AsRef) {
+    auto value    = Some(42);
+    auto borrowed = value.as_ref();
+    static_assert(mtp::same_as<decltype(borrowed), Option<const int&>>);
+    ASSERT_TRUE(borrowed.is_some());
+    EXPECT_EQ(rstd::addressof(*borrowed), rstd::addressof(*value));
+
+    int target         = 7;
+    auto reference     = Some<int&>(target);
+    auto borrowed_ref  = reference.as_ref();
+    static_assert(mtp::same_as<decltype(borrowed_ref), Option<const int&>>);
+    ASSERT_TRUE(borrowed_ref.is_some());
+    EXPECT_EQ(rstd::addressof(*borrowed_ref), rstd::addressof(target));
+
+    const Option<int> empty;
+    EXPECT_TRUE(empty.as_ref().is_none());
+
     Option<std::unique_ptr<int>> up     = Some(std::make_unique<int>(3));
     auto                         up_ref = up.as_ref();
 
