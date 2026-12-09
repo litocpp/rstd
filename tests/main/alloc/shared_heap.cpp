@@ -217,7 +217,7 @@ TEST(SharedHeap, PreferFullerSlabsKeepsTheSparseSlabAvailableForRelease) {
         if (size_class.slabs.slabs == usize()) continue;
         const auto& usage = size_class.slabs;
         EXPECT_EQ(size_class.capacity_bytes, input.size());
-        EXPECT_EQ(usage.occupancy[5], usize(1));
+        EXPECT_EQ(usage.occupancy[usize(5)], usize(1));
         EXPECT_EQ(usage.occupied_slots, slots);
         EXPECT_EQ(usage.reusable_slot_bytes, usize());
         EXPECT_EQ(usage.slab_header_bytes + usage.padding_bytes, packed.usage.free_bytes());
@@ -238,7 +238,7 @@ TEST(SharedHeap, SnapshotsAccountForCachedSlotsAndDedicatedBlocks) {
     const auto snapshot = pool.snapshot();
     EXPECT_GT(snapshot.usage.cached_block_bytes, usize());
     EXPECT_EQ(snapshot.dedicated.slabs, usize(1));
-    EXPECT_EQ(snapshot.dedicated.occupancy[5], usize(1));
+    EXPECT_EQ(snapshot.dedicated.occupancy[usize(5)], usize(1));
     usize available = snapshot.dedicated.slab_header_bytes + snapshot.dedicated.padding_bytes;
     for (const auto& size_class : snapshot.classes) {
         const auto& usage = size_class.slabs;
@@ -266,9 +266,12 @@ TEST(SharedHeap, SnapshotsDistinguishMappingReasonsAndReturnedSpans) {
     auto third = rstd::as<Allocator>(allocator).allocate(aligned).unwrap();
     auto snapshot = heap.snapshot();
     EXPECT_EQ(snapshot.usage.mappings, usize(3));
-    EXPECT_EQ(snapshot.groups[unsigned(PageMappingKind::Ordinary)].mapped_bytes, mapping_bytes);
-    EXPECT_EQ(snapshot.groups[unsigned(PageMappingKind::SizeDedicated)].allocations, usize(1));
-    EXPECT_EQ(snapshot.groups[unsigned(PageMappingKind::AlignmentDedicated)].allocations, usize(1));
+    EXPECT_EQ(snapshot.groups[usize(unsigned(PageMappingKind::Ordinary))].mapped_bytes,
+              mapping_bytes);
+    EXPECT_EQ(snapshot.groups[usize(unsigned(PageMappingKind::SizeDedicated))].allocations,
+              usize(1));
+    EXPECT_EQ(snapshot.groups[usize(unsigned(PageMappingKind::AlignmentDedicated))].allocations,
+              usize(1));
     EXPECT_EQ(snapshot.empty_free_bytes, usize());
     EXPECT_EQ(snapshot.partial_free_bytes, mapping_bytes - page);
     EXPECT_EQ(snapshot.largest_partial_free_span_bytes, snapshot.partial_free_bytes);

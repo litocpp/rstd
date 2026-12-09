@@ -32,7 +32,7 @@ struct PageMappingStatistics {
 };
 struct PageAllocatorSnapshot {
     PageAllocatorStatistics usage;
-    PageMappingStatistics groups[unsigned(PageMappingKind::Count)] {};
+    array<PageMappingStatistics, unsigned(PageMappingKind::Count)> groups {};
     usize page_size {}, mapping_bytes {};
     usize empty_free_bytes {}, partial_free_bytes {}, partial_mappings_with_free {};
     usize largest_free_span_bytes {}, largest_partial_free_span_bytes {};
@@ -71,6 +71,10 @@ class PageAllocator {
     struct Span {
         ::alloc::RangeId id;
         Layout           layout;
+    };
+    struct AllocationLayout {
+        Layout* layout;
+        usize   capacity;
     };
 
     enum class PurgeState : unsigned char { Unmarked, Returned, Discarded };
@@ -121,7 +125,7 @@ class PageAllocator {
     AllocatorRef                                      metadata_;
     mutable ::alloc::vec::Vec<Mapping*, AllocatorRef> mappings_;
     mutable PageAllocatorStatistics                   stats_ {};
-    mutable usize                                     mapping_allocations_[unsigned(PageMappingKind::Count)] {};
+    mutable array<usize, unsigned(PageMappingKind::Count)> mapping_allocations_ {};
     mutable usize                                     unreleased_dedicated_bytes_ {};
     mutable usize                                     purged_bytes_ {}, failed_purges_ {};
     mutable Mapping*                                  first_empty_ {};
@@ -340,7 +344,7 @@ class PageAllocator {
             stats_.peak_mapped_bytes = stats_.peak_mapped_bytes.max(stats_.mapped_bytes);
             ++stats_.mappings;
             stats_.mapping_allocations = stats_.mapping_allocations.saturating_add(usize(1));
-            auto& allocations = mapping_allocations_[unsigned(kind)];
+            auto& allocations          = mapping_allocations_[usize(unsigned(kind))];
             allocations = allocations.saturating_add(usize(1));
             stats_.reserved_bytes += ordinary ? reserved : backing.size();
             stats_.live_bytes += request.size();
@@ -352,22 +356,20 @@ class PageAllocator {
 
     /// Finds the original request and its reusable capacity without reading user storage.
     [[unsafe]]
-    auto allocation_layout(Mapping& mapping, void* pointer, usize& capacity) const noexcept
-        -> Layout* {
+    auto allocation_layout(Mapping& mapping, void* pointer) const noexcept
+        -> Option<AllocationLayout> {
         [[unsafe]] {
             auto offset = address(pointer) - mapping.base_address;
             if (! mapping.ordinary) {
-                if (mapping.dedicated_pointer != pointer) return nullptr;
-                capacity = mapping.backing_layout.size() - offset;
-                return &mapping.dedicated_layout;
+                if (mapping.dedicated_pointer != pointer) return None();
+                return Some(AllocationLayout { &mapping.dedicated_layout,
+                                               mapping.backing_layout.size() - offset });
             }
-            if (offset % options_.page_size != usize()) return nullptr;
+            if (offset % options_.page_size != usize()) return None();
             auto& span = mapping.ordinary->spans[offset / options_.page_size];
-            if (span.layout.size() == usize()) return nullptr;
-            auto allocation = mapping.ordinary->ranges.get(span.id);
-            debug_assert(allocation.is_some());
-            capacity = usize(allocation->size);
-            return &span.layout;
+            if (span.layout.size() == usize()) return None();
+            auto allocation = mapping.ordinary->ranges.get(span.id).unwrap();
+            return Some(AllocationLayout { &span.layout, usize(allocation.size) });
         }
     }
 
@@ -377,20 +379,20 @@ class PageAllocator {
         [[unsafe]] {
             if (old_layout.size() != usize() && new_layout.size() != usize()) {
                 auto* mapping = mapping_for(pointer);
-                usize capacity;
-                auto* current = mapping ? allocation_layout(*mapping, pointer, capacity) : nullptr;
-                if (! current || ! matches(*current, old_layout))
+                auto  current =
+                    mapping ? allocation_layout(*mapping, pointer) : None<AllocationLayout>();
+                if (! current || ! matches(*current->layout, old_layout))
                     rstd::panic { "invalid page allocation" };
 
                 auto aligned = (address(pointer) & (new_layout.align() - usize(1))) == usize();
-                if (aligned && new_layout.size() <= capacity) {
+                if (aligned && new_layout.size() <= current->capacity) {
                     if (zero && new_layout.size() > old_layout.size()) {
                         auto* added =
                             static_cast<byte*>(pointer) + old_layout.size().to_primitive();
                         mem::memset(added, u8(), new_layout.size() - old_layout.size());
                     }
                     stats_.live_bytes = stats_.live_bytes - old_layout.size() + new_layout.size();
-                    *current          = new_layout;
+                    *current->layout  = new_layout;
                     return Ok(Allocation { pointer, new_layout.size() });
                 }
             }
@@ -480,9 +482,11 @@ public:
         if (layout.size() == usize()) return;
         [[unsafe]] {
             auto* mapping = mapping_for(pointer);
-            usize capacity;
-            auto* current = mapping ? allocation_layout(*mapping, pointer, capacity) : nullptr;
-            if (! current || ! matches(*current, layout)) rstd::panic { "invalid page allocation" };
+            auto  current =
+                mapping ? allocation_layout(*mapping, pointer) : None<AllocationLayout>();
+            if (! current || ! matches(*current->layout, layout))
+                rstd::panic { "invalid page allocation" };
+            const auto capacity = current->capacity;
             stats_.live_bytes -= layout.size();
             if (mapping->ordinary) {
                 auto& ordinary = *mapping->ordinary;
@@ -606,11 +610,11 @@ public:
         result.failed_purges = failed_purges_;
         if (const auto layout = page_layout(options_.mapping_bytes, options_.page_size))
             result.mapping_bytes = layout->size();
-        for (unsigned i {}; i < unsigned(PageMappingKind::Count); ++i)
+        for (usize i {}; i < result.groups.len(); ++i)
             result.groups[i].allocations = mapping_allocations_[i];
         [[unsafe]] {
             for (auto* mapping : mappings_) {
-                auto& group = result.groups[unsigned(mapping->kind)];
+                auto& group = result.groups[usize(unsigned(mapping->kind))];
                 ++group.mappings;
                 group.mapped_bytes += mapping->backing_layout.size();
                 if (! mapping->ordinary) continue;

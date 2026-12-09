@@ -38,7 +38,7 @@ struct PoolSlabStatistics {
     usize slabs {}, reserved_bytes {}, slots {}, occupied_slots {};
     usize reusable_slot_bytes {}, slab_header_bytes {}, padding_bytes {};
     // Empty, four partial occupancy intervals ending at 25%, 50%, 75% and 100%, then full.
-    usize occupancy[6] {};
+    array<usize, 6> occupancy {};
 };
 struct PoolClassStatistics {
     usize capacity_bytes {}, stride_bytes {}, slab_bytes {}, slots_per_slab {};
@@ -47,7 +47,7 @@ struct PoolClassStatistics {
 struct PoolSnapshot {
     static constexpr unsigned MAX_CLASSES = 68;
     PoolStatistics usage;
-    PoolClassStatistics classes[MAX_CLASSES] {};
+    array<PoolClassStatistics, MAX_CLASSES> classes {};
     PoolSlabStatistics dedicated;
 };
 struct PoolTrimReport {
@@ -121,8 +121,8 @@ private:
     mutable PoolStatistics stats_;
     mutable Slab*          slabs_ {};
     mutable Slab *         empty_head_ {}, *empty_tail_ {};
-    mutable Slab*          partial_[MAX_CLASSES][PARTIAL_BANDS] {};
-    mutable Slab*          empty_[MAX_CLASSES] {};
+    mutable array<array<Slab*, PARTIAL_BANDS>, MAX_CLASSES> partial_ {};
+    mutable array<Slab*, MAX_CLASSES>                       empty_ {};
 
     static constexpr auto relaxed = sync::atomic::Ordering::Relaxed;
 
@@ -209,18 +209,18 @@ private:
         }
         return { index, capacity };
     }
-    static auto occupancy_band(usize occupied, usize slots) noexcept -> unsigned {
-        return unsigned(((occupied * usize(PARTIAL_BANDS) - usize(1)) / slots).to_primitive());
+    static auto occupancy_band(usize occupied, usize slots) noexcept -> usize {
+        return (occupied * usize(PARTIAL_BANDS) - usize(1)) / slots;
     }
-    auto partial_band(const Slab& slab) const noexcept -> unsigned {
-        if (options_.slab_selection == PoolSlabSelection::FirstAvailable) return 0;
+    auto partial_band(const Slab& slab) const noexcept -> usize {
+        if (options_.slab_selection == PoolSlabSelection::FirstAvailable) return usize();
         return occupancy_band(slab.live, slab.slots);
     }
     auto first_partial(usize index) const noexcept -> Slab* {
-        const auto& bands = partial_[index.to_primitive()];
-        if (options_.slab_selection == PoolSlabSelection::FirstAvailable) return bands[0];
-        for (unsigned i = PARTIAL_BANDS; i != 0; --i)
-            if (bands[i - 1]) return bands[i - 1];
+        const auto& bands = partial_[index];
+        if (options_.slab_selection == PoolSlabSelection::FirstAvailable) return bands[usize()];
+        for (auto end = bands.len(); end != usize(); --end)
+            if (auto* slab = bands[end - usize(1)]) return slab;
         return nullptr;
     }
     void make_available(Slab* slab, Slab*& head) const {
@@ -243,7 +243,7 @@ private:
     }
     void make_empty(Slab* slab) const {
         [[unsafe]] {
-            make_available(slab, empty_[slab->index.to_primitive()]);
+            make_available(slab, empty_[slab->index]);
             slab->empty_previous = empty_tail_;
             if (empty_tail_)
                 empty_tail_->empty_next = slab;
@@ -255,7 +255,7 @@ private:
     }
     void remove_empty(Slab* slab) const {
         [[unsafe]] {
-            remove_available(slab, empty_[slab->index.to_primitive()]);
+            remove_available(slab, empty_[slab->index]);
             if (slab->empty_previous)
                 slab->empty_previous->empty_next = slab->empty_next;
             else
@@ -345,7 +345,7 @@ private:
             const bool pooled = size_class.is_some();
             const auto index  = pooled ? size_class->index : usize::MAX;
             auto*      slab   = pooled ? first_partial(index) : nullptr;
-            if (pooled && ! slab) slab = empty_[index.to_primitive()];
+            if (pooled && ! slab) slab = empty_[index];
             reused = slab != nullptr;
             if (! slab)
                 slab = new_slab(index,
@@ -353,7 +353,7 @@ private:
                                 layout.align().max(usize(16)));
             if (! slab) return nullptr;
             const bool was_empty = slab->live == usize();
-            const auto old_band = pooled && ! was_empty ? partial_band(*slab) : 0;
+            const auto old_band  = pooled && ! was_empty ? partial_band(*slab) : usize();
             if (pooled && was_empty) remove_empty(slab);
             auto* block = slab->free;
             slab->free  = block->next;
@@ -361,7 +361,7 @@ private:
             stats_.live_block_bytes += slab->stride;
             if (pooled) {
                 const auto band = partial_band(*slab);
-                auto& bands = partial_[index.to_primitive()];
+                auto&      bands = partial_[index];
                 if (! was_empty && (! slab->free || old_band != band))
                     remove_available(slab, bands[old_band]);
                 if (slab->free && (was_empty || old_band != band))
@@ -374,7 +374,7 @@ private:
         [[unsafe]] {
             auto* slab = block->slab;
             const bool was_full = slab->free == nullptr;
-            const auto old_band = was_full ? 0 : partial_band(*slab);
+            const auto old_band = was_full ? usize() : partial_band(*slab);
             --slab->live;
             stats_.live_block_bytes -= slab->stride;
             if (slab->index == usize::MAX) {
@@ -383,7 +383,7 @@ private:
             }
             block->next = slab->free;
             slab->free = block;
-            auto& bands = partial_[slab->index.to_primitive()];
+            auto& bands = partial_[slab->index];
             if (slab->live == usize()) {
                 if (! was_full) remove_available(slab, bands[old_band]);
                 make_empty(slab);
@@ -612,7 +612,7 @@ public:
             for (auto* slab = slabs_; slab; slab = slab->next) {
                 auto* usage = &result.dedicated;
                 if (slab->index != usize::MAX) {
-                    auto& size_class = result.classes[slab->index.to_primitive()];
+                    auto& size_class          = result.classes[slab->index];
                     size_class.capacity_bytes = slab->stride - usize(sizeof(Block));
                     size_class.stride_bytes = slab->stride;
                     size_class.slab_bytes = slab->layout.size();
@@ -627,9 +627,10 @@ public:
                 usage->slab_header_bytes += usize(sizeof(Slab));
                 usage->padding_bytes +=
                     slab->layout.size() - usize(sizeof(Slab)) - slab->slots * slab->stride;
-                const auto band = slab->live == usize() ? 0 :
-                                  slab->live == slab->slots ? PARTIAL_BANDS + 1 :
-                                  occupancy_band(slab->live, slab->slots) + 1;
+                const auto band = slab->live == usize() ? usize()
+                                  : slab->live == slab->slots
+                                      ? usize(PARTIAL_BANDS + 1)
+                                      : occupancy_band(slab->live, slab->slots) + usize(1);
                 ++usage->occupancy[band];
             }
         }

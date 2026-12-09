@@ -242,7 +242,7 @@ public:
         return state_->lock().unwrap_unchecked()->pool.trim(retain_bytes);
     }
 
-    auto snapshot(rstd::alloc::PoolSnapshot* details = nullptr) const -> FrameAllocatorSnapshot {
+    auto snapshot(Option<rstd::alloc::PoolSnapshot&> details = {}) const -> FrameAllocatorSnapshot {
         auto state = state_->lock().unwrap_unchecked();
         if (details) *details = state->pool.snapshot();
         return { .pool            = details ? details->usage : state->pool.statistics(),

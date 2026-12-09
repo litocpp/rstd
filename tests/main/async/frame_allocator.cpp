@@ -144,12 +144,15 @@ TEST(FrameAllocator, DefaultFineClassesAvoidPowerOfTwoRounding) {
     auto allocator = FrameAllocator::try_make().unwrap();
     auto layout    = Layout::from_size_align(usize(50 * 1024), usize(16)).unwrap();
     auto block     = as<Allocator>(allocator).allocate(layout).unwrap();
-    auto snapshot  = allocator.snapshot();
+    rstd::alloc::PoolSnapshot details;
+    auto snapshot = allocator.snapshot(Some<rstd::alloc::PoolSnapshot&>(details));
     EXPECT_EQ(FrameAllocatorOptions {}.pool.size_classes, rstd::alloc::PoolSizeClasses::Fine);
     EXPECT_EQ(block.size, layout.size());
     EXPECT_EQ(snapshot.pool.live_bytes, layout.size());
     EXPECT_LT(snapshot.pool.live_block_bytes, usize(64 * 1024));
     EXPECT_EQ(snapshot.pool.allocations, usize(1));
+    EXPECT_EQ(details.usage.live_bytes, snapshot.pool.live_bytes);
+    EXPECT_EQ(details.usage.slabs, snapshot.pool.slabs);
     expect_records_disabled(snapshot);
     as<Allocator>(allocator).deallocate(block.pointer, layout);
     expect_reclaimed(allocator);
