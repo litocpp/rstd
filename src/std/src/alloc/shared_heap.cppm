@@ -19,13 +19,23 @@ class SharedPageAllocator {
         }
     }
 
+    static auto try_discard(void* context, void* pointer, usize bytes) noexcept -> bool {
+        [[unsafe]] {
+            return static_cast<VirtualMemoryAllocator*>(context)->try_discard(pointer, bytes);
+        }
+    }
+
 public:
     SharedPageAllocator(PageAllocatorOptions options, VirtualMemoryAllocator upstream)
         : upstream_(rstd::move(upstream)),
           pages_(options,
                  ::alloc::allocator_ref(upstream_),
                  ::alloc::allocator_ref(::alloc::GLOBAL),
-                 PageAllocatorRelease { .context = &upstream_, .try_release = try_release }) {}
+                 PageAllocatorRelease {
+                     .context = &upstream_,
+                     .try_release = try_release,
+                     .try_discard = VirtualMemoryAllocator::supports_discard() ? try_discard : nullptr
+                 }) {}
 
     auto page_size() const noexcept -> usize { return upstream_.page_size(); }
 
@@ -37,6 +47,9 @@ public:
     auto snapshot() const -> PageAllocatorSnapshot { return lock_pages()->snapshot(); }
 
     auto trim(usize retain) const -> PageTrimReport { return lock_pages()->trim(retain); }
+    auto purge(PagePurgeOptions options) const -> PagePurgeReport {
+        return lock_pages()->purge(options);
+    }
 };
 
 } // namespace rstd::alloc
@@ -134,6 +147,11 @@ public:
 
     /// Releases empty mappings after their span owners have returned all spans.
     auto trim(usize retain = {}) const -> PageTrimReport { return pages_->trim(retain); }
+
+    /// Discards backing for returned pages while preserving their virtual addresses.
+    auto purge(PagePurgeOptions options = {}) const -> PagePurgeReport {
+        return pages_->purge(options);
+    }
 };
 
 } // namespace rstd::alloc

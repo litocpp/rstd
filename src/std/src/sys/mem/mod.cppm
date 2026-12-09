@@ -12,5 +12,7 @@ struct Information {
 auto information() noexcept -> Information;
 auto map(usize size) noexcept -> void*;
 auto unmap(void* pointer, usize size) noexcept -> bool;
+auto supports_discard() noexcept -> bool;
+auto discard(void* pointer, usize size) noexcept -> bool;
 
 } // namespace rstd::sys::mem

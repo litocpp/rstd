@@ -51,4 +51,22 @@ auto unmap(void* pointer, usize) noexcept -> bool {
 }
 #endif
 
+auto supports_discard() noexcept -> bool {
+#if RSTD_OS_LINUX
+    return true;
+#else
+    return false;
+#endif
+}
+
+auto discard(void* pointer, usize size) noexcept -> bool {
+#if RSTD_OS_LINUX
+    return libc::madvise(pointer, size.to_primitive(), libc::MADV_DONTNEED_) == 0;
+#else
+    (void)pointer;
+    (void)size;
+    return false;
+#endif
+}
+
 } // namespace rstd::sys::mem

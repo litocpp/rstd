@@ -36,6 +36,17 @@ struct PageAllocatorSnapshot {
     usize page_size {}, mapping_bytes {};
     usize empty_free_bytes {}, partial_free_bytes {}, partial_mappings_with_free {};
     usize largest_free_span_bytes {}, largest_partial_free_span_bytes {};
+    bool  purge_supported {};
+    usize purgeable_bytes {}, discarded_free_bytes {}, purged_bytes {}, failed_purges {};
+};
+struct PagePurgeOptions {
+    // Includes failed attempts so a call also bounds work when the page source fails.
+    usize max_bytes { 2 * 1024 * 1024 };
+    usize max_ranges { 32 };
+};
+struct PagePurgeReport {
+    bool  supported {};
+    usize bytes {}, ranges {}, failed_ranges {};
 };
 struct PageTrimReport {
     usize bytes {};
@@ -48,6 +59,8 @@ struct PageTrimReport {
 struct PageAllocatorRelease {
     void* context {};
     bool (*try_release)(void* context, void* pointer, Layout layout) noexcept {};
+    // Discards backing for an exclusive page-aligned subrange while keeping it mapped.
+    bool (*try_discard)(void* context, void* pointer, usize bytes) noexcept {};
 };
 
 /// Borrows the upstream and metadata allocators. Access and teardown require external synchronization.
@@ -60,16 +73,27 @@ class PageAllocator {
         Layout           layout;
     };
 
+    enum class PurgeState : unsigned char { Unmarked, Returned, Discarded };
+
     struct OrdinaryMapping {
-        Ranges                                ranges;
-        ::alloc::vec::Vec<Span, AllocatorRef> spans;
+        Ranges                                   ranges;
+        ::alloc::vec::Vec<Span, AllocatorRef>       spans;
+        ::alloc::vec::Vec<PurgeState, AllocatorRef> purge_states;
 
         OrdinaryMapping(usize size, AllocatorRef metadata)
-            : ranges(size.to_primitive(), metadata), spans(decltype(spans)::make_in(metadata)) {}
+            : ranges(size.to_primitive(), metadata), spans(decltype(spans)::make_in(metadata)),
+              purge_states(decltype(purge_states)::make_in(metadata)) {}
+
+        void mark_pages(usize first, usize count, PurgeState state) noexcept {
+            if (purge_states.is_empty()) return;
+            const auto end = first + count;
+            for (auto index = first; index < end; ++index) purge_states[index] = state;
+        }
 
         auto metadata_bytes() const noexcept -> usize {
             return usize(sizeof(OrdinaryMapping) - sizeof(Ranges)) +
-                   usize(ranges.counters().metadata_bytes) + spans.capacity() * usize(sizeof(Span));
+                   usize(ranges.counters().metadata_bytes) + spans.capacity() * usize(sizeof(Span)) +
+                   purge_states.capacity() * usize(sizeof(PurgeState));
         }
     };
 
@@ -99,6 +123,7 @@ class PageAllocator {
     mutable PageAllocatorStatistics                   stats_ {};
     mutable usize                                     mapping_allocations_[unsigned(PageMappingKind::Count)] {};
     mutable usize                                     unreleased_dedicated_bytes_ {};
+    mutable usize                                     purged_bytes_ {}, failed_purges_ {};
     mutable Mapping*                                  first_empty_ {};
     mutable Mapping*                                  last_empty_ {};
 
@@ -227,8 +252,10 @@ class PageAllocator {
         auto range =
             mapping.ranges.allocate(reserved.to_primitive(), options_.page_size.to_primitive());
         if (range.is_err()) return Err(range.unwrap_err_unchecked());
-        auto offset                                = usize(range->offset);
-        mapping.spans[offset / options_.page_size] = Span { range->id, request };
+        auto offset = usize(range->offset);
+        auto index  = offset / options_.page_size;
+        mapping.spans[index] = Span { range->id, request };
+        mapping.mark_pages(index, reserved / options_.page_size, PurgeState::Unmarked);
         return Ok(offset);
     }
 
@@ -279,14 +306,15 @@ class PageAllocator {
             if (ordinary) {
                 auto* ranges      = make_metadata<OrdinaryMapping>(backing.size(), metadata_);
                 mapping->ordinary = ranges;
-                if (! ranges ||
-                    ranges->spans.try_reserve(backing.size() / options_.page_size).is_err()) {
+                const auto count = backing.size() / options_.page_size;
+                if (! ranges || ranges->spans.try_reserve(count).is_err() ||
+                    (release_.try_discard && ranges->purge_states.try_reserve_exact(count).is_err())) {
                     destroy_mapping(mapping);
                     return Err(AllocError {});
                 }
-                ranges->spans.resize_with(backing.size() / options_.page_size, [] {
-                    return Span {};
-                });
+                ranges->spans.resize_with(count, [] { return Span {}; });
+                if (release_.try_discard)
+                    ranges->purge_states.resize_with(count, [] { return PurgeState::Unmarked; });
                 auto result = reserve_span(*ranges, request, reserved);
                 if (result.is_err()) {
                     destroy_mapping(mapping);
@@ -458,11 +486,12 @@ public:
             stats_.live_bytes -= layout.size();
             if (mapping->ordinary) {
                 auto& ordinary = *mapping->ordinary;
-                auto  offset   = address(pointer) - mapping->base_address;
-                auto& span     = ordinary.spans[offset / options_.page_size];
+                auto  index    = (address(pointer) - mapping->base_address) / options_.page_size;
+                auto& span     = ordinary.spans[index];
                 auto  result   = ordinary.ranges.deallocate(span.id);
                 if (result.is_err()) rstd::panic { "invalid page span" };
                 span = {};
+                ordinary.mark_pages(index, capacity / options_.page_size, PurgeState::Returned);
                 stats_.reserved_bytes -= capacity;
                 if (ordinary.ranges.counters().allocation_count == 0) {
                     keep_empty(*mapping);
@@ -525,10 +554,56 @@ public:
         return result;
     }
 
+    /// Discards returned pages within partially occupied mappings.
+    auto purge(PagePurgeOptions options = {}) const noexcept -> PagePurgeReport {
+        PagePurgeReport result { .supported = release_.try_discard != nullptr };
+        if (! result.supported || mappings_.is_empty()) return result;
+        auto remaining_pages = options.max_bytes / options_.page_size;
+        auto remaining_ranges = options.max_ranges;
+        [[unsafe]] {
+            for (auto* mapping : mappings_) {
+                if (remaining_pages == usize() || remaining_ranges == usize()) break;
+                auto* ordinary = mapping->ordinary;
+                if (! ordinary || ordinary->ranges.counters().allocation_count == 0) continue;
+                auto& states = ordinary->purge_states;
+                for (usize index {}; index < states.len() && remaining_pages != usize() &&
+                                      remaining_ranges != usize();) {
+                    if (states[index] != PurgeState::Returned) {
+                        ++index;
+                        continue;
+                    }
+                    const auto first = index;
+                    const auto limit = index + remaining_pages.min(states.len() - index);
+                    do {
+                        ++index;
+                    } while (index < limit && states[index] == PurgeState::Returned);
+                    const auto count = index - first;
+                    const auto bytes = count * options_.page_size;
+                    remaining_pages -= count;
+                    --remaining_ranges;
+                    auto* pointer = mapping->base + (first * options_.page_size).to_primitive();
+                    if (release_.try_discard(release_.context, pointer, bytes)) {
+                        ordinary->mark_pages(first, count, PurgeState::Discarded);
+                        result.bytes += bytes;
+                        ++result.ranges;
+                    } else {
+                        ++result.failed_ranges;
+                    }
+                }
+            }
+        }
+        purged_bytes_   = purged_bytes_.saturating_add(result.bytes);
+        failed_purges_ = failed_purges_.saturating_add(result.failed_ranges);
+        return result;
+    }
+
     auto snapshot() const noexcept -> PageAllocatorSnapshot {
         PageAllocatorSnapshot result;
         result.usage = statistics();
         result.page_size = options_.page_size;
+        result.purge_supported = release_.try_discard != nullptr;
+        result.purged_bytes = purged_bytes_;
+        result.failed_purges = failed_purges_;
         if (const auto layout = page_layout(options_.mapping_bytes, options_.page_size))
             result.mapping_bytes = layout->size();
         for (unsigned i {}; i < unsigned(PageMappingKind::Count); ++i)
@@ -541,6 +616,13 @@ public:
                 if (! mapping->ordinary) continue;
                 const auto usage = mapping->ordinary->ranges.statistics();
                 const auto largest = usize(usage.largest_free_range);
+                for (auto state : mapping->ordinary->purge_states) {
+                    if (state == PurgeState::Discarded) {
+                        result.discarded_free_bytes += options_.page_size;
+                    } else if (state == PurgeState::Returned && usage.allocation_count != 0) {
+                        result.purgeable_bytes += options_.page_size;
+                    }
+                }
                 result.largest_free_span_bytes = result.largest_free_span_bytes.max(largest);
                 if (usage.allocation_count == 0) {
                     result.empty_free_bytes += usize(usage.free_bytes);

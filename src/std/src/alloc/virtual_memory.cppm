@@ -127,6 +127,20 @@ public:
 
     constexpr auto mapping_alignment() const noexcept -> usize { return mapping_alignment_; }
 
+    static auto supports_discard() noexcept -> bool { return sys::mem::supports_discard(); }
+
+    /// Requires exclusive access to a page-aligned subrange of a current allocation.
+    /// Discard preserves the mapping and its allocation statistics.
+    [[unsafe]]
+    auto try_discard(void* pointer, usize size) const noexcept -> bool {
+        [[unsafe]] {
+            if (size == usize() || size % page_size_ != usize() ||
+                reinterpret_cast<uintptr_t>(pointer) % page_size_.to_primitive() != 0)
+                return false;
+            return sys::mem::discard(pointer, size);
+        }
+    }
+
     auto statistics() const noexcept -> VirtualMemoryStatistics {
         return *statistics_.lock().unwrap_unchecked();
     }

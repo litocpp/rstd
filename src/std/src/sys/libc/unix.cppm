@@ -533,6 +533,10 @@ using ::fdatasync;
 using ::ftruncate;
 using ::mmap;
 using ::munmap;
+#if RSTD_OS_LINUX
+using ::madvise;
+inline constexpr auto MADV_DONTNEED_ = MADV_DONTNEED;
+#endif
 using ::sysconf;
 using ::unlink;
 using ::rmdir;

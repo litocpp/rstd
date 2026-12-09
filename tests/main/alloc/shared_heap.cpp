@@ -1,4 +1,7 @@
 #include <rstd/test/gtest.hpp>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 import rstd;
 
@@ -281,3 +284,187 @@ TEST(SharedHeap, SnapshotsDistinguishMappingReasonsAndReturnedSpans) {
     EXPECT_EQ(snapshot.largest_free_span_bytes, mapping_bytes);
     EXPECT_EQ(snapshot.partial_free_bytes, usize());
 }
+
+TEST(SharedHeap, PurgeBudgetAndFailurePreserveReturnedPagesForRetry) {
+    struct DiscardProbe {
+        bool fail {};
+        void* start {};
+        usize bytes {}, calls {};
+    };
+    DiscardProbe probe { .fail = true };
+    const PageAllocatorRelease release {
+        .context = &probe,
+        .try_discard = +[](void* context, void* pointer, usize bytes) noexcept {
+            auto& call = *static_cast<DiscardProbe*>(context);
+            call.start = pointer;
+            call.bytes = bytes;
+            ++call.calls;
+            return ! call.fail;
+        }
+    };
+    auto source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator pages(PageAllocatorOptions {}, source, source, release);
+    const auto page = pages.snapshot().page_size;
+    const auto single = layout(page);
+    const auto pair = layout(page * usize(2));
+    auto anchor = pages.allocate(single).unwrap();
+    auto first = pages.allocate(pair).unwrap();
+    auto barrier = pages.allocate(single).unwrap();
+    auto second = pages.allocate(single).unwrap();
+    auto dedicated = layout(pages.snapshot().mapping_bytes);
+    auto separate = pages.allocate(dedicated).unwrap();
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, usize());
+    EXPECT_EQ(pages.purge().ranges, usize());
+    pages.deallocate(first.pointer, pair);
+    pages.deallocate(second.pointer, single);
+    pages.deallocate(separate.pointer, dedicated);
+
+    const auto original = pages.snapshot();
+    EXPECT_TRUE(original.purge_supported);
+    EXPECT_EQ(original.purgeable_bytes, page * usize(3));
+    const auto failed = pages.purge({ .max_bytes = page + usize(1), .max_ranges = usize(1) });
+    EXPECT_TRUE(failed.supported);
+    EXPECT_EQ(failed.bytes, usize());
+    EXPECT_EQ(failed.failed_ranges, usize(1));
+    EXPECT_EQ(probe.bytes, page);
+    EXPECT_EQ(probe.start, first.pointer);
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, original.purgeable_bytes);
+    EXPECT_EQ(pages.snapshot().failed_purges, usize(1));
+
+    probe.fail = false;
+    const auto prefix = pages.purge({ .max_bytes = page, .max_ranges = usize(8) });
+    EXPECT_EQ(prefix.bytes, page);
+    EXPECT_EQ(probe.start, first.pointer);
+    EXPECT_EQ(pages.snapshot().discarded_free_bytes, page);
+    const auto suffix = pages.purge({ .max_bytes = page * usize(4), .max_ranges = usize(1) });
+    EXPECT_EQ(suffix.bytes, page);
+    EXPECT_EQ(probe.start, static_cast<byte*>(first.pointer) + page.to_primitive());
+    EXPECT_EQ(pages.purge().bytes, page);
+    EXPECT_EQ(probe.start, second.pointer);
+    EXPECT_EQ(pages.purge().bytes, usize());
+    EXPECT_EQ(probe.calls, usize(4));
+
+    const auto reclaimed = pages.snapshot();
+    EXPECT_EQ(reclaimed.purged_bytes, page * usize(3));
+    EXPECT_EQ(reclaimed.discarded_free_bytes, page * usize(3));
+    EXPECT_EQ(reclaimed.usage.mapped_bytes, original.usage.mapped_bytes);
+    EXPECT_EQ(reclaimed.usage.free_bytes, original.usage.free_bytes);
+    EXPECT_EQ(reclaimed.usage.reserved_bytes, original.usage.reserved_bytes);
+    EXPECT_EQ(reclaimed.usage.live_bytes, original.usage.live_bytes);
+    const auto recycled = pages.allocate(pair).unwrap();
+    EXPECT_EQ(recycled.pointer, first.pointer);
+    EXPECT_EQ(pages.snapshot().discarded_free_bytes, page);
+    pages.deallocate(recycled.pointer, pair);
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, page * usize(2));
+    pages.deallocate(barrier.pointer, single);
+    pages.deallocate(anchor.pointer, single);
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, usize());
+    EXPECT_EQ(pages.purge().bytes, usize());
+    EXPECT_EQ(pages.trim().mappings, usize(1));
+    EXPECT_EQ(pages.snapshot().discarded_free_bytes, usize());
+    EXPECT_EQ(pages.snapshot().purged_bytes, page * usize(3));
+}
+
+TEST(SharedHeap, PurgeReportsUnsupportedWithoutADiscardSource) {
+    auto source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator pages(PageAllocatorOptions {}, source, source);
+    EXPECT_FALSE(pages.snapshot().purge_supported);
+    EXPECT_FALSE(pages.purge().supported);
+    EXPECT_EQ(pages.purge().failed_ranges, usize());
+}
+
+TEST(SharedHeap, PurgeOfEmptyInvalidGeometryDoesNotCallTheSource) {
+    auto source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator pages(PageAllocatorOptions { .page_size = usize() }, source, source,
+                        PageAllocatorRelease {
+                            .try_discard = +[](void*, void*, usize) noexcept {
+                                return false;
+                            }
+                        });
+    auto report = pages.purge();
+    EXPECT_TRUE(report.supported);
+    EXPECT_EQ(report.bytes, usize());
+    EXPECT_EQ(report.ranges, usize());
+    EXPECT_EQ(report.failed_ranges, usize());
+}
+
+#if defined(__linux__)
+TEST(SharedHeap, LinuxPurgeRemovesBackingAndPreservesAdjacentLivePages) {
+    auto heap = SharedHeap::try_make().unwrap();
+    auto allocator = heap.allocator();
+    const auto page = heap.page_size();
+    const auto single = layout(page);
+    const auto pair = layout(page * usize(2));
+    auto left = rstd::as<Allocator>(allocator).allocate(single).unwrap();
+    auto returned = rstd::as<Allocator>(allocator).allocate(pair).unwrap();
+    auto right = rstd::as<Allocator>(allocator).allocate(single).unwrap();
+    auto* data = static_cast<unsigned char*>(returned.pointer);
+    auto* left_data = static_cast<unsigned char*>(left.pointer);
+    auto* right_data = static_cast<unsigned char*>(right.pointer);
+    left_data[page.to_primitive() - 1] = 0xa3;
+    right_data[0] = 0x7c;
+    data[0] = 0x12;
+    data[page.to_primitive()] = 0x34;
+    unsigned char residency[2] {};
+    EXPECT_EQ(::mincore(returned.pointer, pair.size().to_primitive(), residency), 0);
+    EXPECT_EQ(residency[0] & 1, 1);
+    EXPECT_EQ(residency[1] & 1, 1);
+
+    rstd::as<Allocator>(allocator).deallocate(returned.pointer, pair);
+    const auto report = heap.purge();
+    EXPECT_TRUE(report.supported);
+    EXPECT_EQ(report.bytes, pair.size());
+    EXPECT_EQ(::mincore(returned.pointer, pair.size().to_primitive(), residency), 0);
+    EXPECT_EQ(residency[0] & 1, 0);
+    EXPECT_EQ(residency[1] & 1, 0);
+    EXPECT_EQ(left_data[page.to_primitive() - 1], 0xa3);
+    EXPECT_EQ(right_data[0], 0x7c);
+
+    auto reused = rstd::as<Allocator>(allocator).allocate(pair).unwrap();
+    EXPECT_EQ(reused.pointer, returned.pointer);
+    EXPECT_EQ(static_cast<unsigned char*>(reused.pointer)[0], 0);
+    EXPECT_EQ(static_cast<unsigned char*>(reused.pointer)[page.to_primitive()], 0);
+    EXPECT_EQ(heap.snapshot().discarded_free_bytes, usize());
+    EXPECT_EQ(heap.statistics().mapping_allocations, usize(1));
+    rstd::as<Allocator>(allocator).deallocate(reused.pointer, pair);
+    rstd::as<Allocator>(allocator).deallocate(right.pointer, single);
+    rstd::as<Allocator>(allocator).deallocate(left.pointer, single);
+    EXPECT_EQ(heap.trim().mappings, usize(1));
+}
+
+TEST(SharedHeap, ConcurrentPurgePreservesBorrowedSpans) {
+    auto heap = SharedHeap::try_make().unwrap();
+    auto allocator = heap.allocator();
+    const auto input = layout(heap.page_size());
+    auto anchor = rstd::as<Allocator>(allocator).allocate(input).unwrap();
+    auto* sentinel = static_cast<unsigned char*>(anchor.pointer);
+    sentinel[0] = 0x57;
+    auto worker = rstd::thread::spawn([heap = heap.clone(), input] {
+        auto spans = heap.allocator();
+        for (unsigned i {}; i < 100; ++i) {
+            auto allocation = rstd::as<Allocator>(spans).allocate_zeroed(input).unwrap();
+            auto* data = static_cast<unsigned char*>(allocation.pointer);
+            const auto zeroed = data[0] == 0;
+            data[0] = 0x43;
+            const auto report = heap.purge({ .max_bytes = input.size(), .max_ranges = usize(1) });
+            const auto preserved = data[0] == 0x43;
+            rstd::as<Allocator>(spans).deallocate(allocation.pointer, input);
+            if (! zeroed || ! preserved || ! report.supported || report.failed_ranges != usize())
+                return false;
+        }
+        return true;
+    }).unwrap();
+    for (unsigned i {}; i < 100; ++i) {
+        auto other = rstd::as<Allocator>(allocator).allocate(input).unwrap();
+        static_cast<unsigned char*>(other.pointer)[0] = 0x68;
+        rstd::as<Allocator>(allocator).deallocate(other.pointer, input);
+        (void)heap.purge();
+    }
+    EXPECT_TRUE(rstd::move(worker).join().unwrap());
+    EXPECT_EQ(sentinel[0], 0x57);
+    EXPECT_EQ(heap.snapshot().failed_purges, usize());
+    rstd::as<Allocator>(allocator).deallocate(anchor.pointer, input);
+    (void)heap.trim();
+    EXPECT_EQ(heap.statistics().mapped_bytes, usize());
+}
+#endif
