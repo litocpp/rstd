@@ -58,8 +58,8 @@ public:
 #endif
     auto take_error() -> io::Result<Option<io::Error>>;
     auto take_backend_error() -> Option<io::Error> { return m_registration.take_error(); }
-    auto shutdown() -> io::Result<empty>;
-    auto shutdown_both() -> io::Result<empty>;
+    auto shutdown() const -> io::Result<empty>;
+    auto shutdown_both() const -> io::Result<empty>;
 
     auto ready(async::Interest interest) -> async::ReadinessFuture {
         return async::ReadinessFuture { m_registration, interest };

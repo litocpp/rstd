@@ -168,11 +168,11 @@ auto SocketStream::take_error() -> io::Result<Option<io::Error>> {
     return socket::take_error(m_completion_source.as_raw_fd());
 }
 
-auto SocketStream::shutdown() -> io::Result<empty> {
+auto SocketStream::shutdown() const -> io::Result<empty> {
     return socket::shutdown_write(m_completion_source.as_raw_fd());
 }
 
-auto SocketStream::shutdown_both() -> io::Result<empty> {
+auto SocketStream::shutdown_both() const -> io::Result<empty> {
     return socket::shutdown_both(m_completion_source.as_raw_fd());
 }
 
