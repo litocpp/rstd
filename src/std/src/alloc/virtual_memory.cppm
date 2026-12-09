@@ -96,21 +96,28 @@ public:
     }
 
     /// `pointer` and `layout` must describe a live allocation from this allocator.
+    /// On failure the mapping remains owned by this allocator.
     [[unsafe]]
-    void deallocate(void* pointer, Layout layout) const noexcept {
-        if (layout.size() == usize()) return;
+    auto try_deallocate(void* pointer, Layout layout) const noexcept -> bool {
+        if (layout.size() == usize()) return true;
         auto  guard        = statistics_.lock().unwrap_unchecked();
         auto& statistics   = *guard;
         auto  mapping_size = rounded_size(layout);
-        debug_assert(mapping_size.is_some());
-        if (mapping_size.is_none()) return;
-        auto const released = sys::mem::unmap(pointer, *mapping_size);
-        debug_assert(released);
-        if (! released) return;
+        if (mapping_size.is_none() || ! sys::mem::unmap(pointer, *mapping_size)) return false;
         statistics.mapped_bytes -= *mapping_size;
         statistics.released_bytes += *mapping_size;
         --statistics.mappings;
         ++statistics.deallocation_calls;
+        return true;
+    }
+
+    /// `pointer` and `layout` must describe a live allocation from this allocator.
+    [[unsafe]]
+    void deallocate(void* pointer, Layout layout) const noexcept {
+        [[unsafe]] {
+            auto const released = try_deallocate(pointer, layout);
+            debug_assert(released);
+        }
     }
 
     auto allocation_size(Layout layout) const noexcept -> Option<usize> {

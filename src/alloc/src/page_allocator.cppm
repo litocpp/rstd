@@ -1,0 +1,594 @@
+module;
+#include <rstd/macro.hpp>
+
+export module rstd.alloc:page_allocator;
+export import :range;
+
+using namespace rstd::prelude;
+
+export namespace rstd::alloc
+{
+struct PageAllocatorOptions {
+    usize page_size { 4096 };
+    usize mapping_bytes { 256 * 1024 };
+    usize retained_bytes { 256 * 1024 };
+};
+
+struct PageAllocatorStatistics {
+    usize mapped_bytes {};
+    usize peak_mapped_bytes {};
+    usize mappings {};
+    usize mapping_allocations {};
+    usize reserved_bytes {};
+    usize live_bytes {};
+    usize retained_bytes {};
+    usize free_bytes {};
+    usize metadata_bytes {};
+};
+
+enum class PageMappingKind { Ordinary, SizeDedicated, AlignmentDedicated, Count };
+struct PageMappingStatistics {
+    usize mappings {}, mapped_bytes {}, allocations {};
+};
+struct PageAllocatorSnapshot {
+    PageAllocatorStatistics usage;
+    PageMappingStatistics groups[unsigned(PageMappingKind::Count)] {};
+    usize page_size {}, mapping_bytes {};
+    usize empty_free_bytes {}, partial_free_bytes {}, partial_mappings_with_free {};
+    usize largest_free_span_bytes {}, largest_partial_free_span_bytes {};
+};
+struct PageTrimReport {
+    usize bytes {};
+    usize mappings {};
+    usize failed_mappings {};
+};
+
+/// Optional fallible release of an original upstream allocation.
+/// On failure the entire range must remain mapped and available to the allocator.
+struct PageAllocatorRelease {
+    void* context {};
+    bool (*try_release)(void* context, void* pointer, Layout layout) noexcept {};
+};
+
+/// Borrows the upstream and metadata allocators. Access and teardown require external synchronization.
+class PageAllocator {
+    using AllocatorRef = ref<dyn<Allocator>>;
+    using Ranges       = ::alloc::RangeAllocator<AllocatorRef>;
+
+    struct Span {
+        ::alloc::RangeId id;
+        Layout           layout;
+    };
+
+    struct OrdinaryMapping {
+        Ranges                                ranges;
+        ::alloc::vec::Vec<Span, AllocatorRef> spans;
+
+        OrdinaryMapping(usize size, AllocatorRef metadata)
+            : ranges(size.to_primitive(), metadata), spans(decltype(spans)::make_in(metadata)) {}
+
+        auto metadata_bytes() const noexcept -> usize {
+            return usize(sizeof(OrdinaryMapping) - sizeof(Ranges)) +
+                   usize(ranges.counters().metadata_bytes) + spans.capacity() * usize(sizeof(Span));
+        }
+    };
+
+    struct Mapping {
+        Layout           backing_layout;
+        byte*            base {};
+        usize            base_address {};
+        OrdinaryMapping* ordinary {};
+        PageMappingKind  kind {};
+        void*            dedicated_pointer {};
+        Layout           dedicated_layout {};
+        Mapping*         previous_empty {};
+        Mapping*         next_empty {};
+
+        auto metadata_bytes() const noexcept -> usize {
+            [[unsafe]] {
+                return usize(sizeof(Mapping)) + (ordinary ? ordinary->metadata_bytes() : usize());
+            }
+        }
+    };
+
+    const PageAllocatorOptions                        options_;
+    const PageAllocatorRelease                        release_;
+    AllocatorRef                                      upstream_;
+    AllocatorRef                                      metadata_;
+    mutable ::alloc::vec::Vec<Mapping*, AllocatorRef> mappings_;
+    mutable PageAllocatorStatistics                   stats_ {};
+    mutable usize                                     mapping_allocations_[unsigned(PageMappingKind::Count)] {};
+    mutable usize                                     unreleased_dedicated_bytes_ {};
+    mutable Mapping*                                  first_empty_ {};
+    mutable Mapping*                                  last_empty_ {};
+
+    static auto page_layout(usize size, usize page) noexcept -> Option<Layout> {
+        if (! page.is_power_of_two()) return None();
+        auto layout = Layout::from_size_align(size, page);
+        if (layout.is_none()) return None();
+        return Some(layout->pad_to_align());
+    }
+
+    static auto address(const void* pointer) noexcept -> usize {
+        [[unsafe]] { return usize(reinterpret_cast<uintptr_t>(pointer)); }
+    }
+
+    static auto matches(Layout a, Layout b) noexcept -> bool {
+        return a.size() == b.size() && a.align() == b.align();
+    }
+
+    template<typename T, typename... Args>
+    auto make_metadata(Args&&... args) const -> T* {
+        auto memory = as<Allocator>(metadata_).allocate(Layout::make<T>());
+        if (memory.is_err()) return nullptr;
+        [[unsafe]] {
+            return rstd::construct_at(static_cast<T*>(memory->pointer),
+                                      rstd::forward<Args>(args)...);
+        }
+    }
+
+    template<typename T>
+    [[unsafe]]
+    void drop_metadata(T* pointer) const noexcept {
+        [[unsafe]] {
+            rstd::destroy_at(pointer);
+            as<Allocator>(metadata_).deallocate(pointer, Layout::make<T>());
+        }
+    }
+
+    [[unsafe]]
+    void destroy_mapping(Mapping* mapping) const noexcept {
+        [[unsafe]] {
+            if (mapping->ordinary) drop_metadata(mapping->ordinary);
+            drop_metadata(mapping);
+        }
+    }
+
+    auto lower_bound(usize base) const noexcept -> usize {
+        usize begin {};
+        auto  end = mappings_.len();
+        [[unsafe]] {
+            while (begin < end) {
+                auto mid = begin + (end - begin) / usize(2);
+                if (mappings_[mid]->base_address < base)
+                    begin = mid + usize(1);
+                else
+                    end = mid;
+            }
+        }
+        return begin;
+    }
+
+    auto mapping_for(void* pointer) const noexcept -> Mapping* {
+        auto target = address(pointer);
+        auto index  = lower_bound(target);
+        [[unsafe]] {
+            if (index < mappings_.len() && mappings_[index]->base_address == target)
+                return mappings_[index];
+            if (index == usize()) return nullptr;
+            auto* mapping = mappings_[index - usize(1)];
+            return target - mapping->base_address < mapping->backing_layout.size() ? mapping
+                                                                                   : nullptr;
+        }
+    }
+
+    void keep_empty(Mapping& mapping) const noexcept {
+        [[unsafe]] {
+            mapping.previous_empty = last_empty_;
+            if (last_empty_)
+                last_empty_->next_empty = &mapping;
+            else
+                first_empty_ = &mapping;
+            last_empty_ = &mapping;
+        }
+        stats_.retained_bytes += mapping.backing_layout.size();
+    }
+
+    void remove_empty(Mapping& mapping) const noexcept {
+        [[unsafe]] {
+            if (mapping.previous_empty)
+                mapping.previous_empty->next_empty = mapping.next_empty;
+            else
+                first_empty_ = mapping.next_empty;
+            if (mapping.next_empty)
+                mapping.next_empty->previous_empty = mapping.previous_empty;
+            else
+                last_empty_ = mapping.previous_empty;
+        }
+        mapping.previous_empty = mapping.next_empty = nullptr;
+        stats_.retained_bytes -= mapping.backing_layout.size();
+    }
+
+    auto try_unmap(const Mapping& mapping) const noexcept -> bool {
+        [[unsafe]] {
+            if (release_.try_release)
+                return release_.try_release(release_.context, mapping.base, mapping.backing_layout);
+            as<Allocator>(upstream_).deallocate(mapping.base, mapping.backing_layout);
+            return true;
+        }
+    }
+
+    /// The original storage has already been released.
+    [[unsafe]]
+    void remove_mapping(Mapping* mapping) const noexcept {
+        [[unsafe]] {
+            auto index = lower_bound(mapping->base_address);
+            debug_assert(index < mappings_.len() && mappings_[index] == mapping);
+            --stats_.mappings;
+            stats_.mapped_bytes -= mapping->backing_layout.size();
+            stats_.metadata_bytes -= mapping->metadata_bytes();
+            mappings_.remove(index);
+            destroy_mapping(mapping);
+        }
+    }
+
+    auto reserve_span(OrdinaryMapping& mapping, Layout request, usize reserved) const
+        -> Result<usize, ::alloc::RangeError> {
+        auto range =
+            mapping.ranges.allocate(reserved.to_primitive(), options_.page_size.to_primitive());
+        if (range.is_err()) return Err(range.unwrap_err_unchecked());
+        auto offset                                = usize(range->offset);
+        mapping.spans[offset / options_.page_size] = Span { range->id, request };
+        return Ok(offset);
+    }
+
+    auto allocate_from_existing(Layout request, usize reserved) const
+        -> Result<Option<Allocation>, AllocError> {
+        // Fill active mappings first so wholly empty mappings remain releasable.
+        [[unsafe]] {
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                for (usize i {}; i < mappings_.len(); ++i) {
+                    auto& mapping = *mappings_[i];
+                    if (! mapping.ordinary) continue;
+                    auto& ordinary  = *mapping.ordinary;
+                    auto  before    = ordinary.ranges.counters();
+                    auto  was_empty = before.allocation_count == 0;
+                    if (was_empty != (pass != 0) || usize(before.free_bytes) < reserved) continue;
+
+                    auto result = reserve_span(ordinary, request, reserved);
+                    stats_.metadata_bytes +=
+                        usize(ordinary.ranges.counters().metadata_bytes - before.metadata_bytes);
+                    if (result.is_err()) {
+                        if (result.unwrap_err_unchecked() == ::alloc::RangeError::Exhausted)
+                            continue;
+                        return Err(AllocError {});
+                    }
+
+                    if (was_empty) remove_empty(mapping);
+                    stats_.reserved_bytes += reserved;
+                    stats_.live_bytes += request.size();
+                    return Ok(Option<Allocation>(Some(
+                        Allocation { mapping.base + result->to_primitive(), request.size() })));
+                }
+            }
+        }
+        return Ok(Option<Allocation>(None()));
+    }
+
+    auto allocate_mapping(Layout request, Layout backing, usize reserved, PageMappingKind kind) const
+        -> Result<Allocation, AllocError> {
+        const bool ordinary = kind == PageMappingKind::Ordinary;
+        if (mappings_.try_reserve(usize(1)).is_err()) return Err(AllocError {});
+        auto* mapping = make_metadata<Mapping>();
+        if (! mapping) return Err(AllocError {});
+
+        usize offset {};
+        [[unsafe]] {
+            mapping->backing_layout = backing;
+            mapping->kind = kind;
+            if (ordinary) {
+                auto* ranges      = make_metadata<OrdinaryMapping>(backing.size(), metadata_);
+                mapping->ordinary = ranges;
+                if (! ranges ||
+                    ranges->spans.try_reserve(backing.size() / options_.page_size).is_err()) {
+                    destroy_mapping(mapping);
+                    return Err(AllocError {});
+                }
+                ranges->spans.resize_with(backing.size() / options_.page_size, [] {
+                    return Span {};
+                });
+                auto result = reserve_span(*ranges, request, reserved);
+                if (result.is_err()) {
+                    destroy_mapping(mapping);
+                    return Err(AllocError {});
+                }
+                offset = *result;
+            }
+            auto memory = as<Allocator>(upstream_).allocate(backing);
+            if (memory.is_err()) {
+                destroy_mapping(mapping);
+                return Err(AllocError {});
+            }
+            mapping->base         = static_cast<byte*>(memory->pointer);
+            mapping->base_address = address(mapping->base);
+            if (! ordinary) {
+                auto mask = request.align() - usize(1);
+                offset    = (request.align() - (mapping->base_address & mask)) & mask;
+                mapping->dedicated_pointer = mapping->base + offset.to_primitive();
+                mapping->dedicated_layout  = request;
+            }
+            stats_.metadata_bytes += mapping->metadata_bytes();
+            stats_.mapped_bytes += backing.size();
+            stats_.peak_mapped_bytes = stats_.peak_mapped_bytes.max(stats_.mapped_bytes);
+            ++stats_.mappings;
+            stats_.mapping_allocations = stats_.mapping_allocations.saturating_add(usize(1));
+            auto& allocations = mapping_allocations_[unsigned(kind)];
+            allocations = allocations.saturating_add(usize(1));
+            stats_.reserved_bytes += ordinary ? reserved : backing.size();
+            stats_.live_bytes += request.size();
+            auto* pointer = mapping->base + offset.to_primitive();
+            mappings_.insert(lower_bound(mapping->base_address), rstd::move(mapping));
+            return Ok(Allocation { pointer, request.size() });
+        }
+    }
+
+    /// Finds the original request and its reusable capacity without reading user storage.
+    [[unsafe]]
+    auto allocation_layout(Mapping& mapping, void* pointer, usize& capacity) const noexcept
+        -> Layout* {
+        [[unsafe]] {
+            auto offset = address(pointer) - mapping.base_address;
+            if (! mapping.ordinary) {
+                if (mapping.dedicated_pointer != pointer) return nullptr;
+                capacity = mapping.backing_layout.size() - offset;
+                return &mapping.dedicated_layout;
+            }
+            if (offset % options_.page_size != usize()) return nullptr;
+            auto& span = mapping.ordinary->spans[offset / options_.page_size];
+            if (span.layout.size() == usize()) return nullptr;
+            auto allocation = mapping.ordinary->ranges.get(span.id);
+            debug_assert(allocation.is_some());
+            capacity = usize(allocation->size);
+            return &span.layout;
+        }
+    }
+
+    [[unsafe]]
+    auto resize(void* pointer, Layout old_layout, Layout new_layout, bool zero) const
+        -> Result<Allocation, AllocError> {
+        [[unsafe]] {
+            if (old_layout.size() != usize() && new_layout.size() != usize()) {
+                auto* mapping = mapping_for(pointer);
+                usize capacity;
+                auto* current = mapping ? allocation_layout(*mapping, pointer, capacity) : nullptr;
+                if (! current || ! matches(*current, old_layout))
+                    rstd::panic { "invalid page allocation" };
+
+                auto aligned = (address(pointer) & (new_layout.align() - usize(1))) == usize();
+                if (aligned && new_layout.size() <= capacity) {
+                    if (zero && new_layout.size() > old_layout.size()) {
+                        auto* added =
+                            static_cast<byte*>(pointer) + old_layout.size().to_primitive();
+                        mem::memset(added, u8(), new_layout.size() - old_layout.size());
+                    }
+                    stats_.live_bytes = stats_.live_bytes - old_layout.size() + new_layout.size();
+                    *current          = new_layout;
+                    return Ok(Allocation { pointer, new_layout.size() });
+                }
+            }
+            auto allocation = zero ? allocate_zeroed(new_layout) : allocate(new_layout);
+            if (allocation.is_ok()) {
+                auto copied = old_layout.size().min(new_layout.size());
+                if (copied != usize()) mem::memcpy(allocation->pointer, pointer, copied);
+                deallocate(pointer, old_layout);
+            }
+            return allocation;
+        }
+    }
+
+public:
+    static auto valid_options(PageAllocatorOptions options) noexcept -> bool {
+        return options.mapping_bytes != usize() &&
+               page_layout(options.mapping_bytes, options.page_size).is_some();
+    }
+
+    PageAllocator(PageAllocatorOptions options,
+                  AllocatorRef         upstream [[clang::lifetimebound]],
+                  AllocatorRef         metadata [[clang::lifetimebound]]
+                  ,
+                  PageAllocatorRelease release = {}) noexcept
+        : options_(options),
+          release_(release),
+          upstream_(upstream),
+          metadata_(metadata),
+          mappings_(decltype(mappings_)::make_in(metadata)) {}
+
+    PageAllocator(const PageAllocator&)            = delete;
+    PageAllocator& operator=(const PageAllocator&) = delete;
+    PageAllocator(PageAllocator&&)                 = delete;
+    PageAllocator& operator=(PageAllocator&&)      = delete;
+
+    ~PageAllocator() {
+        debug_assert(stats_.live_bytes == usize());
+        [[unsafe]] {
+            while (auto last = mappings_.pop()) {
+                auto* mapping = *last;
+                if (! try_unmap(*mapping) && ! try_unmap(*mapping))
+                    rstd::panic { "page mapping release failed" };
+                destroy_mapping(mapping);
+            }
+        }
+    }
+
+    auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
+        if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), usize() });
+        auto mapping = page_layout(options_.mapping_bytes, options_.page_size);
+        auto span    = page_layout(layout.size(), options_.page_size);
+        if (mapping.is_none() || mapping->size() == usize() || span.is_none())
+            return Err(AllocError {});
+
+        auto reserved = span->size();
+        if (layout.align() <= options_.page_size && reserved < mapping->size() / usize(2)) {
+            auto existing = allocate_from_existing(layout, reserved);
+            if (existing.is_err()) return Err(AllocError {});
+            auto allocation = existing.unwrap_unchecked();
+            if (allocation.is_some()) return Ok(*allocation);
+            return allocate_mapping(layout, *mapping, reserved, PageMappingKind::Ordinary);
+        }
+
+        // Since the backing is page aligned, an over-aligned request needs at most align - page
+        // bytes of leading padding. Release always uses the original mapping.
+        auto extra = layout.align().saturating_sub(options_.page_size);
+        auto total = reserved.checked_add(extra);
+        if (total.is_none()) return Err(AllocError {});
+        auto backing = Layout::from_size_align(*total, options_.page_size);
+        if (backing.is_none()) return Err(AllocError {});
+        const auto kind = extra == usize() ? PageMappingKind::SizeDedicated
+                                          : PageMappingKind::AlignmentDedicated;
+        return allocate_mapping(layout, *backing, reserved, kind);
+    }
+
+    auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
+        auto allocation = allocate(layout);
+        if (allocation.is_ok() && allocation->size != usize()) {
+            [[unsafe]] { mem::memset(allocation->pointer, u8(), allocation->size); }
+        }
+        return allocation;
+    }
+
+    /// The pointer and layout must refer to a live allocation from this allocator.
+    [[unsafe]]
+    void deallocate(void* pointer, Layout layout) const noexcept {
+        if (layout.size() == usize()) return;
+        [[unsafe]] {
+            auto* mapping = mapping_for(pointer);
+            usize capacity;
+            auto* current = mapping ? allocation_layout(*mapping, pointer, capacity) : nullptr;
+            if (! current || ! matches(*current, layout)) rstd::panic { "invalid page allocation" };
+            stats_.live_bytes -= layout.size();
+            if (mapping->ordinary) {
+                auto& ordinary = *mapping->ordinary;
+                auto  offset   = address(pointer) - mapping->base_address;
+                auto& span     = ordinary.spans[offset / options_.page_size];
+                auto  result   = ordinary.ranges.deallocate(span.id);
+                if (result.is_err()) rstd::panic { "invalid page span" };
+                span = {};
+                stats_.reserved_bytes -= capacity;
+                if (ordinary.ranges.counters().allocation_count == 0) {
+                    keep_empty(*mapping);
+                    if (stats_.retained_bytes > options_.retained_bytes)
+                        trim(options_.retained_bytes);
+                }
+                return;
+            }
+            stats_.reserved_bytes -= mapping->backing_layout.size();
+            if (try_unmap(*mapping)) {
+                remove_mapping(mapping);
+            } else {
+                mapping->dedicated_pointer = nullptr;
+                mapping->dedicated_layout  = {};
+                unreleased_dedicated_bytes_ += mapping->backing_layout.size();
+                keep_empty(*mapping);
+            }
+        }
+    }
+
+    [[unsafe]]
+    auto grow(void* pointer, Layout old_layout, Layout new_layout) const
+        -> Result<Allocation, AllocError> {
+        debug_assert(new_layout.size() >= old_layout.size());
+        [[unsafe]] { return resize(pointer, old_layout, new_layout, false); }
+    }
+
+    [[unsafe]]
+    auto grow_zeroed(void* pointer, Layout old_layout, Layout new_layout) const
+        -> Result<Allocation, AllocError> {
+        debug_assert(new_layout.size() >= old_layout.size());
+        [[unsafe]] { return resize(pointer, old_layout, new_layout, true); }
+    }
+
+    [[unsafe]]
+    auto shrink(void* pointer, Layout old_layout, Layout new_layout) const
+        -> Result<Allocation, AllocError> {
+        debug_assert(new_layout.size() <= old_layout.size());
+        [[unsafe]] { return resize(pointer, old_layout, new_layout, false); }
+    }
+
+    auto trim(usize retain = {}) const noexcept -> PageTrimReport {
+        PageTrimReport result;
+        [[unsafe]] {
+            for (auto* mapping = first_empty_; mapping && stats_.retained_bytes > retain;) {
+                auto* next = mapping->next_empty;
+                if (try_unmap(*mapping)) {
+                    auto size = mapping->backing_layout.size();
+                    if (! mapping->ordinary) unreleased_dedicated_bytes_ -= size;
+                    remove_empty(*mapping);
+                    remove_mapping(mapping);
+                    result.bytes += size;
+                    ++result.mappings;
+                } else {
+                    ++result.failed_mappings;
+                }
+                mapping = next;
+            }
+        }
+        return result;
+    }
+
+    auto snapshot() const noexcept -> PageAllocatorSnapshot {
+        PageAllocatorSnapshot result;
+        result.usage = statistics();
+        result.page_size = options_.page_size;
+        if (const auto layout = page_layout(options_.mapping_bytes, options_.page_size))
+            result.mapping_bytes = layout->size();
+        for (unsigned i {}; i < unsigned(PageMappingKind::Count); ++i)
+            result.groups[i].allocations = mapping_allocations_[i];
+        [[unsafe]] {
+            for (auto* mapping : mappings_) {
+                auto& group = result.groups[unsigned(mapping->kind)];
+                ++group.mappings;
+                group.mapped_bytes += mapping->backing_layout.size();
+                if (! mapping->ordinary) continue;
+                const auto usage = mapping->ordinary->ranges.statistics();
+                const auto largest = usize(usage.largest_free_range);
+                result.largest_free_span_bytes = result.largest_free_span_bytes.max(largest);
+                if (usage.allocation_count == 0) {
+                    result.empty_free_bytes += usize(usage.free_bytes);
+                } else if (usage.free_bytes != 0) {
+                    result.partial_free_bytes += usize(usage.free_bytes);
+                    ++result.partial_mappings_with_free;
+                    result.largest_partial_free_span_bytes =
+                        result.largest_partial_free_span_bytes.max(largest);
+                }
+            }
+        }
+        return result;
+    }
+
+    auto statistics() const noexcept -> PageAllocatorStatistics {
+        auto result = stats_;
+        result.metadata_bytes += mappings_.capacity() * usize(sizeof(Mapping*));
+        result.free_bytes =
+            result.mapped_bytes - result.reserved_bytes - unreleased_dedicated_bytes_;
+        return result;
+    }
+};
+} // namespace rstd::alloc
+
+namespace rstd
+{
+template<>
+struct Impl<alloc::Allocator, alloc::PageAllocator>
+    : DefaultInImpl<alloc::Allocator, alloc::PageAllocator> {
+    auto allocate(alloc::Layout layout) const { return this->self().allocate(layout); }
+    auto allocate_zeroed(alloc::Layout layout) const {
+        return this->self().allocate_zeroed(layout);
+    }
+    [[unsafe]]
+    void deallocate(void* pointer, alloc::Layout layout) const noexcept {
+        [[unsafe]] { this->self().deallocate(pointer, layout); }
+    }
+    [[unsafe]]
+    auto grow(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const {
+        [[unsafe]] { return this->self().grow(pointer, old_layout, new_layout); }
+    }
+    [[unsafe]]
+    auto grow_zeroed(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const {
+        [[unsafe]] { return this->self().grow_zeroed(pointer, old_layout, new_layout); }
+    }
+    [[unsafe]]
+    auto shrink(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const {
+        [[unsafe]] { return this->self().shrink(pointer, old_layout, new_layout); }
+    }
+};
+} // namespace rstd

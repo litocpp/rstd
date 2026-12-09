@@ -7,6 +7,7 @@ using namespace rstd::prelude;
 
 namespace rstd::alloc
 {
+/// Per-thread cache limits. A zero byte capacity disables caching.
 export struct ThreadCacheOptions {
     usize capacity_bytes {};
     usize max_block_bytes { 4096 };
@@ -318,6 +319,7 @@ public:
         }
     }
 
+    /// Returns this thread's cached objects to the central pool.
     void flush_thread_cache() const noexcept {
         [[unsafe]] {
             if (pool_thread_caches)
@@ -326,6 +328,7 @@ public:
         }
     }
 
+    /// Trims after flushing this thread. Other threads may still hold cached objects.
     auto trim(usize retain = {}) const -> PoolTrimReport {
         [[unsafe]] {
             auto* entry =
@@ -344,6 +347,13 @@ public:
             }
             entry->unpin_empty();
             return report;
+        }
+    }
+
+    auto snapshot() const -> PoolSnapshot {
+        [[unsafe]] {
+            auto guard = state_->mutex.lock().unwrap_unchecked();
+            return state_->pool.snapshot();
         }
     }
 

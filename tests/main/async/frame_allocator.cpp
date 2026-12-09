@@ -192,6 +192,33 @@ TEST(FrameAllocator, LargeClassesKeepBatchingWithoutUnusedSlabTail) {
     }
 }
 
+TEST(FrameAllocator, SharesSlabMappingsAndRetainsTheHeap) {
+    auto heap  = Some(rstd::alloc::SharedHeap::try_make().unwrap());
+    auto pages = heap->allocator().downgrade();
+    auto allocator =
+        Some(FrameAllocator::try_make_in(*heap, { .record_allocations = true }).unwrap());
+    auto layout  = Layout::from_size_align(usize(176), usize(16)).unwrap();
+    auto control = heap->statistics();
+
+    auto block = allocator->allocate(layout).unwrap();
+    auto live  = allocator->snapshot();
+    EXPECT_TRUE(live.shared_upstream);
+    EXPECT_EQ(live.upstream.mapped_bytes, usize());
+    EXPECT_EQ(live.control_bytes, usize());
+    EXPECT_GT(control.mapped_bytes, usize());
+    EXPECT_EQ(heap->statistics().live_bytes, control.live_bytes + live.pool.reserved_bytes);
+    expect_record_totals(live);
+
+    heap = None();
+    EXPECT_FALSE(pages.expired());
+    allocator->deallocate(block.pointer, layout);
+    EXPECT_GT(allocator->trim().bytes, usize());
+    EXPECT_EQ(allocator->snapshot().pool.reserved_bytes, usize());
+    EXPECT_EQ(pages.upgrade()->statistics().live_bytes, control.live_bytes);
+    allocator = None();
+    EXPECT_TRUE(pages.expired());
+}
+
 TEST(FrameAllocator, RejectsInvalidSlabGranularityAtCreation) {
     FrameAllocatorOptions options;
     options.pool.slab_granularity = usize(3);

@@ -20,6 +20,7 @@ target_sources(
          src/range_stack.cppm
          src/range_ring.cppm
          src/range_arena.cppm
+         src/page_allocator.cppm
          src/rc.cppm
          src/string.cppm
          src/small_string.cppm

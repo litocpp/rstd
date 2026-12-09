@@ -21,5 +21,6 @@ export import :hash.random;
 export import :random.seed;
 export import :range;
 export import :range_arena;
+export import :page_allocator;
 export import :range_stack;
 export import :range_ring;

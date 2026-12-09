@@ -1,5 +1,6 @@
 export module rstd:async.frame_pool;
 import rstd.alloc;
+import :alloc.shared_heap;
 import :alloc.virtual_memory;
 import :sync.mutex;
 import :thread;
@@ -16,6 +17,7 @@ using rstd::alloc::PoolOptions;
 using rstd::alloc::PoolSizeClasses;
 using rstd::alloc::PoolStatistics;
 using rstd::alloc::PoolTrimReport;
+using rstd::alloc::SharedHeap;
 using rstd::alloc::VirtualMemoryAllocator;
 using rstd::alloc::VirtualMemoryStatistics;
 using ::alloc::sync::Arc;
@@ -49,11 +51,12 @@ export struct FrameSizeStatistics {
 
 export struct FrameAllocatorSnapshot {
     PoolStatistics            pool;
-    VirtualMemoryStatistics   upstream;
+    VirtualMemoryStatistics   upstream; // Dedicated slab mappings only.
     FrameAllocationStatistics records;
     // Classes describe the pool input, including diagnostic storage; the last is dedicated.
     array<FrameSizeStatistics, 65> classes;
-    usize                          control_bytes;
+    usize                          control_bytes; // Standalone control mapping only.
+    bool                           shared_upstream {};
 };
 
 struct FrameAllocationRecord {
@@ -63,14 +66,21 @@ struct FrameAllocationRecord {
 
 class FrameAllocatorState {
 public:
-    VirtualMemoryAllocator         upstream;
-    PoolAllocator                  pool;
-    FrameAllocationStatistics      records;
-    array<FrameSizeStatistics, 65> classes {};
-    usize                          control_bytes;
+    VirtualMemoryAllocator            upstream;
+    Option<SharedHeap::SpanAllocator> shared_upstream;
+    PoolAllocator                    pool;
+    FrameAllocationStatistics        records;
+    array<FrameSizeStatistics, 65>    classes {};
+    usize                            control_bytes;
 
-    explicit FrameAllocatorState(FrameAllocatorOptions options, usize control_bytes)
-        : pool(options.pool, ::alloc::allocator_ref(upstream)), control_bytes(control_bytes) {
+    FrameAllocatorState(FrameAllocatorOptions             options,
+                        usize                             control_bytes,
+                        Option<SharedHeap::SpanAllocator> pages)
+        : shared_upstream(rstd::move(pages)),
+          pool(options.pool,
+               shared_upstream.is_some() ? ::alloc::allocator_ref(*shared_upstream)
+                                         : ::alloc::allocator_ref(upstream)),
+          control_bytes(control_bytes) {
         records.enabled = options.record_allocations;
     }
 
@@ -168,6 +178,21 @@ export class FrameAllocator {
 
     explicit FrameAllocator(Arc<State> state): state_(rstd::move(state)) {}
 
+    static auto normalize_options(FrameAllocatorOptions& options, usize page_size) noexcept
+        -> bool {
+        if (! options.pool.slab_granularity.is_power_of_two()) return false;
+        options.pool.slab_granularity = options.pool.slab_granularity.max(page_size);
+        // Keep the existing diagnostic class indices and dedicated bucket.
+        options.pool.max_pooled_block_bytes = options.pool.max_pooled_block_bytes.min(usize(65536));
+        return true;
+    }
+
+    static auto from_state(Result<Arc<State>, AllocError> state)
+        -> Result<FrameAllocator, AllocError> {
+        if (state.is_err()) return Err(AllocError {});
+        return Ok(FrameAllocator(state.unwrap_unchecked()));
+    }
+
 public:
     FrameAllocator(const FrameAllocator&)                        = delete;
     FrameAllocator(FrameAllocator&&) noexcept                    = default;
@@ -175,17 +200,23 @@ public:
 
     static auto try_make(FrameAllocatorOptions options = {}) -> Result<FrameAllocator, AllocError> {
         auto control = VirtualMemoryAllocator {};
-        if (! options.pool.slab_granularity.is_power_of_two()) return Err(AllocError {});
-        options.pool.slab_granularity = options.pool.slab_granularity.max(control.page_size());
-        // Keep the existing diagnostic class indices and dedicated bucket.
-        options.pool.max_pooled_block_bytes = options.pool.max_pooled_block_bytes.min(usize(65536));
+        if (! normalize_options(options, control.page_size())) return Err(AllocError {});
         auto layout = Arc<State>::template allocation_layout_in<VirtualMemoryAllocator>();
         if (layout.is_none()) return Err(AllocError {});
         auto bytes = control.allocation_size(*layout);
         if (bytes.is_none()) return Err(AllocError {});
-        auto state = Arc<State>::try_make_in(rstd::move(control), options, *bytes);
-        if (state.is_err()) return Err(AllocError {});
-        return Ok(FrameAllocator(state.unwrap_unchecked()));
+        return from_state(Arc<State>::try_make_in(
+            rstd::move(control), options, *bytes, Option<SharedHeap::SpanAllocator>()));
+    }
+
+    /// Uses the heap for frame slabs and their shared control storage.
+    static auto try_make_in(const SharedHeap& heap, FrameAllocatorOptions options = {})
+        -> Result<FrameAllocator, AllocError> {
+        if (! normalize_options(options, heap.page_size())) return Err(AllocError {});
+        auto pages   = heap.allocator();
+        auto control = pages.clone();
+        return from_state(Arc<State>::try_make_in(
+            rstd::move(control), options, usize(), Some(rstd::move(pages))));
     }
 
     auto clone() const -> FrameAllocator { return FrameAllocator(state_.clone()); }
@@ -211,13 +242,15 @@ public:
         return state_->lock().unwrap_unchecked()->pool.trim(retain_bytes);
     }
 
-    auto snapshot() const -> FrameAllocatorSnapshot {
+    auto snapshot(rstd::alloc::PoolSnapshot* details = nullptr) const -> FrameAllocatorSnapshot {
         auto state = state_->lock().unwrap_unchecked();
-        return { state->pool.statistics(),
-                 state->upstream.statistics(),
-                 state->records,
-                 state->classes,
-                 state->control_bytes };
+        if (details) *details = state->pool.snapshot();
+        return { .pool            = details ? details->usage : state->pool.statistics(),
+                 .upstream        = state->upstream.statistics(),
+                 .records         = state->records,
+                 .classes         = state->classes,
+                 .control_bytes   = state->control_bytes,
+                 .shared_upstream = state->shared_upstream.is_some() };
     }
 };
 
