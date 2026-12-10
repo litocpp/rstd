@@ -32,4 +32,7 @@ target_sources(
          src/probe/recorder.cppm
          src/probe/collector.cppm
          src/probe/report.cppm)
-target_sources(rstd.bench PRIVATE src/json.cpp src/console.cpp src/lib.cpp src/compare.cpp src/diagnostic.cpp)
+target_sources(
+  rstd.bench
+  PRIVATE src/json.cpp src/console.cpp src/lib.cpp src/compare.cpp src/diagnostic.cpp
+          src/probe/collector.cpp)
