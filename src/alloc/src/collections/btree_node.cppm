@@ -13,11 +13,11 @@ inline constexpr rstd::size_t B          = 6;
 inline constexpr rstd::size_t CAPACITY   = 2 * B - 1;
 inline constexpr rstd::size_t EDGE_COUNT = 2 * B;
 
-template<typename K, typename V>
+template<typename K, typename V, typename A = ::alloc::Global>
 class Node {
     rstd::array<MaybeUninit<K>, CAPACITY>           keys;
     rstd::array<MaybeUninit<V>, CAPACITY>           values;
-    rstd::array<MaybeUninit<Box<Node>>, EDGE_COUNT> edges;
+    rstd::array<MaybeUninit<Box<Node, A>>, EDGE_COUNT> edges;
 
 public:
     usize len;
@@ -42,8 +42,8 @@ public:
     auto key(usize index) const noexcept -> const K& { return keys[index].assume_init_ref(); }
     auto value(usize index) noexcept -> V& { return values[index].assume_init_mut(); }
     auto value(usize index) const noexcept -> const V& { return values[index].assume_init_ref(); }
-    auto edge(usize index) noexcept -> Box<Node>& { return edges[index].assume_init_mut(); }
-    auto edge(usize index) const noexcept -> const Box<Node>& {
+    auto edge(usize index) noexcept -> Box<Node, A>& { return edges[index].assume_init_mut(); }
+    auto edge(usize index) const noexcept -> const Box<Node, A>& {
         return edges[index].assume_init_ref();
     }
     auto child(usize index) noexcept -> Node* { return edge(index).get(); }
@@ -92,10 +92,10 @@ public:
         return removed;
     }
 
-    void write_edge(usize index, Box<Node> edge) { edges[index].write(rstd::move(edge)); }
+    void write_edge(usize index, Box<Node, A> edge) { edges[index].write(rstd::move(edge)); }
 
-    auto take_edge(usize index) -> Box<Node> {
-        Box<Node> out = rstd::move(edge(index));
+    auto take_edge(usize index) -> Box<Node, A> {
+        Box<Node, A> out = rstd::move(edge(index));
         edges[index].assume_init_drop();
         return out;
     }

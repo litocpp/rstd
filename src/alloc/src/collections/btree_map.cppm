@@ -21,28 +21,28 @@ namespace alloc::collections
 
 struct BTreeMapTestAccess;
 
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMap;
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapIter;
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapIterMut;
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapIntoIter;
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapKeys;
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapValues;
-export template<typename K, typename V>
+export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapValuesMut;
 
-export template<typename K, typename V>
-class BTreeMapIter : public rstd::DefaultInClass<BTreeMapIter<K, V>, rstd::iter::Iterator> {
-    using TreeNode = Node<K, V>;
+export template<typename K, typename V, typename A>
+class BTreeMapIter : public rstd::DefaultInClass<BTreeMapIter<K, V, A>, rstd::iter::Iterator> {
+    using TreeNode = Node<K, V, A>;
     using Frame    = BTreeMapFrame<const TreeNode>;
 
-    Vec<Frame> front;
-    Vec<Frame> back;
+    Vec<Frame, A> front;
+    Vec<Frame, A> back;
     usize      remaining;
 
     void push_left(const TreeNode* node) {
@@ -70,8 +70,10 @@ public:
 
     BTreeMapIter(const TreeNode* root [[clang::lifetimebound]]
                  ,
-                 usize len)
-        : remaining(len) {
+                 usize len, A allocator = {})
+        : front(Vec<Frame, A>::make_in(rstd::alloc::clone_allocator(allocator))),
+          back(Vec<Frame, A>::make_in(rstd::move(allocator))),
+          remaining(len) {
         push_left(root);
         push_right(root);
     }
@@ -134,13 +136,13 @@ public:
     auto len() const -> usize { return remaining; }
 };
 
-export template<typename K, typename V>
-class BTreeMapIterMut : public rstd::DefaultInClass<BTreeMapIterMut<K, V>, rstd::iter::Iterator> {
-    using TreeNode = Node<K, V>;
+export template<typename K, typename V, typename A>
+class BTreeMapIterMut : public rstd::DefaultInClass<BTreeMapIterMut<K, V, A>, rstd::iter::Iterator> {
+    using TreeNode = Node<K, V, A>;
     using Frame    = BTreeMapFrame<TreeNode>;
 
-    Vec<Frame> front;
-    Vec<Frame> back;
+    Vec<Frame, A> front;
+    Vec<Frame, A> back;
     usize      remaining;
 
     void push_left(TreeNode* node) {
@@ -168,8 +170,10 @@ public:
 
     BTreeMapIterMut(TreeNode* root [[clang::lifetimebound]]
                     ,
-                    usize len)
-        : remaining(len) {
+                    usize len, A allocator = {})
+        : front(Vec<Frame, A>::make_in(rstd::alloc::clone_allocator(allocator))),
+          back(Vec<Frame, A>::make_in(rstd::move(allocator))),
+          remaining(len) {
         push_left(root);
         push_right(root);
     }
@@ -232,9 +236,9 @@ public:
     auto len() const -> usize { return remaining; }
 };
 
-export template<typename K, typename V>
-class BTreeMapKeys : public rstd::DefaultInClass<BTreeMapKeys<K, V>, rstd::iter::Iterator> {
-    BTreeMapIter<K, V> inner;
+export template<typename K, typename V, typename A>
+class BTreeMapKeys : public rstd::DefaultInClass<BTreeMapKeys<K, V, A>, rstd::iter::Iterator> {
+    BTreeMapIter<K, V, A> inner;
 
 public:
     using Item                                = rstd::ref<K>;
@@ -242,7 +246,7 @@ public:
     static constexpr bool PROVEN_EXACT_SIZE   = true;
     static constexpr bool PROVEN_FUSED        = true;
     static constexpr bool PROVEN_TRUSTED_LEN  = true;
-    explicit BTreeMapKeys(BTreeMapIter<K, V> iter [[clang::lifetimebound]])
+    explicit BTreeMapKeys(BTreeMapIter<K, V, A> iter [[clang::lifetimebound]])
         : inner(rstd::move(iter)) {}
     auto next() -> Option<Item> {
         auto item = inner.next();
@@ -258,9 +262,9 @@ public:
     auto len() const -> usize { return inner.len(); }
 };
 
-export template<typename K, typename V>
-class BTreeMapValues : public rstd::DefaultInClass<BTreeMapValues<K, V>, rstd::iter::Iterator> {
-    BTreeMapIter<K, V> inner;
+export template<typename K, typename V, typename A>
+class BTreeMapValues : public rstd::DefaultInClass<BTreeMapValues<K, V, A>, rstd::iter::Iterator> {
+    BTreeMapIter<K, V, A> inner;
 
 public:
     using Item                                = rstd::ref<V>;
@@ -268,7 +272,7 @@ public:
     static constexpr bool PROVEN_EXACT_SIZE   = true;
     static constexpr bool PROVEN_FUSED        = true;
     static constexpr bool PROVEN_TRUSTED_LEN  = true;
-    explicit BTreeMapValues(BTreeMapIter<K, V> iter [[clang::lifetimebound]])
+    explicit BTreeMapValues(BTreeMapIter<K, V, A> iter [[clang::lifetimebound]])
         : inner(rstd::move(iter)) {}
     auto next() -> Option<Item> {
         auto item = inner.next();
@@ -284,10 +288,10 @@ public:
     auto len() const -> usize { return inner.len(); }
 };
 
-export template<typename K, typename V>
+export template<typename K, typename V, typename A>
 class BTreeMapValuesMut
-    : public rstd::DefaultInClass<BTreeMapValuesMut<K, V>, rstd::iter::Iterator> {
-    BTreeMapIterMut<K, V> inner;
+    : public rstd::DefaultInClass<BTreeMapValuesMut<K, V, A>, rstd::iter::Iterator> {
+    BTreeMapIterMut<K, V, A> inner;
 
 public:
     using Item                                = rstd::mut_ref<V>;
@@ -295,7 +299,7 @@ public:
     static constexpr bool PROVEN_EXACT_SIZE   = true;
     static constexpr bool PROVEN_FUSED        = true;
     static constexpr bool PROVEN_TRUSTED_LEN  = true;
-    explicit BTreeMapValuesMut(BTreeMapIterMut<K, V> iter [[clang::lifetimebound]])
+    explicit BTreeMapValuesMut(BTreeMapIterMut<K, V, A> iter [[clang::lifetimebound]])
         : inner(rstd::move(iter)) {}
     auto next() -> Option<Item> {
         auto item = inner.next();
@@ -311,9 +315,9 @@ public:
     auto len() const -> usize { return inner.len(); }
 };
 
-export template<typename K, typename V>
-class BTreeMapIntoIter : public rstd::DefaultInClass<BTreeMapIntoIter<K, V>, rstd::iter::Iterator> {
-    ::alloc::vec::VecIntoIter<rstd::tuple<K, V>> inner;
+export template<typename K, typename V, typename A>
+class BTreeMapIntoIter : public rstd::DefaultInClass<BTreeMapIntoIter<K, V, A>, rstd::iter::Iterator> {
+    ::alloc::vec::VecIntoIter<rstd::tuple<K, V>, A> inner;
 
 public:
     using Item                                = rstd::tuple<K, V>;
@@ -321,22 +325,23 @@ public:
     static constexpr bool PROVEN_EXACT_SIZE   = true;
     static constexpr bool PROVEN_FUSED        = true;
     static constexpr bool PROVEN_TRUSTED_LEN  = true;
-    explicit BTreeMapIntoIter(Vec<Item> entries): inner(rstd::move(entries)) {}
+    explicit BTreeMapIntoIter(Vec<Item, A> entries): inner(rstd::move(entries)) {}
     auto next() -> Option<Item> { return inner.next(); }
     auto next_back() -> Option<Item> { return inner.next_back(); }
     auto size_hint() const -> rstd::iter::SizeHint { return inner.size_hint(); }
     auto len() const -> usize { return inner.len(); }
 };
 
-export template<typename K, typename V>
+export template<typename K, typename V, typename A>
 class [[safety::owner]] BTreeMap {
     friend struct BTreeMapTestAccess;
 
-    using TreeNode = Node<K, V>;
+    using TreeNode = Node<K, V, A>;
     using Entry    = rstd::tuple<K, V>;
 
-    Option<Box<TreeNode>> root;
+    Option<Box<TreeNode, A>> root;
     usize                 length;
+    [[no_unique_address]] A allocator_;
 
     template<typename Q>
     static bool equivalent(const K& left, const Q& right) {
@@ -355,14 +360,14 @@ class [[safety::owner]] BTreeMap {
         return root.is_some() ? root->as_ptr().as_raw_ptr() : nullptr;
     }
 
-    static void insert_edge(TreeNode& node, usize index, Box<TreeNode> edge, usize active) {
+    static void insert_edge(TreeNode& node, usize index, Box<TreeNode, A> edge, usize active) {
         debug_assert(! node.leaf && active < usize(EDGE_COUNT) && index <= active);
         for (auto current = active; current > index; --current)
             node.move_edge(current - usize(1), current);
         node.write_edge(index, rstd::move(edge));
     }
 
-    static auto remove_edge(TreeNode& node, usize index, usize active) -> Box<TreeNode> {
+    static auto remove_edge(TreeNode& node, usize index, usize active) -> Box<TreeNode, A> {
         debug_assert(! node.leaf && active <= usize(EDGE_COUNT) && index < active);
         auto removed = node.take_edge(index);
         for (auto current = index; current + usize(1) < active; ++current)
@@ -370,11 +375,10 @@ class [[safety::owner]] BTreeMap {
         return removed;
     }
 
-    static void split_child(TreeNode& parent, usize child_index) {
+    static void split_child(TreeNode& parent, usize child_index, Box<TreeNode, A> sibling) {
         debug_assert(! parent.leaf && parent.len < usize(CAPACITY) && child_index <= parent.len);
         auto* child = parent.child(child_index);
         debug_assert(child->len == usize(CAPACITY));
-        auto sibling = Box<TreeNode>::make(child->leaf);
 
         for (usize i {}; i < usize(B - 1); ++i) {
             auto entry = child->take_entry(usize(B) + i);
@@ -396,7 +400,8 @@ class [[safety::owner]] BTreeMap {
                             rstd::move(middle.template get<1>()));
     }
 
-    auto insert_non_full(TreeNode& start, K key, V value) -> Option<V> {
+    auto insert_non_full(TreeNode& start, K key, V value)
+        -> Result<Option<V>, rstd::alloc::AllocError> {
         TreeNode* node = rstd::addressof(start);
         for (;;) {
             usize index = lower_bound(*node, key);
@@ -404,24 +409,27 @@ class [[safety::owner]] BTreeMap {
                 auto stored = node->take_entry(index);
                 V    old    = rstd::move(stored.template get<1>());
                 node->write_entry(index, rstd::move(stored.template get<0>()), rstd::move(value));
-                return Some(rstd::move(old));
+                return Ok(Some(rstd::move(old)));
             }
 
             if (node->leaf) {
                 node->insert_entry(index, rstd::move(key), rstd::move(value));
                 ++length;
-                return None();
+                return Ok(Option<V>());
             }
 
             auto* child = node->child(index);
             if (child->len == usize(CAPACITY)) {
-                split_child(*node, index);
+                auto sibling = Box<TreeNode, A>::try_make_in(
+                    rstd::alloc::clone_allocator(allocator_), child->leaf);
+                if (sibling.is_err()) return Err(sibling.unwrap_err());
+                split_child(*node, index, sibling.unwrap_unchecked());
                 if (equivalent(node->key(index), key)) {
                     auto stored = node->take_entry(index);
                     V    old    = rstd::move(stored.template get<1>());
                     node->write_entry(
                         index, rstd::move(stored.template get<0>()), rstd::move(value));
-                    return Some(rstd::move(old));
+                    return Ok(Some(rstd::move(old)));
                 }
                 if (node->key(index) < key) ++index;
             }
@@ -587,7 +595,7 @@ class [[safety::owner]] BTreeMap {
         root           = Some(rstd::move(new_root));
     }
 
-    static void drain_node(Box<TreeNode> node, Vec<Entry>& output) {
+    static void drain_node(Box<TreeNode, A> node, Vec<Entry, A>& output) {
         if (node->leaf) {
             while (node->len != usize()) output.push(node->remove_entry(usize()));
             return;
@@ -606,10 +614,12 @@ class [[safety::owner]] BTreeMap {
 public:
     USE_TRAIT(BTreeMap)
 
-    BTreeMap(): root(None()), length() {}
+    BTreeMap(): BTreeMap(A {}) {}
+    explicit BTreeMap(A allocator): root(None()), length(), allocator_(rstd::move(allocator)) {}
     BTreeMap(const BTreeMap&)            = delete;
     BTreeMap& operator=(const BTreeMap&) = delete;
-    BTreeMap(BTreeMap&& other) noexcept: root(other.root.take()), length(other.length) {
+    BTreeMap(BTreeMap&& other) noexcept
+        : root(other.root.take()), length(other.length), allocator_(rstd::move(other.allocator_)) {
         other.length = usize();
     }
     BTreeMap& operator=(BTreeMap&& other) noexcept {
@@ -617,12 +627,15 @@ public:
             clear();
             root         = other.root.take();
             length       = other.length;
+            allocator_   = rstd::move(other.allocator_);
             other.length = usize();
         }
         return *this;
     }
 
     static auto make() -> BTreeMap { return {}; }
+    static auto make_in(A allocator) -> BTreeMap { return BTreeMap(rstd::move(allocator)); }
+    auto allocator() const noexcept [[clang::lifetimebound]] -> const A& { return allocator_; }
 
     auto len() const noexcept -> usize { return length; }
     auto is_empty() const noexcept -> bool { return length == usize(); }
@@ -630,7 +643,7 @@ public:
     auto clone() const -> BTreeMap
         requires rstd::Impled<K, rstd::clone::Clone> && rstd::Impled<V, rstd::clone::Clone>
     {
-        auto result = BTreeMap::make();
+        auto result = make_in(rstd::alloc::clone_allocator(allocator_));
         auto source = iter();
         for (auto item = source.next(); item.is_some(); item = source.next()) {
             result.insert(rstd::as<rstd::clone::Clone>(*item->template get<0>()).clone(),
@@ -650,16 +663,33 @@ public:
         length = usize();
     }
 
-    auto insert(K key, V value) -> Option<V> {
-        if (root.is_none()) root = Some(Box<TreeNode>::make(true));
+    auto try_insert(K key, V value) -> Result<Option<V>, rstd::alloc::AllocError> {
+        if (root.is_none()) {
+            auto first = Box<TreeNode, A>::try_make_in(
+                rstd::alloc::clone_allocator(allocator_), true);
+            if (first.is_err()) return Err(first.unwrap_err());
+            root = Some(first.unwrap_unchecked());
+        }
         if (root_node()->len == usize(CAPACITY)) {
-            auto old_root = rstd::move(*root.take());
-            auto new_root = Box<TreeNode>::make(false);
-            new_root->write_edge(usize(), rstd::move(old_root));
-            split_child(*new_root.get(), usize());
+            auto parent = Box<TreeNode, A>::try_make_in(
+                rstd::alloc::clone_allocator(allocator_), true);
+            if (parent.is_err()) return Err(parent.unwrap_err());
+            auto sibling = Box<TreeNode, A>::try_make_in(
+                rstd::alloc::clone_allocator(allocator_), root_node()->leaf);
+            if (sibling.is_err()) return Err(sibling.unwrap_err());
+            auto new_root = parent.unwrap_unchecked();
+            new_root->write_edge(usize(), rstd::move(*root.take()));
+            new_root->leaf = false;
+            split_child(*new_root.get(), usize(), sibling.unwrap_unchecked());
             root = Some(rstd::move(new_root));
         }
         return insert_non_full(*root_node(), rstd::move(key), rstd::move(value));
+    }
+
+    auto insert(K key, V value) -> Option<V> {
+        auto result = try_insert(rstd::move(key), rstd::move(value));
+        if (result.is_err()) rstd::panic { "BTreeMap allocation failed" };
+        return result.unwrap_unchecked();
     }
 
     template<typename Q>
@@ -794,25 +824,25 @@ public:
         return Some(rstd::move(entry));
     }
 
-    auto iter() const [[clang::lifetimebound]] -> BTreeMapIter<K, V> {
-        return { root_node(), length };
+    auto iter() const [[clang::lifetimebound]] -> BTreeMapIter<K, V, A> {
+        return { root_node(), length, rstd::alloc::clone_allocator(allocator_) };
     }
-    auto iter_mut() [[clang::lifetimebound]] -> BTreeMapIterMut<K, V> {
-        return { root_node(), length };
+    auto iter_mut() [[clang::lifetimebound]] -> BTreeMapIterMut<K, V, A> {
+        return { root_node(), length, rstd::alloc::clone_allocator(allocator_) };
     }
-    auto keys() const [[clang::lifetimebound]] -> BTreeMapKeys<K, V> {
-        return BTreeMapKeys<K, V>(iter());
+    auto keys() const [[clang::lifetimebound]] -> BTreeMapKeys<K, V, A> {
+        return BTreeMapKeys<K, V, A>(iter());
     }
-    auto values() const [[clang::lifetimebound]] -> BTreeMapValues<K, V> {
-        return BTreeMapValues<K, V>(iter());
+    auto values() const [[clang::lifetimebound]] -> BTreeMapValues<K, V, A> {
+        return BTreeMapValues<K, V, A>(iter());
     }
-    auto values_mut() [[clang::lifetimebound]] -> BTreeMapValuesMut<K, V> {
-        return BTreeMapValuesMut<K, V>(iter_mut());
+    auto values_mut() [[clang::lifetimebound]] -> BTreeMapValuesMut<K, V, A> {
+        return BTreeMapValuesMut<K, V, A>(iter_mut());
     }
 
-    using IntoIter = BTreeMapIntoIter<K, V>;
+    using IntoIter = BTreeMapIntoIter<K, V, A>;
     auto into_iter() && -> IntoIter {
-        auto entries = Vec<Entry>::with_capacity(length);
+        auto entries = Vec<Entry, A>::with_capacity_in(length, rstd::alloc::clone_allocator(allocator_));
         if (root.is_some()) drain_node(rstd::move(*root.take()), entries);
         length = usize();
         return IntoIter(rstd::move(entries));
@@ -824,10 +854,10 @@ public:
 namespace rstd
 {
 
-template<typename K, typename V>
+template<typename K, typename V, typename A>
     requires Impled<K, fmt::Debug> && Impled<V, fmt::Debug>
-struct Impl<fmt::Debug, ::alloc::collections::BTreeMap<K, V>>
-    : ImplBase<::alloc::collections::BTreeMap<K, V>> {
+struct Impl<fmt::Debug, ::alloc::collections::BTreeMap<K, V, A>>
+    : ImplBase<::alloc::collections::BTreeMap<K, V, A>> {
     auto fmt(fmt::Formatter& formatter) const -> bool {
         fmt::DebugMap output(formatter);
         auto          iter = this->self().iter();
@@ -837,7 +867,7 @@ struct Impl<fmt::Debug, ::alloc::collections::BTreeMap<K, V>>
     }
 };
 
-template<typename K, typename V>
+template<typename K, typename V, typename A>
     requires requires(const K& left_key,
                       const K& right_key,
                       const V& left_value,
@@ -845,11 +875,11 @@ template<typename K, typename V>
         left_key == right_key;
         left_value == right_value;
     }
-struct Impl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V>>,
-            ::alloc::collections::BTreeMap<K, V>>
-    : DefaultInImpl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V>>,
-                    ::alloc::collections::BTreeMap<K, V>> {
-    auto eq(const ::alloc::collections::BTreeMap<K, V>& other) const noexcept -> bool {
+struct Impl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V, A>>,
+            ::alloc::collections::BTreeMap<K, V, A>>
+    : DefaultInImpl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V, A>>,
+                    ::alloc::collections::BTreeMap<K, V, A>> {
+    auto eq(const ::alloc::collections::BTreeMap<K, V, A>& other) const noexcept -> bool {
         auto& self = this->self();
         if (self.len() != other.len()) return false;
 
@@ -866,52 +896,52 @@ struct Impl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V>>,
     }
 };
 
-template<typename K, typename V>
-struct Impl<iter::FromIterator<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V>>
-    : ImplBase<::alloc::collections::BTreeMap<K, V>> {
+template<typename K, typename V, typename A>
+struct Impl<iter::FromIterator<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V, A>>
+    : ImplBase<::alloc::collections::BTreeMap<K, V, A>> {
     template<typename It>
-    static auto from_iter(It iter) -> ::alloc::collections::BTreeMap<K, V> {
-        auto map = ::alloc::collections::BTreeMap<K, V>::make();
-        Impl<iter::Extend<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V>>::extend(
+    static auto from_iter(It iter) -> ::alloc::collections::BTreeMap<K, V, A> {
+        auto map = ::alloc::collections::BTreeMap<K, V, A>::make();
+        Impl<iter::Extend<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V, A>>::extend(
             map, rstd::move(iter));
         return map;
     }
 };
 
-template<typename K, typename V>
-struct Impl<iter::Extend<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V>>
-    : ImplBase<::alloc::collections::BTreeMap<K, V>> {
+template<typename K, typename V, typename A>
+struct Impl<iter::Extend<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V, A>>
+    : ImplBase<::alloc::collections::BTreeMap<K, V, A>> {
     template<iter::has_next It>
-    static void extend(::alloc::collections::BTreeMap<K, V>& map, It iterator) {
+    static void extend(::alloc::collections::BTreeMap<K, V, A>& map, It iterator) {
         for (auto item = iterator.next(); item.is_some(); item = iterator.next())
             extend_one(map, rstd::move(*item));
     }
 
-    static void extend_one(::alloc::collections::BTreeMap<K, V>& map, tuple<K, V>&& item) {
+    static void extend_one(::alloc::collections::BTreeMap<K, V, A>& map, tuple<K, V>&& item) {
         map.insert(rstd::move(item.template get<0>()), rstd::move(item.template get<1>()));
     }
 };
 
-template<typename K, typename V>
-struct Impl<iter::IntoIterator, ::alloc::collections::BTreeMap<K, V>>
-    : ImplBase<::alloc::collections::BTreeMap<K, V>> {
-    using IntoIter = ::alloc::collections::BTreeMapIntoIter<K, V>;
+template<typename K, typename V, typename A>
+struct Impl<iter::IntoIterator, ::alloc::collections::BTreeMap<K, V, A>>
+    : ImplBase<::alloc::collections::BTreeMap<K, V, A>> {
+    using IntoIter = ::alloc::collections::BTreeMapIntoIter<K, V, A>;
 
     auto into_iter() -> IntoIter { return rstd::move(this->self()).into_iter(); }
 };
 
-template<typename K, typename V>
-struct Impl<iter::IntoIterator, ref<::alloc::collections::BTreeMap<K, V>>>
-    : ImplBase<ref<::alloc::collections::BTreeMap<K, V>>> {
-    using IntoIter = ::alloc::collections::BTreeMapIter<K, V>;
+template<typename K, typename V, typename A>
+struct Impl<iter::IntoIterator, ref<::alloc::collections::BTreeMap<K, V, A>>>
+    : ImplBase<ref<::alloc::collections::BTreeMap<K, V, A>>> {
+    using IntoIter = ::alloc::collections::BTreeMapIter<K, V, A>;
 
     auto into_iter() -> IntoIter { return this->self().as_raw_ptr()->iter(); }
 };
 
-template<typename K, typename V>
-struct Impl<iter::IntoIterator, mut_ref<::alloc::collections::BTreeMap<K, V>>>
-    : ImplBase<mut_ref<::alloc::collections::BTreeMap<K, V>>> {
-    using IntoIter = ::alloc::collections::BTreeMapIterMut<K, V>;
+template<typename K, typename V, typename A>
+struct Impl<iter::IntoIterator, mut_ref<::alloc::collections::BTreeMap<K, V, A>>>
+    : ImplBase<mut_ref<::alloc::collections::BTreeMap<K, V, A>>> {
+    using IntoIter = ::alloc::collections::BTreeMapIterMut<K, V, A>;
 
     auto into_iter() -> IntoIter { return this->self().as_raw_ptr()->iter_mut(); }
 };
