@@ -14,6 +14,13 @@ auto map_key(u64 index) -> u64 {
     return index.wrapping_mul(u64(0x9e3779b97f4a7c15ULL));
 }
 
+enum class CollectionWork
+{
+    Find,
+    Build,
+    Churn
+};
+
 template<bool Set>
 struct RstdCollection {
     static constexpr bool tracked = ! Set;
@@ -40,6 +47,13 @@ struct RstdCollection {
             map.insert(key);
         else
             map.insert(key, index);
+    }
+    template<typename M>
+    static auto erase(M& map, u64 key) -> bool {
+        if constexpr (Set)
+            return map.remove(key);
+        else
+            return map.remove(key).is_some();
     }
     template<typename M>
     static auto get(const M& map, u64 key) -> Option<u64> {
@@ -84,6 +98,10 @@ struct CppstdCollection {
             map.emplace(key.to_primitive(), index.to_primitive());
     }
     template<typename M>
+    static auto erase(M& map, u64 key) -> bool {
+        return map.erase(key.to_primitive()) == 1;
+    }
+    template<typename M>
     static auto get(const M& map, u64 key) -> Option<u64> {
         auto found = map.find(key.to_primitive());
         if (found == map.end()) return None();
@@ -106,7 +124,7 @@ auto collection_input(usize count, A allocator) {
     return map;
 }
 
-template<typename Backend, bool Build, typename A>
+template<typename Backend, CollectionWork Work, typename A>
 struct CollectionSession {
     usize                                                                 count;
     rstd::uint64_t                                                        hit_percent;
@@ -114,6 +132,8 @@ struct CollectionSession {
     decltype(collection_input<Backend>(usize(), rstd::mtp::declval<A>())) map;
     Vec<u64, A>                                                           queries;
     u64                                                                   expected;
+    usize                                                                 active_offset {};
+    bool                                                                  churn_valid = true;
 
     CollectionSession(usize n, rstd::uint64_t hit, A alloc)
         : count(n),
@@ -121,9 +141,10 @@ struct CollectionSession {
           allocator(alloc),
           map(collection_input<Backend>(n, alloc)),
           queries(Vec<u64, A>::make_in(alloc)) {
-        if constexpr (! Build) {
+        if constexpr (Work == CollectionWork::Find) {
             for (usize i; i < count; ++i) {
-                auto present = (i.to_primitive() % 100) < hit_percent;
+                auto index   = i.to_primitive();
+                auto present = index * hit_percent / 100 != (index + 1) * hit_percent / 100;
                 queries.push(map_key(u64((present ? i : i + count).to_primitive())));
                 if (present) expected += Backend::value(u64(i.to_primitive()));
             }
@@ -138,28 +159,44 @@ struct CollectionSession {
         return sum;
     }
     auto check() -> Result<empty, String> {
-        if (Backend::size(map) != count) return Err("collection size differs"_Str);
+        if (! churn_valid || Backend::size(map) != count)
+            return Err("collection mutations differ"_Str);
+        auto inactive_offset = count - active_offset;
         for (usize i; i < count; ++i) {
-            auto value = Backend::get(map, map_key(u64(i.to_primitive())));
+            auto value = Backend::get(map, map_key(u64((active_offset + i).to_primitive())));
             if (value.is_none() || *value != Backend::value(u64(i.to_primitive())))
                 return Err("collection contents differ"_Str);
+            if (Backend::get(map, map_key(u64((inactive_offset + i).to_primitive()))).is_some())
+                return Err("absent key found"_Str);
         }
-        if (Backend::get(map, map_key(u64(count.to_primitive()))).is_some())
-            return Err("absent key found"_Str);
-        if constexpr (! Build)
+        if constexpr (Work == CollectionWork::Find)
             if (lookup() != expected) return Err("collection lookup precheck failed"_Str);
         return Ok(empty {});
     }
     auto work() const -> bench::RunConfig {
-        return { Build ? "entry"_Str : "query"_Str,
-                 f64(count.to_primitive()),
-                 u64(count.to_primitive()) };
+        auto unit = Work == CollectionWork::Find    ? "query"_str
+                    : Work == CollectionWork::Build ? "entry"_str
+                                                    : "replacement"_str;
+        return { String::make(unit), f64(count.to_primitive()), u64(count.to_primitive()) };
     }
     auto operation() {
-        if constexpr (Build)
+        if constexpr (Work == CollectionWork::Build) {
             return collection_input<Backend>(rstd::hint::black_box(count), allocator);
-        else
+        } else if constexpr (Work == CollectionWork::Churn) {
+            auto  next_offset = count - active_offset;
+            usize removed;
+            for (usize i; i < count; ++i) {
+                if (Backend::erase(map, map_key(u64((active_offset + i).to_primitive()))))
+                    ++removed;
+                Backend::insert(
+                    map, map_key(u64((next_offset + i).to_primitive())), u64(i.to_primitive()));
+            }
+            active_offset = next_offset;
+            churn_valid &= removed == count;
+            return removed;
+        } else {
             return lookup();
+        }
     }
     auto run(bench::Bench& engine, ref<str> name)
         -> Result<bench::BenchmarkResult, bench::BenchError> {
@@ -197,13 +234,13 @@ struct CollectionSession {
     auto finish() -> Result<empty, String> { return check(); }
 };
 
-template<typename Backend, bool Build>
+template<typename Backend, CollectionWork Work>
 struct CollectionFactory {
     usize          count;
     rstd::uint64_t hit_percent;
     template<typename A>
     auto make(A allocator) {
-        using Session = CollectionSession<Backend, Build, A>;
+        using Session = CollectionSession<Backend, Work, A>;
         return Result<Session, String>(Ok(Session(count, hit_percent, rstd::move(allocator))));
     }
     auto prepare() { return make(::alloc::Global {}); }
@@ -214,18 +251,22 @@ struct CollectionFactory {
     }
 };
 
-template<typename Backend, bool Build>
+template<typename Backend, CollectionWork Work>
 auto add_collection_case(bench::Suite& suite, usize count, rstd::uint64_t hit)
     -> Result<empty, String> {
-    auto name =
-        Build ? rstd::format("build-drop/{}", count) : rstd::format("find/{}/{}", count, hit);
+    auto name = Work == CollectionWork::Find    ? rstd::format("find/{}/{}", count, hit)
+                : Work == CollectionWork::Build ? rstd::format("build-drop/{}", count)
+                                                : rstd::format("churn/{}", count);
     if constexpr (Backend::cppstd) name.push_str("/cppstd"_str);
     auto descriptor =
         rstd_bench::make_descriptor(Backend::is_set ? "set"_str : "map"_str, name.as_str(), u64(3));
     descriptor.implementation = Backend::cppstd ? "cppstd"_Str : "rstd"_Str;
     descriptor.parameters.push(rstd_bench::parameter("n"_str, u64(count.to_primitive())));
-    if constexpr (! Build)
+    if constexpr (Work == CollectionWork::Find) {
         descriptor.parameters.push(rstd_bench::parameter("hit_percent"_str, u64(hit)));
+        descriptor.parameters.push(
+            rstd_bench::parameter("hits"_str, u64(count.to_primitive() * hit / 100)));
+    }
     descriptor.parameters.push(
         rstd_bench::parameter("hasher"_str, "rstd::RandomState/seed-123-456"_str));
     descriptor.parameters.push(
@@ -234,30 +275,32 @@ auto add_collection_case(bench::Suite& suite, usize count, rstd::uint64_t hit)
     descriptor.parameters.push(rstd_bench::parameter(
         "allocator"_str, Backend::cppstd ? "std::allocator"_str : "alloc::Global"_str));
     auto id = descriptor.id.clone();
-    rstd_try(suite.add(rstd::move(descriptor), CollectionFactory<Backend, Build> { count, hit }));
+    rstd_try(suite.add(rstd::move(descriptor), CollectionFactory<Backend, Work> { count, hit }));
     if constexpr (Backend::tracked)
         rstd_try(
-            suite.add_diagnostic(id.as_str(), CollectionFactory<Backend, Build> { count, hit }));
+            suite.add_diagnostic(id.as_str(), CollectionFactory<Backend, Work> { count, hit }));
     return Ok(empty {});
 }
 
-template<bool Set, bool Build>
+template<bool Set, CollectionWork Work>
 auto add_collection_pair(bench::Suite& suite, usize count, rstd::uint64_t hit)
     -> Result<empty, String> {
-    rstd_try((add_collection_case<RstdCollection<Set>, Build>(suite, count, hit)));
-    return add_collection_case<CppstdCollection<Set>, Build>(suite, count, hit);
+    rstd_try((add_collection_case<RstdCollection<Set>, Work>(suite, count, hit)));
+    return add_collection_case<CppstdCollection<Set>, Work>(suite, count, hit);
 }
 
 auto rstd_bench::add_collection_cases(bench::Suite& suite) -> Result<empty, String> {
-    const rstd::size_t   sizes[] { 100, 10000 };
+    const rstd::size_t   sizes[] { 7, 100, 10000 };
     const rstd::uint64_t percentages[] { 0, 50, 100 };
     for (auto size : sizes) {
         for (auto hit : percentages) {
-            rstd_try((add_collection_pair<false, false>(suite, usize(size), hit)));
-            rstd_try((add_collection_pair<true, false>(suite, usize(size), hit)));
+            rstd_try((add_collection_pair<false, CollectionWork::Find>(suite, usize(size), hit)));
+            rstd_try((add_collection_pair<true, CollectionWork::Find>(suite, usize(size), hit)));
         }
-        rstd_try((add_collection_pair<false, true>(suite, usize(size), 0)));
-        rstd_try((add_collection_pair<true, true>(suite, usize(size), 0)));
+        rstd_try((add_collection_pair<false, CollectionWork::Build>(suite, usize(size), 0)));
+        rstd_try((add_collection_pair<false, CollectionWork::Churn>(suite, usize(size), 0)));
+        rstd_try((add_collection_pair<true, CollectionWork::Build>(suite, usize(size), 0)));
+        rstd_try((add_collection_pair<true, CollectionWork::Churn>(suite, usize(size), 0)));
     }
     return Ok(empty {});
 }

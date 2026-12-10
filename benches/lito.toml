@@ -40,9 +40,23 @@ sources = [
 package = "rstd-std"
 sources = ["async_bench_tools.cppm"]
 
+[[bench]]
+module = "rstd_benches"
+name = "rstd_hash_table_bench"
+sources = [
+  "collections.cpp",
+  "support/mod.cppm",
+  "support/runner.cpp",
+  "support/hash_table_registry.cpp",
+  "main.cpp",
+]
+
 [profile.base]
 exceptions = false
 rtti = false
+
+[profile.hash-table]
+inherits = "release"
 
 [dependencies]
 rstd-cppstd = { path = ".." }

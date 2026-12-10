@@ -254,6 +254,18 @@ void capacity_failures() {
     capacity_failure([] {
         return rstd::collections::HashSet<u32>::try_with_capacity(usize(8));
     });
+    auto map = rstd::collections::HashMap<u32, u32>::with_capacity(usize(224));
+    for (u32 key(0); key < u32(16); ++key) map.insert(key, key + u32(1));
+    rstd_assert(map.remove(u32(0)) == Some(u32(1)));
+    auto map_capacity = map.capacity();
+    capacity_failure([&] {
+        return map.try_reserve(map_capacity);
+    });
+    rstd_assert(map.capacity() == map_capacity && map.len() == usize(15));
+    rstd_assert(! map.contains_key(u32(0)));
+    for (u32 key(1); key < u32(16); ++key) rstd_assert(**map.get(key) == key + u32(1));
+    rstd_assert(map.try_reserve(map_capacity).is_ok());
+    for (u32 key(1); key < u32(16); ++key) rstd_assert(**map.get(key) == key + u32(1));
     fail_next = true;
     rstd_assert(Bytes::try_make_in(::alloc::Global {}).is_err());
     rstd_assert(! fail_next);

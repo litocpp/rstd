@@ -21,6 +21,8 @@ inline void hash_allocation_failure(TryReserveError error) {
 template<typename T, typename A>
 class RawTable {
 public:
+    static constexpr rstd::size_t  GROUP = 16;
+    static constexpr usize         MIN_GROUPED_BUCKETS { 256 };
     static constexpr rstd::uint8_t EMPTY   = 128;
     static constexpr rstd::uint8_t DELETED = 254;
     byte*                          data_ {};
@@ -29,10 +31,15 @@ public:
     usize                          deleted_ {};
     RSTD_ATTR_NO_UNIQUE_ADDRESS A  allocator_;
 
+    static auto mirror_width(usize count) noexcept -> usize {
+        return count < MIN_GROUPED_BUCKETS ? usize() : usize(GROUP);
+    }
     static auto layout(usize count) -> Option<Layout> {
         auto values = Layout::array<T>(count);
         if (values.is_none()) return None();
-        auto size = values->size().checked_add(count);
+        auto controls = count.checked_add(mirror_width(count));
+        if (controls.is_none()) return None();
+        auto size = values->size().checked_add(*controls);
         if (size.is_none() || *size > usize(isize::MAX.to_primitive())) return None();
         return Layout::from_size_align(*size, values->align());
     }
@@ -54,12 +61,53 @@ public:
     static auto tag(u64 hash) noexcept -> rstd::uint8_t {
         return static_cast<rstd::uint8_t>(hash.to_primitive() >> 57);
     }
+    void set_control(usize index, rstd::uint8_t state) noexcept {
+        auto* bytes                 = control();
+        bytes[index.to_primitive()] = state;
+        // Mirror the first group so a load at the end can wrap around.
+        if (index < usize(GROUP) && buckets_ >= MIN_GROUPED_BUCKETS)
+            bytes[(buckets_ + index).to_primitive()] = state;
+    }
+
+    template<rstd::size_t Width>
+    struct Probe {
+        const rstd::size_t mask;
+        rstd::size_t       offset;
+        rstd::size_t       stride {};
+
+        Probe(usize buckets, u64 hash) noexcept
+            : mask(buckets.to_primitive() - 1),
+              offset(static_cast<rstd::size_t>(hash.to_primitive()) & mask) {}
+
+        auto slot(usize lane = usize()) const noexcept -> usize {
+            return usize((offset + lane.to_primitive()) & mask);
+        }
+
+        // Triangular strides visit each group once at power-of-two capacities.
+        void advance() noexcept {
+            stride += Width;
+            offset = (offset + stride) & mask;
+        }
+    };
+
+    using Group = rstd::simd::Simd<u8, GROUP>;
+
+    auto load_group(const Probe<GROUP>& probe) const noexcept -> Group {
+        return Group::load_unaligned(reinterpret_cast<const byte*>(control()) + probe.offset);
+    }
+
     auto vacant(u64 hash) const noexcept -> usize {
-        auto         mask   = buckets_.to_primitive() - 1;
-        auto         index  = static_cast<rstd::size_t>(hash.to_primitive()) & mask;
-        rstd::size_t stride = 0;
-        while (full(usize(index))) index = (index + ++stride) & mask;
-        return usize(index);
+        if (buckets_ < MIN_GROUPED_BUCKETS) {
+            Probe<1> probe(buckets_, hash);
+            while (full(probe.slot())) probe.advance();
+            return probe.slot();
+        }
+
+        const auto empty_or_deleted = Group::splat(u8(EMPTY));
+        for (Probe<GROUP> probe(buckets_, hash);; probe.advance()) {
+            auto lane = load_group(probe).simd_ge(empty_or_deleted).first_set();
+            if (lane.is_some()) return probe.slot(*lane);
+        }
     }
     void release() noexcept {
         if (! data_) return;
@@ -75,7 +123,7 @@ public:
         if (allocated.is_err()) return Err(TryReserveError::AllocError);
         data_    = allocated.unwrap_unchecked().template as_mut_ptr<byte>().as_raw_ptr();
         buckets_ = count;
-        for (usize i; i < count; ++i) control()[i.to_primitive()] = EMPTY;
+        __builtin_memset(control(), EMPTY, (count + mirror_width(count)).to_primitive());
         return Ok(empty {});
     }
     template<typename H>
@@ -173,20 +221,36 @@ public:
     auto value(usize index) const noexcept -> const T& {
         return *reinterpret_cast<const T*>(data_ + index.to_primitive() * sizeof(T));
     }
+    template<typename E>
+    auto find_scalar(u64 hash, E& equal) const -> Option<usize> {
+        const auto fingerprint = tag(hash);
+        for (Probe<1> probe(buckets_, hash);; probe.advance()) {
+            auto index = probe.slot();
+            auto state = control()[index.to_primitive()];
+            if (state == EMPTY) return None();
+            if (state == fingerprint && equal(value(index))) return Some(index);
+        }
+    }
+
     // Full semantic equality is required even when fingerprints collide.
     template<typename E>
     auto find(u64 hash, E&& equal) const -> Option<usize> {
         if (! data_) return None();
-        auto         mask   = buckets_.to_primitive() - 1;
-        auto         index  = static_cast<rstd::size_t>(hash.to_primitive()) & mask;
-        rstd::size_t stride = 0;
-        for (usize visited; visited < buckets_; ++visited) {
-            auto state = control()[index];
-            if (state == EMPTY) return None();
-            if (state == tag(hash) && equal(value(usize(index)))) return Some(usize(index));
-            index = (index + ++stride) & mask;
+        if (buckets_ < MIN_GROUPED_BUCKETS) return find_scalar(hash, equal);
+
+        using Mask             = rstd::simd::Mask<GROUP>;
+        const auto fingerprint = Group::splat(u8(tag(hash)));
+        const auto empty       = Group::splat(u8(EMPTY));
+        for (Probe<GROUP> probe(buckets_, hash);; probe.advance()) {
+            const auto group   = load_group(probe);
+            auto       matches = group.simd_eq(fingerprint);
+            while (auto lane = matches.first_set()) {
+                auto index = probe.slot(*lane);
+                if (equal(value(index))) return Some(index);
+                matches = matches & ~Mask::first_n(*lane + usize(1));
+            }
+            if (group.simd_eq(empty).any()) return None();
         }
-        return None();
     }
     template<typename H>
     auto try_reserve(usize additional, H&& hash) -> Result<empty, TryReserveError> {
@@ -213,7 +277,7 @@ public:
         rstd::construct_at(reinterpret_cast<T*>(data_ + index.to_primitive() * sizeof(T)),
                            rstd::move(value));
         if (state == DELETED) --deleted_;
-        control()[index.to_primitive()] = tag(hash);
+        set_control(index, tag(hash));
         ++items_;
         ++generation;
     }
@@ -226,16 +290,16 @@ public:
     void erase(usize index) noexcept {
         debug_assert(full(index));
         rstd::destroy_at(rstd::addressof(value(index)));
-        control()[index.to_primitive()] = DELETED;
+        set_control(index, DELETED);
         --items_;
         ++deleted_;
         ++generation;
     }
     void clear() noexcept {
-        for (usize i; i < buckets_; ++i) {
+        for (usize i; i < buckets_; ++i)
             if (full(i)) rstd::destroy_at(rstd::addressof(value(i)));
-            control()[i.to_primitive()] = EMPTY;
-        }
+        if (data_)
+            __builtin_memset(control(), EMPTY, (buckets_ + mirror_width(buckets_)).to_primitive());
         items_   = usize();
         deleted_ = usize();
         ++generation;

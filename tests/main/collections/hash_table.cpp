@@ -109,6 +109,47 @@ TEST(HashTable, BorrowedEntryPreparationDoesNotAllocateForAnExistingIdentity) {
     }
     EXPECT_EQ(tracker.snapshot().live_bytes, u64());
 }
+
+TEST(HashTable, CollidingProbesWrapAndSurviveReuseAndClear) {
+    const int capacities[] { 7, 14, 28, 224 };
+    for (auto capacity : capacities) {
+        auto size = capacity < 20 ? capacity - 2 : 20;
+        auto hash = [](u32) noexcept {
+            return u64(255);
+        };
+        HashTable<u32> table = HashTable<u32>::with_capacity(usize(capacity));
+        auto           find  = [&](u32 id) {
+            return table.find(hash(id), [=](u32 candidate) {
+                return candidate == id;
+            });
+        };
+        auto insert = [&](u32 id) {
+            auto entry = table.entry(
+                hash(id),
+                [=](u32 candidate) {
+                    return candidate == id;
+                },
+                hash);
+            ASSERT_TRUE(entry.is_Vacant());
+            rstd::move(entry.as_Vacant().value).insert(id);
+        };
+        for (int i = 0; i < size; ++i) insert(u32(i));
+        auto first = table.find_entry(hash(u32()), [](u32 candidate) {
+            return candidate == u32();
+        });
+        ASSERT_TRUE(first.is_some());
+        EXPECT_EQ(rstd::move(*first).remove(), u32());
+        EXPECT_TRUE(find(u32()).is_none());
+        for (int i = 1; i < size; ++i) ASSERT_TRUE(find(u32(i)).is_some());
+        insert(u32(size));
+        EXPECT_TRUE(find(u32(size)).is_some());
+        table.clear();
+        for (int i = 0; i <= size; ++i) EXPECT_TRUE(find(u32(i)).is_none());
+        insert(u32(99));
+        EXPECT_TRUE(find(u32(99)).is_some());
+    }
+}
+
 struct alignas(128) TableValue {
     static inline int live {};
     u32               id;
