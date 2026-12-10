@@ -62,7 +62,7 @@ auto edit_distance(ref<str> left, ref<str> right) -> usize {
         previous  = rstd::move(current);
         current   = rstd::move(swap);
     }
-    return previous[right.size()];
+    return usize(previous[right.size()]);
 }
 
 auto suggest_option(const CompiledCommand& schema, ref<OsStr> token) -> Option<String> {
@@ -418,12 +418,13 @@ auto rstd::argparse::Parser::run(Vec<OsString> argv, bool known, usize index_off
     GlobalMatches global_matches;
     auto          result = run_with_globals(rstd::move(argv), known, index_offset, global_matches);
     if (result.is_ok() && result->is_Parsed()) {
-        auto  globals = Arc<GlobalMatches>::make(rstd::move(global_matches));
-        auto* matches = rstd::addressof(result->as_Parsed().value.matches);
+        auto globals = Arc<GlobalMatches>::make(rstd::move(global_matches));
+        auto matches = Some<Matches&>(result->as_Parsed().value.matches);
         while (true) {
-            matches->global_matches_ = Some(globals.clone());
-            if (matches->subcommand_matches_.is_none()) break;
-            matches = rstd::addressof(**matches->subcommand_matches_);
+            auto& current           = *matches;
+            current.global_matches_ = Some(globals.clone());
+            if (current.subcommand_matches_.is_none()) break;
+            matches = Some<Matches&>(**current.subcommand_matches_);
         }
     }
     return result;
@@ -775,15 +776,15 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
         }
     }
 
-    auto relation_value = [&](usize slot) -> ref<MatchedArg> {
+    auto relation_is_present = [&](usize slot) -> bool {
         const auto& spec = schema_->args[slot];
         if (! spec.global) {
-            return ref<MatchedArg>::from_ref(matched[slot]);
+            return relation_present(matched[slot]);
         }
         for (const auto& global : global_matches.args) {
             if (global.schema->command_token == spec.owner_command &&
                 global.slot == spec.owner_slot) {
-                return ref<MatchedArg>::from_ref(global.matched);
+                return relation_present(global.matched);
             }
         }
         rstd::unreachable();
@@ -796,7 +797,7 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
         usize       second {};
         for (usize member_index {}; member_index < group.members.len(); ++member_index) {
             const usize member = group.members[member_index];
-            if (! relation_present(*relation_value(member))) continue;
+            if (! relation_is_present(member)) continue;
             if (present == usize())
                 first = member;
             else if (present == usize(1))
@@ -814,8 +815,7 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
 
     for (usize relation {}; relation < schema_->conflicts.len(); ++relation) {
         const auto& conflict = schema_->conflicts[relation];
-        if (relation_present(*relation_value(conflict.left)) &&
-            relation_present(*relation_value(conflict.right))) {
+        if (relation_is_present(conflict.left) && relation_is_present(conflict.right)) {
             return Err(ParseError::ArgumentConflict(schema_->args[conflict.left].id.clone(),
                                                     schema_->args[conflict.right].id.clone()));
         }
@@ -823,9 +823,9 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
 
     for (usize relation {}; relation < schema_->requirements.len(); ++relation) {
         const auto& requirement = schema_->requirements[relation];
-        if (! relation_present(*relation_value(requirement.source))) continue;
+        if (! relation_is_present(requirement.source)) continue;
         if (! requirement.target_is_group) {
-            if (! relation_present(*relation_value(requirement.target))) {
+            if (! relation_is_present(requirement.target)) {
                 return Err(ParseError::MissingRequiredArgument(
                     schema_->args[requirement.target].id.clone()));
             }
@@ -834,7 +834,7 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
         const auto& group   = schema_->groups[requirement.target];
         bool        present = false;
         for (usize member_index {}; member_index < group.members.len(); ++member_index) {
-            if (relation_present(*relation_value(group.members[member_index]))) {
+            if (relation_is_present(group.members[member_index])) {
                 present = true;
                 break;
             }

@@ -449,7 +449,7 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
     [[gnu::always_inline]]
     inline static constexpr auto* _ptr_wrapper(U&& self) noexcept {
         if constexpr (mtp::is_ref<T>) {
-            auto* ptr = *(self._ptr());
+            auto* ptr = self.rstd_enum_storage_.get(option_in_place<1>).value;
             if constexpr (mtp::is_const<mtp::rm_ref<U>>) {
                 using value_const_t = mtp::add_const<mtp::rm_ref<T>>;
                 return static_cast<value_const_t*>(ptr);
@@ -464,13 +464,19 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
     template<typename U>
     [[gnu::always_inline]]
     inline static constexpr auto&& _get(U&& self) noexcept {
-        auto* ptr = _ptr_wrapper(rstd::forward<U>(self));
-
-        using value_t = mtp::rm_ref<decltype(*ptr)>;
-        if constexpr (mtp::is_ref_lv<U>)
-            return static_cast<mtp::add_ref<value_t>>(*ptr);
-        else
-            return static_cast<mtp::add_ref_rv<value_t>>(*ptr);
+        if constexpr (mtp::is_ref<T>) {
+            auto* ptr     = _ptr_wrapper(self);
+            using value_t = mtp::rm_ref<decltype(*ptr)>;
+            // The caller has established Some, which stores a borrow of the original value.
+            [[unsafe]] {
+                if constexpr (mtp::is_ref_lv<U>)
+                    return static_cast<mtp::add_ref<value_t>>(*ptr);
+                else
+                    return static_cast<mtp::add_ref_rv<value_t>>(*ptr);
+            }
+        } else {
+            return rstd::forward<U>(self).rstd_enum_storage_.get(option_in_place<1>).value;
+        }
     }
 
     template<typename U>
