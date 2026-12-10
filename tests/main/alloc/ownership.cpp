@@ -299,6 +299,49 @@ TEST(AllocationOwnership, RcFallibleDynAndLastWeakKeepBackend) {
     EXPECT_EQ(state.invalid_releases, 0);
 }
 
+TEST(AllocationOwnership, RcConcreteValueUsesAdjustedBaseAndLastWeakKeepsAllocator) {
+    struct Prefix {
+        virtual ~Prefix() = default;
+    };
+    struct Base {
+        int value;
+    };
+    struct Concrete : Prefix, virtual Base {
+        int& drops;
+        Concrete(int& drops, Concrete*& object) : Base { 31 }, drops(drops) { object = this; }
+        ~Concrete() { ++drops; }
+    };
+
+    OwnershipState state;
+    int drops = 0;
+    Concrete* object = nullptr;
+    alloc::rc::Weak<Base> weak;
+    {
+        state.fail = true;
+        auto failed = rstd::rc::try_make_rc_as_in<Base, Concrete>(
+            OwnershipAllocator(state), drops, object);
+        EXPECT_TRUE(failed.is_err());
+        EXPECT_EQ(object, nullptr);
+        state.fail = false;
+        auto owner = rstd::rc::make_rc_as_in<Base, Concrete>(
+            OwnershipAllocator(state), drops, object);
+        ASSERT_NE(object, nullptr);
+        EXPECT_NE(static_cast<void*>(owner.get()), static_cast<void*>(object));
+        EXPECT_EQ(owner.get(), static_cast<Base*>(object));
+        EXPECT_EQ(owner->value, 31);
+        weak = owner.downgrade();
+        EXPECT_EQ(weak.upgrade()->get(), owner.get());
+        EXPECT_EQ(state.allocations, 1);
+    }
+    EXPECT_EQ(drops, 1);
+    EXPECT_TRUE(weak.expired());
+    EXPECT_GT(state.live, usize());
+    weak = {};
+    EXPECT_EQ(state.handles, 0);
+    EXPECT_EQ(state.live, usize());
+    EXPECT_EQ(state.invalid_releases, 0);
+}
+
 TEST(AllocationOwnership, ArcRawAndLastWeakReleaseOnAnotherThread) {
     OwnershipState state;
     int            drops = 0;

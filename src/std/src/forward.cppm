@@ -41,6 +41,8 @@ using rstd_alloc::rc::allocate_make_rc;
 using rstd_alloc::rc::make_rc;
 using rstd_alloc::rc::make_rc_in;
 using rstd_alloc::rc::try_make_rc_in;
+using rstd_alloc::rc::make_rc_as_in;
+using rstd_alloc::rc::try_make_rc_as_in;
 using rstd_alloc::rc::RcRaw;
 using rstd_alloc::rc::StoragePolicy;
 using rstd_alloc::rc::Weak;
