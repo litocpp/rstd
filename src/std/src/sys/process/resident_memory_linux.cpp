@@ -10,8 +10,8 @@ namespace rstd::process
 {
 namespace {
 
-auto parse_status_rss(slice<u8> status) -> io::Result<ResidentMemory> {
-    Option<u64> total, anonymous, file, shared_memory;
+auto parse_status_memory(slice<u8> status) -> io::Result<ResidentMemory> {
+    Option<u64> total, anonymous, file, shared_memory, anonymous_swap;
     usize       start {};
     for (usize end {}; end <= status.len(); ++end) {
         if (end != status.len() && status[end] != u8('\n')) continue;
@@ -35,24 +35,28 @@ auto parse_status_rss(slice<u8> status) -> io::Result<ResidentMemory> {
             file = bytes;
         else if (key == "RssShmem"_str)
             shared_memory = bytes;
+        else if (key == "VmSwap"_str)
+            anonymous_swap = bytes;
         else
             continue;
 
-        if (total && anonymous && file && shared_memory) {
-            return Ok(ResidentMemory { *total, Some(ResidentMemoryBreakdown::Linux(
-                                                  *anonymous, *file, *shared_memory)) });
-        }
+        if (total && anonymous && file && shared_memory && anonymous_swap) break;
     }
-    if (total) return Ok(ResidentMemory { *total, None() });
-    return Err(io::Error::make_const(io::ErrorKind { io::ErrorKind::InvalidData },
-                                    "VmRSS missing or invalid in /proc/self/status"));
+    if (! total)
+        return Err(io::Error::make_const(io::ErrorKind { io::ErrorKind::InvalidData },
+                                         "VmRSS missing or invalid in /proc/self/status"));
+    ResidentMemory snapshot { .total_bytes = *total, .anonymous_swap_bytes = anonymous_swap };
+    if (anonymous && file && shared_memory)
+        snapshot.breakdown =
+            Some(ResidentMemoryBreakdown::Linux(*anonymous, *file, *shared_memory));
+    return Ok(rstd::move(snapshot));
 }
 
 } // namespace
 
 auto resident_memory() -> io::Result<ResidentMemory> {
     auto status = rstd_try(fs::read(ref<path::Path>("/proc/self/status"_str)));
-    return parse_status_rss(status.as_slice());
+    return parse_status_memory(status.as_slice());
 }
 
 } // namespace rstd::process

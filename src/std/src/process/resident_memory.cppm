@@ -18,9 +18,11 @@ class ResidentMemoryBreakdown {
 struct ResidentMemory {
     u64                             total_bytes;
     Option<ResidentMemoryBreakdown> breakdown;
+    /// Private anonymous bytes backed by swap, when available.
+    Option<u64> anonymous_swap_bytes {};
 };
 
-/// Reads the current process's resident memory counters in bytes.
+/// Reads the current process's resident memory and available swap counters in bytes.
 /// A platform may provide a total without the corresponding breakdown.
 auto resident_memory() -> io::Result<ResidentMemory>;
 
