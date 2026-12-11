@@ -520,6 +520,24 @@ TEST(IntBits, CountsRotatesPowersAndByteOrder) {
 template<typename T>
 concept HasBitWidth = requires(T value) { num::bit_width(value); };
 
+static_assert(u8().leading_zeros() == 8_u32);
+static_assert(u16().trailing_zeros() == 16_u32);
+static_assert(i8::MIN.leading_zeros() == 0_u32);
+static_assert(i8::MIN.trailing_zeros() == 7_u32);
+static_assert(u128().leading_zeros() == 128_u32);
+static_assert(u128().trailing_zeros() == 128_u32);
+
+TEST(IntBits, ZeroCountsUseTheValueWidth) {
+    const auto narrow = u8(0b00010000);
+    EXPECT_EQ(narrow.leading_zeros(), 3_u32);
+    EXPECT_EQ(narrow.trailing_zeros(), 4_u32);
+    for (u32 bit; bit < 128_u32; ++bit) {
+        const auto single = 1_u128 << u64(bit.to_primitive());
+        EXPECT_EQ(single.leading_zeros(), 127_u32 - bit);
+        EXPECT_EQ(single.trailing_zeros(), bit);
+    }
+}
+
 static_assert(! HasBitWidth<i32>);
 static_assert(! HasBitWidth<unsigned>);
 static_assert(mtp::same_as<decltype(num::bit_width(0_u8)), u32>);

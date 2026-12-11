@@ -157,13 +157,7 @@ constexpr auto Integer<Derived, Primitive, Tag>::count_zeros() const noexcept ->
 
 template<typename Derived, typename Primitive, typename Tag>
 constexpr auto Integer<Derived, Primitive, Tag>::leading_zeros() const noexcept -> U32 {
-    const auto     bits  = to_unsigned_bits(value_);
-    rstd::uint32_t count = 0;
-    for (rstd::uint32_t bit = BIT_WIDTH; bit != 0; --bit) {
-        if ((bits & (unsigned_primitive_t<Primitive>(1) << (bit - 1))) != 0) break;
-        ++count;
-    }
-    return U32(count);
+    return U32(__builtin_clzg(to_unsigned_bits(value_), static_cast<int>(BIT_WIDTH)));
 }
 
 template<typename Derived, typename Primitive, typename Tag>
@@ -173,12 +167,7 @@ constexpr auto Integer<Derived, Primitive, Tag>::leading_ones() const noexcept -
 
 template<typename Derived, typename Primitive, typename Tag>
 constexpr auto Integer<Derived, Primitive, Tag>::trailing_zeros() const noexcept -> U32 {
-    const auto     bits  = to_unsigned_bits(value_);
-    rstd::uint32_t count = 0;
-    for (; count != BIT_WIDTH; ++count) {
-        if ((bits & (unsigned_primitive_t<Primitive>(1) << count)) != 0) break;
-    }
-    return U32(count);
+    return U32(__builtin_ctzg(to_unsigned_bits(value_), static_cast<int>(BIT_WIDTH)));
 }
 
 template<typename Derived, typename Primitive, typename Tag>
