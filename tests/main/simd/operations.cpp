@@ -299,3 +299,51 @@ TEST(Simd, BitRepresentation) {
     ASSERT_TRUE((bits.is_sign_negative().all()));
     ASSERT_TRUE((bits.to_bits() == Simd<u32, 4>::splat(u32(0x80000000))));
 }
+
+template<typename T>
+void check_mul_high() {
+    const array<T, 8> a { T::MIN, T::MAX, T(0), T(1), T(32767), T(12345), T::MIN, T::MAX };
+    const array<T, 8> b { T::MIN, T::MAX, T::MAX, T::MIN, T(32767), T::MAX, T::MAX, T::MIN };
+    const auto        high = Simd<T, 8>::from_array(a).mul_high(Simd<T, 8>::from_array(b));
+    for (usize i {}; i < usize(8); ++i) {
+        const auto product  = as_cast<i64>(a[i]) * as_cast<i64>(b[i]);
+        const auto expected = as_cast<T>(product.wrapping_shr(u64(16)));
+        ASSERT_TRUE(high[i] == expected);
+        ASSERT_TRUE(
+            (Simd<T, 1>::splat(a[i]).mul_high(Simd<T, 1>::splat(b[i]))[usize()] == expected));
+    }
+}
+
+TEST(Simd, MulHigh16) {
+    check_mul_high<i16>();
+    check_mul_high<u16>();
+}
+
+TEST(Simd, WideningMulPairwiseAdd) {
+    const array<i16, 8> a {
+        i16::MIN, i16::MIN, i16(5), i16(-8), i16(-13), i16(2), i16(1), i16(30)
+    };
+    const array<i16, 8> b { i16::MIN, i16::MIN, i16(3), i16(4), i16(5), i16(-6), i16(7), i16(-10) };
+    const auto          products =
+        Simd<i16, 8>::from_array(a).widening_mul_pairwise_add(Simd<i16, 8>::from_array(b));
+    const array<i32, 4> expected { i32::MIN, i32(-17), i32(-77), i32(-293) };
+    ASSERT_TRUE(products.to_array() == expected);
+}
+
+TEST(Simd, IntegerSaturatingCast) {
+    const auto signed_words = Simd<i16, 8>::from_array(
+        { i16::MIN, i16(-1), i16(0), i16(127), i16(128), i16(255), i16(256), i16::MAX });
+    const array<u8, 8> bytes { u8(0), u8(0), u8(0), u8(127), u8(128), u8(255), u8(255), u8(255) };
+    ASSERT_TRUE(signed_words.saturating_cast<u8>().to_array() == bytes);
+
+    const auto signed_dwords =
+        Simd<i32, 4>::from_array({ i32::MIN, i32(-32769), i32(32768), i32::MAX });
+    const array<i16, 4> words { i16::MIN, i16::MIN, i16::MAX, i16::MAX };
+    ASSERT_TRUE(signed_dwords.saturating_cast<i16>().to_array() == words);
+
+    const auto unsigned_words = Simd<u16, 4>::from_array({ u16(0), u16(1), u16(32768), u16::MAX });
+    const array<i16, 4> clamped { i16(0), i16(1), i16::MAX, i16::MAX };
+    ASSERT_TRUE(unsigned_words.saturating_cast<i16>().to_array() == clamped);
+    ASSERT_TRUE(unsigned_words.saturating_cast<i32>() == unsigned_words.cast<i32>());
+    ASSERT_TRUE(signed_words.saturating_cast<u32>()[usize()] == u32());
+}

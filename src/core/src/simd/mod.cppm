@@ -398,6 +398,36 @@ public:
         return Simd(__builtin_elementwise_abs(values_));
     }
 
+    /// Returns the high half of each widened 16-bit product.
+    [[gnu::always_inline]]
+    auto mul_high(Simd rhs) const noexcept -> Simd
+        requires(mtp::same_as<T, i16> || mtp::same_as<T, u16>)
+    {
+        using WideElement = mtp::cond<T::IS_SIGNED, int32_t, uint32_t>;
+        using Wide        = WideElement __attribute__((ext_vector_type(N)));
+        const auto a      = __builtin_convertvector(values_, Wide);
+        const auto b      = __builtin_convertvector(rhs.values_, Wide);
+        return Simd(__builtin_convertvector((a * b) >> Wide(16), Raw));
+    }
+
+    /// Adds adjacent widened signed products in lane order, wrapping the sum to 32 bits.
+    [[gnu::always_inline]]
+    auto widening_mul_pairwise_add(Simd rhs) const noexcept
+        requires(mtp::same_as<T, i16> && N > 1)
+    {
+        using Wide          = int32_t __attribute__((ext_vector_type(N)));
+        using WideBits      = uint32_t __attribute__((ext_vector_type(N)));
+        using Result        = Simd<i32, N / 2>;
+        const auto a        = __builtin_convertvector(values_, Wide);
+        const auto b        = __builtin_convertvector(rhs.values_, Wide);
+        const auto products = __builtin_bit_cast(WideBits, a * b);
+        return [&]<size_t... I>(mtp::index_sequence<I...>) {
+            const auto even = __builtin_shufflevector(products, products, (2 * I)...);
+            const auto odd  = __builtin_shufflevector(products, products, (2 * I + 1)...);
+            return Result(__builtin_bit_cast(typename Result::Raw, even + odd));
+        }(mtp::make_index_sequence<N / 2> {});
+    }
+
     auto saturating_add(Simd rhs) const noexcept -> Simd
         requires IntegerElement<T>
     {
@@ -447,6 +477,27 @@ public:
         for (size_t i = 0; i < N; ++i)
             result.values_[i] = rstd::as_cast<U>(T(values_[i])).to_primitive();
         return result;
+    }
+
+    /// Clamps each integer lane to the destination type's range before converting.
+    template<IntegerElement U>
+    [[gnu::always_inline]]
+    auto saturating_cast() const noexcept -> Simd<U, N>
+        requires IntegerElement<T>
+    {
+        using To     = typename U::primitive_type;
+        using Result = Simd<U, N>;
+        auto clamped = values_;
+        if constexpr (T::IS_SIGNED && ! U::IS_SIGNED) {
+            clamped = __builtin_elementwise_max(clamped, Raw(0));
+        } else if constexpr (T::IS_SIGNED && sizeof(To) < sizeof(Primitive)) {
+            clamped = __builtin_elementwise_max(clamped, Raw(Primitive(U::MIN.to_primitive())));
+        }
+        if constexpr (sizeof(To) < sizeof(Primitive) ||
+                      (sizeof(To) == sizeof(Primitive) && ! T::IS_SIGNED && U::IS_SIGNED)) {
+            clamped = __builtin_elementwise_min(clamped, Raw(Primitive(U::MAX.to_primitive())));
+        }
+        return Result(__builtin_convertvector(clamped, typename Result::Raw));
     }
 
     template<Element U>
