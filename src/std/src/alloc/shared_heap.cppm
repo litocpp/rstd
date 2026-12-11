@@ -31,11 +31,11 @@ public:
           pages_(options,
                  ::alloc::allocator_ref(upstream_),
                  ::alloc::allocator_ref(::alloc::GLOBAL),
-                 PageAllocatorRelease {
-                     .context = &upstream_,
-                     .try_release = try_release,
-                     .try_discard = VirtualMemoryAllocator::supports_discard() ? try_discard : nullptr
-                 }) {}
+                 PageAllocatorRelease { .context     = &upstream_,
+                                        .try_release = try_release,
+                                        .try_discard = VirtualMemoryAllocator::supports_discard()
+                                                           ? try_discard
+                                                           : nullptr }) {}
 
     auto page_size() const noexcept -> usize { return upstream_.page_size(); }
 

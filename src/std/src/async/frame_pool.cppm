@@ -68,10 +68,10 @@ class FrameAllocatorState {
 public:
     VirtualMemoryAllocator            upstream;
     Option<SharedHeap::SpanAllocator> shared_upstream;
-    PoolAllocator                    pool;
-    FrameAllocationStatistics        records;
+    PoolAllocator                     pool;
+    FrameAllocationStatistics         records;
     array<FrameSizeStatistics, 65>    classes {};
-    usize                            control_bytes;
+    usize                             control_bytes;
 
     FrameAllocatorState(FrameAllocatorOptions             options,
                         usize                             control_bytes,

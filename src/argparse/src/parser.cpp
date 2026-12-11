@@ -846,10 +846,10 @@ auto rstd::argparse::Parser::run_impl(Vec<OsString>  argv,
         return Err(ParseError::MissingSubcommand(schema_->name.clone()));
     }
 
-    auto matches            = Matches { schema_.clone(),
-                                        rstd::move(matched),
-                                        rstd::move(subcommand_name),
-                                        rstd::move(subcommand_matches) };
+    auto matches = Matches { schema_.clone(),
+                             rstd::move(matched),
+                             rstd::move(subcommand_name),
+                             rstd::move(subcommand_matches) };
     return Ok(RunOutcome::Parsed(ParseRun { rstd::move(matches), rstd::move(unknown) }));
 }
 

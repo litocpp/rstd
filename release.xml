@@ -1,3 +1,24 @@
+<release version="0.1.18" date="2026-12-11">
+  <description>
+    <ul>
+      <li>Add PageAllocator and SharedHeap for page-backed allocation.</li>
+      <li>Add optional thread caches to SharedPoolAllocator.</li>
+      <li>Expose slab occupancy in allocator snapshots and release unused storage with SharedHeap::purge.</li>
+      <li>Extend allocator support in BTreeMap, Hive, Rc, and Arc. Derive Vec allocation layouts from capacity.</li>
+      <li>Add SmallVec, SmallString, and LruMap.</li>
+      <li>Add SIMD group probing to RawTable.</li>
+      <li>Add slice range indexing, including open-ended and full ranges.</li>
+      <li>Add bounded read-to-end and prefix peeking. Implement ReadAt for Cursor.</li>
+      <li>Add UnixStream::recv_into and File::into_owned_fd.</li>
+      <li>Add process::resident_memory and report Linux swap usage.</li>
+      <li>Enable safety checks in the base profile.</li>
+      <li>Enforce exclusive Arc mutation and check borrows retained by async tasks.</li>
+      <li>Fix cancellation after moving a semaphore acquisition.</li>
+      <li>Fix value access in Option and the command-line Parser.</li>
+      <li>Move serde derive support into rstd-macro.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.17" date="2026-12-01">
   <description>
     <ul>

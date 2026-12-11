@@ -15,8 +15,8 @@ inline constexpr rstd::size_t EDGE_COUNT = 2 * B;
 
 template<typename K, typename V, typename A = ::alloc::Global>
 class Node {
-    rstd::array<MaybeUninit<K>, CAPACITY>           keys;
-    rstd::array<MaybeUninit<V>, CAPACITY>           values;
+    rstd::array<MaybeUninit<K>, CAPACITY>              keys;
+    rstd::array<MaybeUninit<V>, CAPACITY>              values;
     rstd::array<MaybeUninit<Box<Node, A>>, EDGE_COUNT> edges;
 
 public:

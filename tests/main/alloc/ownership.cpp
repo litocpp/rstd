@@ -308,23 +308,23 @@ TEST(AllocationOwnership, RcConcreteValueUsesAdjustedBaseAndLastWeakKeepsAllocat
     };
     struct Concrete : Prefix, virtual Base {
         int& drops;
-        Concrete(int& drops, Concrete*& object) : Base { 31 }, drops(drops) { object = this; }
+        Concrete(int& drops, Concrete*& object): Base { 31 }, drops(drops) { object = this; }
         ~Concrete() { ++drops; }
     };
 
-    OwnershipState state;
-    int drops = 0;
-    Concrete* object = nullptr;
+    OwnershipState        state;
+    int                   drops  = 0;
+    Concrete*             object = nullptr;
     alloc::rc::Weak<Base> weak;
     {
         state.fail = true;
-        auto failed = rstd::rc::try_make_rc_as_in<Base, Concrete>(
-            OwnershipAllocator(state), drops, object);
+        auto failed =
+            rstd::rc::try_make_rc_as_in<Base, Concrete>(OwnershipAllocator(state), drops, object);
         EXPECT_TRUE(failed.is_err());
         EXPECT_EQ(object, nullptr);
         state.fail = false;
-        auto owner = rstd::rc::make_rc_as_in<Base, Concrete>(
-            OwnershipAllocator(state), drops, object);
+        auto owner =
+            rstd::rc::make_rc_as_in<Base, Concrete>(OwnershipAllocator(state), drops, object);
         ASSERT_NE(object, nullptr);
         EXPECT_NE(static_cast<void*>(owner.get()), static_cast<void*>(object));
         EXPECT_EQ(owner.get(), static_cast<Base*>(object));

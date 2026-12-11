@@ -20,7 +20,7 @@ using rstd::alloc::ThreadCacheOptions;
 namespace
 {
 struct TestAllocator {
-    bool  fail {};
+    bool          fail {};
     mutable usize allocations {};
     mutable usize releases {};
 };
@@ -46,20 +46,20 @@ struct rstd::Impl<Allocator, TestAllocator> : rstd::DefaultInImpl<Allocator, Tes
 };
 
 TEST(SharedHeap, ReusesReturnedSpansAcrossPoolsAndReleasesIdleMappings) {
-    auto heap = SharedHeap::try_make().unwrap();
-    PoolOptions small_options { .retained_bytes = usize(),
+    auto        heap = SharedHeap::try_make().unwrap();
+    PoolOptions small_options { .retained_bytes         = usize(),
                                 .target_blocks_per_slab = usize(8),
-                                .min_slab_bytes = heap.page_size(),
-                                .slab_granularity = heap.page_size() };
-    auto large_options = small_options;
+                                .min_slab_bytes         = heap.page_size(),
+                                .slab_granularity       = heap.page_size() };
+    auto        large_options    = small_options;
     large_options.min_slab_bytes = heap.page_size() * usize(2);
-    auto small = heap.try_make_pool(small_options).unwrap();
-    auto large = heap.try_make_pool(large_options).unwrap();
+    auto small                   = heap.try_make_pool(small_options).unwrap();
+    auto large                   = heap.try_make_pool(large_options).unwrap();
 
-    auto input = layout(usize(32));
-    auto other = layout(usize(321));
-    auto first = small.allocate(input).unwrap();
-    auto spans = heap.allocator();
+    auto input  = layout(usize(32));
+    auto other  = layout(usize(321));
+    auto first  = small.allocate(input).unwrap();
+    auto spans  = heap.allocator();
     auto anchor = rstd::as<Allocator>(spans).allocate(layout(heap.page_size())).unwrap();
     EXPECT_EQ(heap.statistics().mappings, usize(1));
     small.deallocate(first.pointer, input);
@@ -78,21 +78,21 @@ TEST(SharedHeap, ReusesReturnedSpansAcrossPoolsAndReleasesIdleMappings) {
 }
 
 TEST(SharedHeap, PreservesLayoutForZeroResizeAndOveralignedAllocations) {
-    auto heap = SharedHeap::try_make().unwrap();
-    auto spans = heap.allocator();
-    auto zero = layout(usize(), heap.page_size());
+    auto heap             = SharedHeap::try_make().unwrap();
+    auto spans            = heap.allocator();
+    auto zero             = layout(usize(), heap.page_size());
     auto empty_allocation = rstd::as<Allocator>(spans).allocate(zero).unwrap();
     EXPECT_EQ(empty_allocation.pointer, zero.dangling());
     EXPECT_EQ(heap.statistics().mappings, usize());
-    auto input = layout(usize(67), heap.page_size() * usize(8));
-    auto original = rstd::as<Allocator>(spans).allocate_zeroed(input).unwrap();
-    auto* bytes = static_cast<unsigned char*>(original.pointer);
+    auto  input    = layout(usize(67), heap.page_size() * usize(8));
+    auto  original = rstd::as<Allocator>(spans).allocate_zeroed(input).unwrap();
+    auto* bytes    = static_cast<unsigned char*>(original.pointer);
     EXPECT_EQ(reinterpret_cast<rstd::size_t>(bytes) % input.align().to_primitive(), 0u);
     EXPECT_EQ(bytes[0], 0u);
     EXPECT_EQ(bytes[66], 0u);
-    bytes[0] = 42;
+    bytes[0]    = 42;
     auto target = layout(usize(96), input.align());
-    auto grown = rstd::as<Allocator>(spans).grow_zeroed(original.pointer, input, target).unwrap();
+    auto grown  = rstd::as<Allocator>(spans).grow_zeroed(original.pointer, input, target).unwrap();
     EXPECT_EQ(grown.pointer, original.pointer);
     bytes = static_cast<unsigned char*>(grown.pointer);
     EXPECT_EQ(bytes[0], 42u);
@@ -106,10 +106,11 @@ TEST(SharedHeap, PreservesLayoutForZeroResizeAndOveralignedAllocations) {
 TEST(SharedHeap, FailedMappingAndResizePreserveIndicesAndOriginalAllocation) {
     TestAllocator upstream {};
     TestAllocator metadata {};
-    PageAllocator pages(PageAllocatorOptions {}, ::alloc::allocator_ref(upstream),
+    PageAllocator pages(PageAllocatorOptions {},
+                        ::alloc::allocator_ref(upstream),
                         ::alloc::allocator_ref(metadata));
-    auto source = layout(usize(100));
-    auto target = layout(usize(512 * 1024));
+    auto          source = layout(usize(100));
+    auto          target = layout(usize(512 * 1024));
     EXPECT_EQ(pages.statistics().mapped_bytes, usize());
     metadata.fail = true;
     EXPECT_TRUE(pages.allocate(source).is_err());
@@ -118,11 +119,11 @@ TEST(SharedHeap, FailedMappingAndResizePreserveIndicesAndOriginalAllocation) {
     upstream.fail = true;
     EXPECT_TRUE(pages.allocate(source).is_err());
     EXPECT_EQ(pages.statistics().mapped_bytes, usize());
-    upstream.fail = false;
-    auto first = pages.allocate(source).unwrap();
+    upstream.fail                                 = false;
+    auto first                                    = pages.allocate(source).unwrap();
     static_cast<unsigned char*>(first.pointer)[0] = 19;
-    auto before = pages.statistics();
-    upstream.fail = true;
+    auto before                                   = pages.statistics();
+    upstream.fail                                 = true;
     auto grown = rstd::as<Allocator>(pages).grow(first.pointer, source, target);
     EXPECT_TRUE(grown.is_err());
     EXPECT_EQ(static_cast<unsigned char*>(first.pointer)[0], 19u);
@@ -134,20 +135,23 @@ TEST(SharedHeap, FailedMappingAndResizePreserveIndicesAndOriginalAllocation) {
 }
 
 TEST(SharedHeap, FailedUnmapRetainsMappingUntilRetry) {
-    TestAllocator upstream {};
-    bool fail = true;
+    TestAllocator        upstream {};
+    bool                 fail = true;
     PageAllocatorRelease release {
         .context = &fail,
-        .try_release = +[](void* context, void* pointer, Layout value) noexcept {
-            if (*static_cast<bool*>(context)) return false;
-            rstd::as<Allocator>(::alloc::GLOBAL).deallocate(pointer, value);
-            return true;
-        }
+        .try_release =
+            +[](void* context, void* pointer, Layout value) noexcept {
+                if (*static_cast<bool*>(context)) return false;
+                rstd::as<Allocator>(::alloc::GLOBAL).deallocate(pointer, value);
+                return true;
+            }
     };
-    PageAllocator pages(PageAllocatorOptions {}, ::alloc::allocator_ref(upstream),
-                        ::alloc::allocator_ref(::alloc::GLOBAL), release);
-    auto input = layout(usize(65));
-    auto object = pages.allocate(input).unwrap();
+    PageAllocator pages(PageAllocatorOptions {},
+                        ::alloc::allocator_ref(upstream),
+                        ::alloc::allocator_ref(::alloc::GLOBAL),
+                        release);
+    auto          input  = layout(usize(65));
+    auto          object = pages.allocate(input).unwrap();
     pages.deallocate(object.pointer, input);
     auto before = pages.statistics();
     auto failed = pages.trim();
@@ -160,24 +164,25 @@ TEST(SharedHeap, FailedUnmapRetainsMappingUntilRetry) {
 }
 
 TEST(SharedHeap, CacheIsOptionalAndDrainsOnThreadExit) {
-    for (auto capacity : {usize(), usize(16 * 1024)}) {
-        auto heap = SharedHeap::try_make().unwrap();
-        auto pool = heap.try_make_pool(PoolOptions { .retained_bytes = usize(),
-                                                     .target_blocks_per_slab = usize(16),
-                                                     .min_slab_bytes = heap.page_size(),
-                                                     .slab_granularity = heap.page_size() },
-                                       ThreadCacheOptions { .capacity_bytes = capacity }).unwrap();
-        auto input = layout(usize(64));
+    for (auto capacity : { usize(), usize(16 * 1024) }) {
+        auto heap      = SharedHeap::try_make().unwrap();
+        auto pool      = heap.try_make_pool(PoolOptions { .retained_bytes         = usize(),
+                                                          .target_blocks_per_slab = usize(16),
+                                                          .min_slab_bytes         = heap.page_size(),
+                                                          .slab_granularity       = heap.page_size() },
+                                            ThreadCacheOptions { .capacity_bytes = capacity })
+                             .unwrap();
+        auto input     = layout(usize(64));
         auto from_main = pool.allocate(input).unwrap();
         pool.flush_thread_cache();
-        auto worker = rstd::thread::spawn([pool = pool.clone(), input, from_main]() mutable {
-            auto first = pool.allocate(input).unwrap();
-            pool.deallocate(from_main.pointer, input);
-            pool.deallocate(first.pointer, input);
-            auto reused = pool.allocate(input).unwrap();
-            pool.deallocate(reused.pointer, input);
-            return pool.statistics().cached_block_bytes;
-        }).unwrap();
+        auto worker      = rstd::thread::spawn([pool = pool.clone(), input, from_main]() mutable {
+                          auto first = pool.allocate(input).unwrap();
+                          pool.deallocate(from_main.pointer, input);
+                          pool.deallocate(first.pointer, input);
+                          auto reused = pool.allocate(input).unwrap();
+                          pool.deallocate(reused.pointer, input);
+                          return pool.statistics().cached_block_bytes;
+                           }).unwrap();
         auto before_exit = rstd::move(worker).join().unwrap();
         EXPECT_EQ(before_exit != usize(), capacity != usize());
         EXPECT_LE(before_exit, capacity);
@@ -190,15 +195,16 @@ TEST(SharedHeap, CacheIsOptionalAndDrainsOnThreadExit) {
 }
 
 TEST(SharedHeap, PreferFullerSlabsKeepsTheSparseSlabAvailableForRelease) {
-    auto heap = SharedHeap::try_make().unwrap();
-    PoolOptions options { .slab_bytes = usize(1024), .retained_bytes = usize(),
-                          .size_classes = rstd::alloc::PoolSizeClasses::Fine,
-                          .slab_selection = rstd::alloc::PoolSlabSelection::PreferFuller };
-    auto pool = heap.try_make_pool(options).unwrap();
-    auto input = layout(usize(96));
+    auto            heap = SharedHeap::try_make().unwrap();
+    PoolOptions     options { .slab_bytes     = usize(1024),
+                              .retained_bytes = usize(),
+                              .size_classes   = rstd::alloc::PoolSizeClasses::Fine,
+                              .slab_selection = rstd::alloc::PoolSlabSelection::PreferFuller };
+    auto            pool  = heap.try_make_pool(options).unwrap();
+    auto            input = layout(usize(96));
     Vec<Allocation> dense, sparse;
     dense.push(pool.allocate(input).unwrap());
-    auto first = pool.snapshot();
+    auto  first = pool.snapshot();
     usize slots;
     for (const auto& size_class : first.classes) slots += size_class.slots_per_slab;
     ASSERT_GT(slots, usize(2));
@@ -229,11 +235,12 @@ TEST(SharedHeap, PreferFullerSlabsKeepsTheSparseSlabAvailableForRelease) {
 
 TEST(SharedHeap, SnapshotsAccountForCachedSlotsAndDedicatedBlocks) {
     auto heap = SharedHeap::try_make().unwrap();
-    auto pool = heap.try_make_pool({}, ThreadCacheOptions { .capacity_bytes = usize(8192) }).unwrap();
-    auto pooled = layout(usize(96));
+    auto pool =
+        heap.try_make_pool({}, ThreadCacheOptions { .capacity_bytes = usize(8192) }).unwrap();
+    auto pooled    = layout(usize(96));
     auto dedicated = layout(usize(31), usize(64));
-    auto first = pool.allocate(pooled).unwrap();
-    auto second = pool.allocate(dedicated).unwrap();
+    auto first     = pool.allocate(pooled).unwrap();
+    auto second    = pool.allocate(dedicated).unwrap();
     pool.deallocate(first.pointer, pooled);
     const auto snapshot = pool.snapshot();
     EXPECT_GT(snapshot.usage.cached_block_bytes, usize());
@@ -254,17 +261,17 @@ TEST(SharedHeap, SnapshotsAccountForCachedSlotsAndDedicatedBlocks) {
 
 TEST(SharedHeap, SnapshotsDistinguishMappingReasonsAndReturnedSpans) {
     using rstd::alloc::PageMappingKind;
-    auto heap = SharedHeap::try_make().unwrap();
-    auto allocator = heap.allocator();
-    const auto page = heap.page_size();
+    auto       heap          = SharedHeap::try_make().unwrap();
+    auto       allocator     = heap.allocator();
+    const auto page          = heap.page_size();
     const auto mapping_bytes = heap.snapshot().mapping_bytes;
-    auto ordinary = layout(page);
-    auto large = layout(mapping_bytes / usize(2));
-    auto aligned = layout(page, page * usize(4));
-    auto first = rstd::as<Allocator>(allocator).allocate(ordinary).unwrap();
-    auto second = rstd::as<Allocator>(allocator).allocate(large).unwrap();
-    auto third = rstd::as<Allocator>(allocator).allocate(aligned).unwrap();
-    auto snapshot = heap.snapshot();
+    auto       ordinary      = layout(page);
+    auto       large         = layout(mapping_bytes / usize(2));
+    auto       aligned       = layout(page, page * usize(4));
+    auto       first         = rstd::as<Allocator>(allocator).allocate(ordinary).unwrap();
+    auto       second        = rstd::as<Allocator>(allocator).allocate(large).unwrap();
+    auto       third         = rstd::as<Allocator>(allocator).allocate(aligned).unwrap();
+    auto       snapshot      = heap.snapshot();
     EXPECT_EQ(snapshot.usage.mappings, usize(3));
     EXPECT_EQ(snapshot.groups[usize(unsigned(PageMappingKind::Ordinary))].mapped_bytes,
               mapping_bytes);
@@ -290,32 +297,32 @@ TEST(SharedHeap, SnapshotsDistinguishMappingReasonsAndReturnedSpans) {
 
 TEST(SharedHeap, PurgeBudgetAndFailurePreserveReturnedPagesForRetry) {
     struct DiscardProbe {
-        bool fail {};
+        bool  fail {};
         void* start {};
         usize bytes {}, calls {};
     };
-    DiscardProbe probe { .fail = true };
-    const PageAllocatorRelease release {
-        .context = &probe,
-        .try_discard = +[](void* context, void* pointer, usize bytes) noexcept {
-            auto& call = *static_cast<DiscardProbe*>(context);
-            call.start = pointer;
-            call.bytes = bytes;
-            ++call.calls;
-            return ! call.fail;
-        }
-    };
-    auto source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    DiscardProbe               probe { .fail = true };
+    const PageAllocatorRelease release { .context     = &probe,
+                                         .try_discard = +[](void* context,
+                                                            void* pointer,
+                                                            usize bytes) noexcept {
+                                             auto& call = *static_cast<DiscardProbe*>(context);
+                                             call.start = pointer;
+                                             call.bytes = bytes;
+                                             ++call.calls;
+                                             return ! call.fail;
+                                         } };
+    auto          source = ::alloc::allocator_ref(::alloc::GLOBAL);
     PageAllocator pages(PageAllocatorOptions {}, source, source, release);
-    const auto page = pages.snapshot().page_size;
-    const auto single = layout(page);
-    const auto pair = layout(page * usize(2));
-    auto anchor = pages.allocate(single).unwrap();
-    auto first = pages.allocate(pair).unwrap();
-    auto barrier = pages.allocate(single).unwrap();
-    auto second = pages.allocate(single).unwrap();
-    auto dedicated = layout(pages.snapshot().mapping_bytes);
-    auto separate = pages.allocate(dedicated).unwrap();
+    const auto    page      = pages.snapshot().page_size;
+    const auto    single    = layout(page);
+    const auto    pair      = layout(page * usize(2));
+    auto          anchor    = pages.allocate(single).unwrap();
+    auto          first     = pages.allocate(pair).unwrap();
+    auto          barrier   = pages.allocate(single).unwrap();
+    auto          second    = pages.allocate(single).unwrap();
+    auto          dedicated = layout(pages.snapshot().mapping_bytes);
+    auto          separate  = pages.allocate(dedicated).unwrap();
     EXPECT_EQ(pages.snapshot().purgeable_bytes, usize());
     EXPECT_EQ(pages.purge().ranges, usize());
     pages.deallocate(first.pointer, pair);
@@ -334,7 +341,7 @@ TEST(SharedHeap, PurgeBudgetAndFailurePreserveReturnedPagesForRetry) {
     EXPECT_EQ(pages.snapshot().purgeable_bytes, original.purgeable_bytes);
     EXPECT_EQ(pages.snapshot().failed_purges, usize(1));
 
-    probe.fail = false;
+    probe.fail        = false;
     const auto prefix = pages.purge({ .max_bytes = page, .max_ranges = usize(8) });
     EXPECT_EQ(prefix.bytes, page);
     EXPECT_EQ(probe.start, first.pointer);
@@ -369,7 +376,7 @@ TEST(SharedHeap, PurgeBudgetAndFailurePreserveReturnedPagesForRetry) {
 }
 
 TEST(SharedHeap, PurgeReportsUnsupportedWithoutADiscardSource) {
-    auto source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    auto          source = ::alloc::allocator_ref(::alloc::GLOBAL);
     PageAllocator pages(PageAllocatorOptions {}, source, source);
     EXPECT_FALSE(pages.snapshot().purge_supported);
     EXPECT_FALSE(pages.purge().supported);
@@ -377,14 +384,14 @@ TEST(SharedHeap, PurgeReportsUnsupportedWithoutADiscardSource) {
 }
 
 TEST(SharedHeap, PurgeOfEmptyInvalidGeometryDoesNotCallTheSource) {
-    auto source = ::alloc::allocator_ref(::alloc::GLOBAL);
-    PageAllocator pages(PageAllocatorOptions { .page_size = usize() }, source, source,
-                        PageAllocatorRelease {
-                            .try_discard = +[](void*, void*, usize) noexcept {
-                                return false;
-                            }
-                        });
-    auto report = pages.purge();
+    auto          source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator pages(PageAllocatorOptions { .page_size = usize() },
+                        source,
+                        source,
+                        PageAllocatorRelease { .try_discard = +[](void*, void*, usize) noexcept {
+                            return false;
+                        } });
+    auto          report = pages.purge();
     EXPECT_TRUE(report.supported);
     EXPECT_EQ(report.bytes, usize());
     EXPECT_EQ(report.ranges, usize());
@@ -393,21 +400,21 @@ TEST(SharedHeap, PurgeOfEmptyInvalidGeometryDoesNotCallTheSource) {
 
 #if defined(__linux__)
 TEST(SharedHeap, LinuxPurgeRemovesBackingAndPreservesAdjacentLivePages) {
-    auto heap = SharedHeap::try_make().unwrap();
-    auto allocator = heap.allocator();
-    const auto page = heap.page_size();
-    const auto single = layout(page);
-    const auto pair = layout(page * usize(2));
-    auto left = rstd::as<Allocator>(allocator).allocate(single).unwrap();
-    auto returned = rstd::as<Allocator>(allocator).allocate(pair).unwrap();
-    auto right = rstd::as<Allocator>(allocator).allocate(single).unwrap();
-    auto* data = static_cast<unsigned char*>(returned.pointer);
-    auto* left_data = static_cast<unsigned char*>(left.pointer);
-    auto* right_data = static_cast<unsigned char*>(right.pointer);
+    auto       heap                    = SharedHeap::try_make().unwrap();
+    auto       allocator               = heap.allocator();
+    const auto page                    = heap.page_size();
+    const auto single                  = layout(page);
+    const auto pair                    = layout(page * usize(2));
+    auto       left                    = rstd::as<Allocator>(allocator).allocate(single).unwrap();
+    auto       returned                = rstd::as<Allocator>(allocator).allocate(pair).unwrap();
+    auto       right                   = rstd::as<Allocator>(allocator).allocate(single).unwrap();
+    auto*      data                    = static_cast<unsigned char*>(returned.pointer);
+    auto*      left_data               = static_cast<unsigned char*>(left.pointer);
+    auto*      right_data              = static_cast<unsigned char*>(right.pointer);
     left_data[page.to_primitive() - 1] = 0xa3;
-    right_data[0] = 0x7c;
-    data[0] = 0x12;
-    data[page.to_primitive()] = 0x34;
+    right_data[0]                      = 0x7c;
+    data[0]                            = 0x12;
+    data[page.to_primitive()]          = 0x34;
     unsigned char residency[2] {};
     EXPECT_EQ(::mincore(returned.pointer, pair.size().to_primitive(), residency), 0);
     EXPECT_EQ(residency[0] & 1, 1);
@@ -436,27 +443,30 @@ TEST(SharedHeap, LinuxPurgeRemovesBackingAndPreservesAdjacentLivePages) {
 }
 
 TEST(SharedHeap, ConcurrentPurgePreservesBorrowedSpans) {
-    auto heap = SharedHeap::try_make().unwrap();
-    auto allocator = heap.allocator();
-    const auto input = layout(heap.page_size());
-    auto anchor = rstd::as<Allocator>(allocator).allocate(input).unwrap();
-    auto* sentinel = static_cast<unsigned char*>(anchor.pointer);
-    sentinel[0] = 0x57;
-    auto worker = rstd::thread::spawn([heap = heap.clone(), input] {
-        auto spans = heap.allocator();
-        for (unsigned i {}; i < 100; ++i) {
-            auto allocation = rstd::as<Allocator>(spans).allocate_zeroed(input).unwrap();
-            auto* data = static_cast<unsigned char*>(allocation.pointer);
-            const auto zeroed = data[0] == 0;
-            data[0] = 0x43;
-            const auto report = heap.purge({ .max_bytes = input.size(), .max_ranges = usize(1) });
-            const auto preserved = data[0] == 0x43;
-            rstd::as<Allocator>(spans).deallocate(allocation.pointer, input);
-            if (! zeroed || ! preserved || ! report.supported || report.failed_ranges != usize())
-                return false;
-        }
-        return true;
-    }).unwrap();
+    auto       heap      = SharedHeap::try_make().unwrap();
+    auto       allocator = heap.allocator();
+    const auto input     = layout(heap.page_size());
+    auto       anchor    = rstd::as<Allocator>(allocator).allocate(input).unwrap();
+    auto*      sentinel  = static_cast<unsigned char*>(anchor.pointer);
+    sentinel[0]          = 0x57;
+    auto worker          = rstd::thread::spawn([heap = heap.clone(), input] {
+                      auto spans = heap.allocator();
+                      for (unsigned i {}; i < 100; ++i) {
+                          auto allocation =
+                              rstd::as<Allocator>(spans).allocate_zeroed(input).unwrap();
+                          auto*      data   = static_cast<unsigned char*>(allocation.pointer);
+                          const auto zeroed = data[0] == 0;
+                          data[0]           = 0x43;
+                          const auto report =
+                              heap.purge({ .max_bytes = input.size(), .max_ranges = usize(1) });
+                          const auto preserved = data[0] == 0x43;
+                          rstd::as<Allocator>(spans).deallocate(allocation.pointer, input);
+                          if (! zeroed || ! preserved || ! report.supported ||
+                              report.failed_ranges != usize())
+                              return false;
+                      }
+                      return true;
+                           }).unwrap();
     for (unsigned i {}; i < 100; ++i) {
         auto other = rstd::as<Allocator>(allocator).allocate(input).unwrap();
         static_cast<unsigned char*>(other.pointer)[0] = 0x68;

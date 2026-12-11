@@ -11,12 +11,16 @@ enum class PoolSizeClasses
     PowersOfTwo,
     Fine
 };
-enum class PoolSlabSelection { FirstAvailable, PreferFuller };
+enum class PoolSlabSelection
+{
+    FirstAvailable,
+    PreferFuller
+};
 struct PoolOptions {
     usize slab_bytes { 262144 }, max_pooled_block_bytes { 65536 }, retained_bytes { 1048576 };
     PoolSizeClasses size_classes { PoolSizeClasses::PowersOfTwo };
     // Zero keeps fixed slabs; otherwise slab_bytes caps their size before rounding.
-    usize target_blocks_per_slab {}, min_slab_bytes { 16384 }, slab_granularity { 1 };
+    usize             target_blocks_per_slab {}, min_slab_bytes { 16384 }, slab_granularity { 1 };
     PoolSlabSelection slab_selection { PoolSlabSelection::FirstAvailable };
 };
 struct PoolSizeClass {
@@ -41,14 +45,14 @@ struct PoolSlabStatistics {
     array<usize, 6> occupancy {};
 };
 struct PoolClassStatistics {
-    usize capacity_bytes {}, stride_bytes {}, slab_bytes {}, slots_per_slab {};
+    usize              capacity_bytes {}, stride_bytes {}, slab_bytes {}, slots_per_slab {};
     PoolSlabStatistics slabs;
 };
 struct PoolSnapshot {
-    static constexpr unsigned MAX_CLASSES = 68;
-    PoolStatistics usage;
+    static constexpr unsigned               MAX_CLASSES = 68;
+    PoolStatistics                          usage;
     array<PoolClassStatistics, MAX_CLASSES> classes {};
-    PoolSlabStatistics dedicated;
+    PoolSlabStatistics                      dedicated;
 };
 struct PoolTrimReport {
     usize bytes {}, slabs {};
@@ -60,7 +64,7 @@ public:
 
 private:
     static constexpr unsigned PARTIAL_BANDS = 4;
-    static constexpr usize MAX_CAPACITY { 131072 };
+    static constexpr usize    MAX_CAPACITY { 131072 };
     struct Slab;
     struct alignas(16) Block {
         Slab* slab;
@@ -115,12 +119,12 @@ public:
     };
 
 private:
-    ref<dyn<Allocator>>    upstream_;
-    PoolOptions            options_;
-    CacheAccounting*       cache_accounting_;
-    mutable PoolStatistics stats_;
-    mutable Slab*          slabs_ {};
-    mutable Slab *         empty_head_ {}, *empty_tail_ {};
+    ref<dyn<Allocator>>                                     upstream_;
+    PoolOptions                                             options_;
+    CacheAccounting*                                        cache_accounting_;
+    mutable PoolStatistics                                  stats_;
+    mutable Slab*                                           slabs_ {};
+    mutable Slab *                                          empty_head_ {}, *empty_tail_ {};
     mutable array<array<Slab*, PARTIAL_BANDS>, MAX_CLASSES> partial_ {};
     mutable array<Slab*, MAX_CLASSES>                       empty_ {};
 
@@ -360,7 +364,7 @@ private:
             ++slab->live;
             stats_.live_block_bytes += slab->stride;
             if (pooled) {
-                const auto band = partial_band(*slab);
+                const auto band  = partial_band(*slab);
                 auto&      bands = partial_[index];
                 if (! was_empty && (! slab->free || old_band != band))
                     remove_available(slab, bands[old_band]);
@@ -372,7 +376,7 @@ private:
     }
     void release_slot(Block* block) const noexcept {
         [[unsafe]] {
-            auto* slab = block->slab;
+            auto*      slab     = block->slab;
             const bool was_full = slab->free == nullptr;
             const auto old_band = was_full ? usize() : partial_band(*slab);
             --slab->live;
@@ -382,7 +386,7 @@ private:
                 return;
             }
             block->next = slab->free;
-            slab->free = block;
+            slab->free  = block;
             auto& bands = partial_[slab->index];
             if (slab->live == usize()) {
                 if (! was_full) remove_available(slab, bands[old_band]);
@@ -614,10 +618,10 @@ public:
                 if (slab->index != usize::MAX) {
                     auto& size_class          = result.classes[slab->index];
                     size_class.capacity_bytes = slab->stride - usize(sizeof(Block));
-                    size_class.stride_bytes = slab->stride;
-                    size_class.slab_bytes = slab->layout.size();
+                    size_class.stride_bytes   = slab->stride;
+                    size_class.slab_bytes     = slab->layout.size();
                     size_class.slots_per_slab = slab->slots;
-                    usage = &size_class.slabs;
+                    usage                     = &size_class.slabs;
                 }
                 ++usage->slabs;
                 usage->reserved_bytes += slab->layout.size();

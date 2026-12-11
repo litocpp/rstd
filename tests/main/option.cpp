@@ -234,9 +234,9 @@ TEST(Option, AsRef) {
     ASSERT_TRUE(borrowed.is_some());
     EXPECT_EQ(rstd::addressof(*borrowed), rstd::addressof(*value));
 
-    int target         = 7;
-    auto reference     = Some<int&>(target);
-    auto borrowed_ref  = reference.as_ref();
+    int  target       = 7;
+    auto reference    = Some<int&>(target);
+    auto borrowed_ref = reference.as_ref();
     static_assert(mtp::same_as<decltype(borrowed_ref), Option<const int&>>);
     ASSERT_TRUE(borrowed_ref.is_some());
     EXPECT_EQ(rstd::addressof(*borrowed_ref), rstd::addressof(target));

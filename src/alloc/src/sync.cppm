@@ -532,8 +532,12 @@ public:
     static auto try_make_in_with(A&& allocator, F factory) -> Result<Arc, rstd::alloc::AllocError>
         requires Impled<T, Sized> &&
                  Impled<mtp::rm_cvf<A>, Allocator, rstd::alloc::ThreadSafeAllocator> &&
-                 __is_constructible(mtp::rm_cvf<A>, A&&) &&
-                 requires(ref<dyn<Allocator>> borrowed) { T(factory(borrowed)); }
+                 __is_constructible
+                 (mtp::rm_cvf<A>, A&&) &&
+                     requires(ref<dyn<Allocator>> borrowed)
+    {
+        T(factory(borrowed));
+    }
     {
         using StoredAllocator = mtp::rm_cvf<A>;
         auto make = [&](StoredAllocator& owned) -> Result<Arc, rstd::alloc::AllocError> {
@@ -733,7 +737,7 @@ public:
         auto* header = arc_header(self.pointer);
         auto  weak   = header->weak.load(rstd::sync::atomic::Ordering::Acquire);
         if (weak == ARC_WEAK_LOCK) return usize();
-        auto  strong = header->strong.load(rstd::sync::atomic::Ordering::Acquire);
+        auto strong = header->strong.load(rstd::sync::atomic::Ordering::Acquire);
         if (strong == usize()) return weak;
         return weak > usize() ? weak - usize(1) : usize();
     }

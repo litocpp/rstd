@@ -162,9 +162,9 @@ public:
 };
 
 export class NotifyFuture {
-    sync::Arc<NotifyState>  m_state;
-    Box<NotifyWaiter>       m_waiter;
-    bool                    m_completed { false };
+    sync::Arc<NotifyState> m_state;
+    Box<NotifyWaiter>      m_waiter;
+    bool                   m_completed { false };
 
     explicit NotifyFuture(sync::Arc<NotifyState> state)
         : m_state(rstd::move(state)), m_waiter(Box<NotifyWaiter>::make()) {}

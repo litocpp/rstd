@@ -199,9 +199,9 @@ struct TaskControl {
 };
 
 inline thread_local const RuntimeInner* CURRENT_RUNTIME { nullptr };
-inline thread_local RuntimeWorkerId CURRENT_RUNTIME_WORKER {};
-inline thread_local bool            CURRENT_RUNTIME_WORKER_ACTIVE { false };
-inline thread_local RuntimeWorker*  CURRENT_RUNTIME_WORKER_CONTEXT { nullptr };
+inline thread_local RuntimeWorkerId     CURRENT_RUNTIME_WORKER {};
+inline thread_local bool                CURRENT_RUNTIME_WORKER_ACTIVE { false };
+inline thread_local RuntimeWorker*      CURRENT_RUNTIME_WORKER_CONTEXT { nullptr };
 
 inline thread_local async::ExecutionDomainKind CURRENT_EXECUTION_DOMAIN {
     async::ExecutionDomainKind::RuntimeWorker
@@ -1445,13 +1445,13 @@ class RuntimeWorker {
     async::debug::Recorder diagnostic;
 #endif
     const RuntimeInner* m_runtime;
-    WorkerHandle      m_handle;
-    ReadyQueue        m_ready;
-    Vec<PollCommand>  m_local_poll_commands;
-    Option<PollState> m_poll_state;
-    Option<io::Error> m_poll_init_error;
-    usize             m_cooperative_budget { DEFAULT_COOPERATIVE_BUDGET };
-    bool              m_stop_requested { false };
+    WorkerHandle        m_handle;
+    ReadyQueue          m_ready;
+    Vec<PollCommand>    m_local_poll_commands;
+    Option<PollState>   m_poll_state;
+    Option<io::Error>   m_poll_init_error;
+    usize               m_cooperative_budget { DEFAULT_COOPERATIVE_BUDGET };
+    bool                m_stop_requested { false };
 
     void drain_inbox();
     void drain_local_poll();
@@ -1479,7 +1479,7 @@ public:
 
 struct RuntimeInner {
 #if LITO_FEAT_ASYNC_DEBUG
-    async::debug::Recorder                  diagnostic;
+    async::debug::Recorder                          diagnostic;
     mutable Option<async::debug::CollectionSession> diagnostic_session;
 #endif
     RuntimeKind                            m_kind;

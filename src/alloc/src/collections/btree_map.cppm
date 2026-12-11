@@ -43,7 +43,7 @@ class BTreeMapIter : public rstd::DefaultInClass<BTreeMapIter<K, V, A>, rstd::it
 
     Vec<Frame, A> front;
     Vec<Frame, A> back;
-    usize      remaining;
+    usize         remaining;
 
     void push_left(const TreeNode* node) {
         while (node != nullptr) {
@@ -70,7 +70,8 @@ public:
 
     BTreeMapIter(const TreeNode* root [[clang::lifetimebound]]
                  ,
-                 usize len, A allocator = {})
+                 usize len,
+                 A     allocator = {})
         : front(Vec<Frame, A>::make_in(rstd::alloc::clone_allocator(allocator))),
           back(Vec<Frame, A>::make_in(rstd::move(allocator))),
           remaining(len) {
@@ -137,13 +138,14 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapIterMut : public rstd::DefaultInClass<BTreeMapIterMut<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapIterMut
+    : public rstd::DefaultInClass<BTreeMapIterMut<K, V, A>, rstd::iter::Iterator> {
     using TreeNode = Node<K, V, A>;
     using Frame    = BTreeMapFrame<TreeNode>;
 
     Vec<Frame, A> front;
     Vec<Frame, A> back;
-    usize      remaining;
+    usize         remaining;
 
     void push_left(TreeNode* node) {
         while (node != nullptr) {
@@ -170,7 +172,8 @@ public:
 
     BTreeMapIterMut(TreeNode* root [[clang::lifetimebound]]
                     ,
-                    usize len, A allocator = {})
+                    usize len,
+                    A     allocator = {})
         : front(Vec<Frame, A>::make_in(rstd::alloc::clone_allocator(allocator))),
           back(Vec<Frame, A>::make_in(rstd::move(allocator))),
           remaining(len) {
@@ -316,7 +319,8 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapIntoIter : public rstd::DefaultInClass<BTreeMapIntoIter<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapIntoIter
+    : public rstd::DefaultInClass<BTreeMapIntoIter<K, V, A>, rstd::iter::Iterator> {
     ::alloc::vec::VecIntoIter<rstd::tuple<K, V>, A> inner;
 
 public:
@@ -340,8 +344,9 @@ class [[safety::owner]] BTreeMap {
     using Entry    = rstd::tuple<K, V>;
 
     Option<Box<TreeNode, A>> root;
-    usize                 length;
-    [[no_unique_address]] A allocator_;
+    usize                    length;
+    [[no_unique_address]]
+    A allocator_;
 
     template<typename Q>
     static bool equivalent(const K& left, const Q& right) {
@@ -665,17 +670,17 @@ public:
 
     auto try_insert(K key, V value) -> Result<Option<V>, rstd::alloc::AllocError> {
         if (root.is_none()) {
-            auto first = Box<TreeNode, A>::try_make_in(
-                rstd::alloc::clone_allocator(allocator_), true);
+            auto first =
+                Box<TreeNode, A>::try_make_in(rstd::alloc::clone_allocator(allocator_), true);
             if (first.is_err()) return Err(first.unwrap_err());
             root = Some(first.unwrap_unchecked());
         }
         if (root_node()->len == usize(CAPACITY)) {
-            auto parent = Box<TreeNode, A>::try_make_in(
-                rstd::alloc::clone_allocator(allocator_), true);
+            auto parent =
+                Box<TreeNode, A>::try_make_in(rstd::alloc::clone_allocator(allocator_), true);
             if (parent.is_err()) return Err(parent.unwrap_err());
-            auto sibling = Box<TreeNode, A>::try_make_in(
-                rstd::alloc::clone_allocator(allocator_), root_node()->leaf);
+            auto sibling = Box<TreeNode, A>::try_make_in(rstd::alloc::clone_allocator(allocator_),
+                                                         root_node()->leaf);
             if (sibling.is_err()) return Err(sibling.unwrap_err());
             auto new_root = parent.unwrap_unchecked();
             new_root->write_edge(usize(), rstd::move(*root.take()));
@@ -842,7 +847,8 @@ public:
 
     using IntoIter = BTreeMapIntoIter<K, V, A>;
     auto into_iter() && -> IntoIter {
-        auto entries = Vec<Entry, A>::with_capacity_in(length, rstd::alloc::clone_allocator(allocator_));
+        auto entries =
+            Vec<Entry, A>::with_capacity_in(length, rstd::alloc::clone_allocator(allocator_));
         if (root.is_some()) drain_node(rstd::move(*root.take()), entries);
         length = usize();
         return IntoIter(rstd::move(entries));

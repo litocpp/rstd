@@ -440,10 +440,10 @@ TEST(Udp, WildcardReplyUsesActualDestinationAddress) {
 #endif
 
 TEST(Udp, OwnedReceiveReusesAllocationAndPreservesAllocator) {
-    auto runtime    = async::RuntimeBuilder::current_thread().enable_all().build().unwrap();
-    auto receiver   = net::UdpSocket::bind(net::SocketAddr::ipv4_loopback(u16()), true).unwrap();
-    auto sender     = net::UdpSocket::bind(net::SocketAddr::ipv4_loopback(u16())).unwrap();
-    auto allocator  = rstd::alloc::SharedTrackingAllocator<>::make();
+    auto runtime   = async::RuntimeBuilder::current_thread().enable_all().build().unwrap();
+    auto receiver  = net::UdpSocket::bind(net::SocketAddr::ipv4_loopback(u16()), true).unwrap();
+    auto sender    = net::UdpSocket::bind(net::SocketAddr::ipv4_loopback(u16())).unwrap();
+    auto allocator = rstd::alloc::SharedTrackingAllocator<>::make();
     auto buffer =
         bytes::BytesMut::with_capacity_aligned_in(usize(32), usize(64), allocator.clone());
     auto before   = allocator.snapshot();

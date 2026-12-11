@@ -25,7 +25,7 @@ struct Packet {
 
 template<>
 struct Packet<void> {
-    Option<Arc<ScopeData>> scope;
+    Option<Arc<ScopeData>>        scope;
     mutable Option<Result<empty>> result;
 };
 

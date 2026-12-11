@@ -24,10 +24,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Publish packages
-        uses: hypengw/lito-action@v0.1.1
+        uses: hypengw/lito-action@v0.1.4
         with:
           command: publish
-          lito-version: v0.8.14
           token: ${{ secrets.LITO_TOKEN }}
           packages: |
             rstd-basic

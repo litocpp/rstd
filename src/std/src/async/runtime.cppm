@@ -341,7 +341,7 @@ public:
 #if LITO_FEAT_ASYNC_DEBUG
         creation = TaskCreationInfo { debug::TaskInfo { "block_on"_str, location }, location };
 #endif
-        using Output  = await_output_t<A>;
+        using Output        = await_output_t<A>;
         const auto* runtime = m_inner.deref().as_raw_ptr();
         if (m_inner->is_thread_pool()) {
             if (CURRENT_RUNTIME == runtime && has_current_runtime_worker() &&

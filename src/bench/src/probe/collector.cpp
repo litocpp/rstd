@@ -93,10 +93,9 @@ auto finish_builder(ProbeSummaryBuilder&& builder) -> ProbeSummary {
                                ? f64()
                                : f64(static_cast<double>(builder.minimum.to_primitive())),
         .maximum_ns      = f64(static_cast<double>(builder.maximum.to_primitive())),
-        .mean_ns =
-            builder.count == usize()
-                ? f64()
-                : f64(static_cast<double>(builder.inclusive_total.to_primitive()) / count),
+        .mean_ns   = builder.count == usize()
+                         ? f64()
+                         : f64(static_cast<double>(builder.inclusive_total.to_primitive()) / count),
         .median_ns = bench::median(rstd::move(median_values)),
         .p95_ns    = bench::percentile(rstd::move(p95_values), f64(0.95)),
         .exclusive_mean_ns =
@@ -152,9 +151,8 @@ auto ProbeCollector::finish() && -> ProbeReport {
     for (const auto& sample : samples_) {
         auto const inclusive = probe_elapsed_ns(sample.elapsed);
         auto const children  = child_times.get({ sample.recorder_id, sample.sequence });
-        auto const exclusive =
-            inclusive.saturating_sub(children.is_some() ? **children : u64 {});
-        auto const probe        = u64(sample.probe.value.to_primitive());
+        auto const exclusive = inclusive.saturating_sub(children.is_some() ? **children : u64 {});
+        auto const probe     = u64(sample.probe.value.to_primitive());
         auto       make_summary = [&] {
             return ProbeSummaryBuilder(sample.probe);
         };

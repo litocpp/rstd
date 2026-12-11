@@ -8,7 +8,8 @@ using namespace rstd::literals;
 
 namespace rstd::process
 {
-namespace {
+namespace
+{
 
 auto parse_status_memory(slice<u8> status) -> io::Result<ResidentMemory> {
     Option<u64> total, anonymous, file, shared_memory, anonymous_swap;
@@ -17,12 +18,12 @@ auto parse_status_memory(slice<u8> status) -> io::Result<ResidentMemory> {
         if (end != status.len() && status[end] != u8('\n')) continue;
         const auto line = str_::from_utf8(status.subslice(start, end - start));
         start           = end + usize(1);
-        if (!line) continue;
+        if (! line) continue;
         const auto columns = (*line).split_once(":"_str);
-        if (!columns) continue;
+        if (! columns) continue;
 
         const auto amount = columns->get<1>().trim().strip_suffix(" kB"_str);
-        if (!amount) continue;
+        if (! amount) continue;
         const auto kib = rstd::from_str<u64>(amount->trim());
         if (! kib) continue;
         const auto bytes = kib->checked_mul(u64(1024));

@@ -839,11 +839,11 @@ auto try_make_rc_as_in(AllocatorType allocator, Args&&... args)
             rstd::construct_at(pointer, rstd::forward<Args>(args)...);
         });
     if (result.is_err()) return Err(rstd::alloc::AllocError {});
-    auto allocation = result.unwrap_unchecked();
-    auto* base = static_cast<Base*>(allocation.pointer.as_raw_ptr());
+    auto  allocation         = result.unwrap_unchecked();
+    auto* base               = static_cast<Base*>(allocation.pointer.as_raw_ptr());
     allocation.header->value = base;
-    return Ok(RcMakeHelper::make<Base>(rc_data<Base>(
-        allocation.header, mut_ptr<Base>::from_raw_parts(base))));
+    return Ok(RcMakeHelper::make<Base>(
+        rc_data<Base>(allocation.header, mut_ptr<Base>::from_raw_parts(base))));
 }
 
 export template<typename Base, typename Concrete, typename AllocatorType, typename... Args>
@@ -851,8 +851,8 @@ export template<typename Base, typename Concrete, typename AllocatorType, typena
         try_make_rc_as_in<Base, Concrete>(rstd::move(allocator), rstd::forward<Args>(args)...);
     }
 auto make_rc_as_in(AllocatorType allocator, Args&&... args) -> Rc<Base> {
-    auto result = try_make_rc_as_in<Base, Concrete>(
-        rstd::move(allocator), rstd::forward<Args>(args)...);
+    auto result =
+        try_make_rc_as_in<Base, Concrete>(rstd::move(allocator), rstd::forward<Args>(args)...);
     if (result.is_err()) rstd::panic { "Rc allocation failed" };
     return result.unwrap_unchecked();
 }
