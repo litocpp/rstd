@@ -3,6 +3,12 @@
 
 #if RSTD_RUNTIME_WASM
 
+__attribute__((optnone)) size_t strlen(const char* text) {
+    size_t length = 0;
+    while (text[length] != '\0') ++length;
+    return length;
+}
+
 __attribute__((optnone)) void* memcpy(void* destination, const void* source, size_t size) {
     unsigned char*       output = destination;
     const unsigned char* input  = source;
