@@ -261,6 +261,52 @@ TEST(SmallVec, MoveOnlyElementsKeepTheirLifetimeAcrossInlineMoveAndSpill) {
     EXPECT_EQ(counts.allocated, counts.released);
 }
 
+TEST(SmallVec, PopMovesInlineAndSpilledElementsOnce) {
+    AllocationCounts counts;
+    int live {}, drops {};
+    {
+        auto values = TestVec<MoveOnlyValue>::make_in(SmallVecAllocator(counts));
+        EXPECT_TRUE(values.pop().is_none());
+        values.push(MoveOnlyValue { 1, live, drops });
+        {
+            auto first = values.pop().unwrap();
+            EXPECT_EQ(first.value, 1);
+            EXPECT_EQ(first.address, &first.value);
+            EXPECT_EQ(live, 1);
+        }
+        EXPECT_EQ(drops, 1);
+        EXPECT_EQ(counts.attempts, 0);
+
+        for (int i = 2; i <= 4; ++i) values.push(MoveOnlyValue { i, live, drops });
+        const auto capacity = values.capacity();
+        ASSERT_TRUE(values.spilled());
+        for (int i = 4; i >= 2; --i) {
+            auto last = values.pop().unwrap();
+            EXPECT_EQ(last.value, i);
+            EXPECT_EQ(last.address, &last.value);
+            EXPECT_EQ(live, i - 1);
+        }
+        EXPECT_TRUE(values.pop().is_none());
+        EXPECT_EQ(values.capacity(), capacity);
+        EXPECT_EQ(live, 0);
+        EXPECT_EQ(drops, 4);
+        values.push(MoveOnlyValue { 5, live, drops });
+        EXPECT_EQ(counts.allocated, 1);
+    }
+    EXPECT_EQ(live, 0);
+    EXPECT_EQ(drops, 5);
+    EXPECT_EQ(counts.allocated, counts.released);
+}
+
+TEST(SmallVec, PopReturnsByteValues) {
+    SmallVec<u8, 1> values;
+    values.push(u8(3));
+    values.push(u8(5));
+    EXPECT_EQ(values.pop().unwrap(), u8(5));
+    EXPECT_EQ(values.pop().unwrap(), u8(3));
+    EXPECT_TRUE(values.pop().is_none());
+}
+
 TEST(SmallVec, FromSliceClonesInlineAndHeapValues) {
     AllocationCounts counts;
     int              clones = 0;

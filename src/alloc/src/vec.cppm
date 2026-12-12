@@ -25,6 +25,7 @@ using alloc::collections::TryReserveError;
 template<typename T, typename A, bool ExplicitAlignment = false>
 struct RawVec {
     using Alignment = mtp::cond<ExplicitAlignment, usize, empty>;
+    using Storage   = typename mut_ptr<T>::storage_type;
 
     mut_ptr<byte>                         ptr;
     usize                                 cap;
@@ -32,9 +33,7 @@ struct RawVec {
     RSTD_ATTR_NO_UNIQUE_ADDRESS A         allocator;
 
     static constexpr usize MIN_NON_ZERO_CAP =
-        sizeof(typename mut_ptr<T>::storage_type) == 1
-            ? usize(8)
-            : (sizeof(typename mut_ptr<T>::storage_type) <= 1024 ? usize(4) : usize(1));
+        sizeof(Storage) == 1 ? usize(8) : (sizeof(Storage) <= 1024 ? usize(4) : usize(1));
 
     static constexpr auto alignment_state(usize alignment) -> Alignment {
         if constexpr (ExplicitAlignment)
@@ -76,11 +75,23 @@ struct RawVec {
         return *this;
     }
 
-    auto ptr_at(usize index = usize()) const noexcept -> mut_ptr<T> {
+private:
+    [[gnu::always_inline]]
+    auto storage_at(usize index) const noexcept -> Storage* {
+        auto* data = ptr.as_raw_ptr();
         [[unsafe]] {
-            return ptr.add(index * usize(sizeof(typename mut_ptr<T>::storage_type)))
-                .template cast<T>();
+            if (index != usize()) data += index.to_primitive() * sizeof(Storage);
+            return reinterpret_cast<Storage*>(data);
         }
+    }
+
+public:
+    auto ptr_at(usize index = usize()) noexcept -> mut_ptr<T> {
+        return mut_ptr<T>::from_raw_parts(storage_at(index));
+    }
+
+    auto ptr_at(usize index = usize()) const noexcept -> rstd::ptr<T> {
+        return rstd::ptr<T>::from_raw_parts(storage_at(index));
     }
 
     auto alignment() const noexcept -> usize {
@@ -154,7 +165,7 @@ struct RawVec {
 
             auto new_ptr = res.unwrap_unchecked().template as_mut_ptr<byte>().as_raw_ptr();
             for (rstd::size_t index = 0; index < len.to_primitive(); ++index) {
-                auto offset = index * sizeof(typename mut_ptr<T>::storage_type);
+                auto offset = index * sizeof(Storage);
                 [[unsafe]] {
                     auto source =
                         mut_ptr<byte>::from_raw_parts(old_ptr + offset).template cast<T>();
@@ -205,7 +216,7 @@ struct RawVec {
 
             auto new_ptr = res.unwrap_unchecked().template as_mut_ptr<byte>().as_raw_ptr();
             for (rstd::size_t index = 0; index < len.to_primitive(); ++index) {
-                auto offset = index * sizeof(typename mut_ptr<T>::storage_type);
+                auto offset = index * sizeof(Storage);
                 [[unsafe]] {
                     auto source =
                         mut_ptr<byte>::from_raw_parts(old_ptr + offset).template cast<T>();
@@ -481,6 +492,15 @@ class [[safety::owner, clang::annotate("safety::borrow_carrier", 0)]] Vec {
     template<typename, typename>
     friend struct VecIntoIter;
 
+    template<typename... Args>
+    constexpr auto emplace_slot(Args&&... args) -> mut_ptr<T> {
+        if (m_len == m_buf.cap) reserve(usize(1));
+        auto slot = m_buf.ptr_at(m_len);
+        rstd::ptr_::construct(slot, rstd::forward<Args>(args)...);
+        ++m_len;
+        return slot;
+    }
+
     // The caller retires the source range after its elements have been transferred.
     void append_moved(mut_ptr<T> source, usize count) {
         if (count == usize()) return;
@@ -719,6 +739,7 @@ public:
 
     /// Ensures that at least `additional` more elements can be inserted without reallocating.
     void reserve(usize additional) {
+        if (additional <= m_buf.cap - m_len) return;
         if (try_reserve(additional).is_err()) rstd::panic { "Vec allocation failed" };
     }
 
@@ -731,6 +752,7 @@ public:
     }
 
     void reserve_exact(usize additional) {
+        if (additional <= m_buf.cap - m_len) return;
         if (try_reserve_exact(additional).is_err()) rstd::panic { "Vec allocation failed" };
     }
 
@@ -747,7 +769,7 @@ public:
     [[clang::exclude_from_explicit_instantiation]]
     constexpr auto as_slice() const noexcept [[clang::lifetimebound]] -> slice<T> {
         if (m_len == usize()) return {};
-        [[unsafe]] { return slice<T>::from_raw_parts(m_buf.ptr_at().as_ptr().as_raw_ptr(), m_len); }
+        [[unsafe]] { return slice<T>::from_raw_parts(m_buf.ptr_at().as_raw_ptr(), m_len); }
     }
 
     /// Returns a mutable slice containing the entire vector.
@@ -786,7 +808,7 @@ public:
     /// \return A const pointer to the underlying buffer.
     [[clang::exclude_from_explicit_instantiation]]
     constexpr auto as_ptr() const noexcept [[clang::lifetimebound]] -> ptr<T> {
-        return m_buf.ptr_at().as_ptr();
+        return m_buf.ptr_at();
     }
 
     /// Returns a mutable pointer to the first element of the vector.
@@ -804,7 +826,7 @@ public:
     /// Returns the initialized contiguous storage as a raw pointer.
     [[clang::exclude_from_explicit_instantiation]]
     constexpr auto data() const noexcept [[clang::lifetimebound]] {
-        return m_buf.ptr_at().as_ptr().as_raw_ptr();
+        return m_buf.ptr_at().as_raw_ptr();
     }
 
     /// Returns writable spare capacity after the initialized range.
@@ -842,18 +864,14 @@ public:
     template<typename... Args>
     [[clang::annotate("safety::borrow_append", 0)]]
     constexpr decltype(auto) emplace_back(Args&&... args) {
-        if (m_len == m_buf.cap) reserve(usize(1));
-        auto slot = m_buf.ptr_at(m_len);
-        rstd::ptr_::construct(slot, rstd::forward<Args>(args)...);
-        ++m_len;
-        return slot.as_mut_ref().get_mut();
+        [[unsafe]] { return emplace_slot(rstd::forward<Args>(args)...).get(); }
     }
 
     /// Appends an element to the back of the vector by moving it.
     /// \param value The value to append.
     [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_append", 0)]]
     constexpr void push(T&& value) {
-        (void)emplace_back(rstd::move(value));
+        (void)emplace_slot(rstd::move(value));
     }
 
     /// Inserts before `index`, preserving order. Panics if `index > len()`.
@@ -957,8 +975,7 @@ public:
         bool         source_is_self = false;
         rstd::size_t source_offset  = 0;
         if (m_len != usize()) {
-            auto const buffer_address =
-                reinterpret_cast<uintptr_t>(m_buf.ptr_at().as_ptr().as_raw_ptr());
+            auto const buffer_address = reinterpret_cast<uintptr_t>(data());
             auto const source_address = reinterpret_cast<uintptr_t>(values.as_raw_ptr());
             if (source_address >= buffer_address) {
                 auto const offset_bytes = source_address - buffer_address;
@@ -1024,7 +1041,7 @@ public:
     [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_element")]]
     constexpr decltype(auto) at(usize index) const [[clang::lifetimebound]] {
         if (index >= m_len) rstd::panic { "Vec index out of bounds" };
-        return m_buf.ptr_at(index).as_ptr().get();
+        return m_buf.ptr_at(index).get();
     }
 
     /// Indexes into the vector, panicking if out of bounds.
@@ -1200,8 +1217,7 @@ public:
             bool         value_is_self = false;
             rstd::size_t value_offset  = 0;
             if (m_len != usize()) {
-                auto const buffer_address =
-                    reinterpret_cast<uintptr_t>(m_buf.ptr_at().as_ptr().as_raw_ptr());
+                auto const buffer_address = reinterpret_cast<uintptr_t>(data());
                 auto const value_address = reinterpret_cast<uintptr_t>(rstd::addressof(value));
                 if (value_address >= buffer_address) {
                     auto const offset_bytes = value_address - buffer_address;

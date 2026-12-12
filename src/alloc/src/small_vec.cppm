@@ -252,6 +252,17 @@ public:
         if (len_ == capacity()) reserve(usize(1));
         append_unchecked(rstd::move(value));
     }
+    [[clang::annotate("safety::borrow_transfer", -1, "Element", "Some.value")]]
+    auto pop() -> Option<T> {
+        if (is_empty()) return None();
+        auto last = slot(bytes(), len_ - usize(1));
+        [[unsafe]] {
+            T value = rstd::ptr_::move_out(last);
+            --len_;
+            rstd::ptr_::destroy(last);
+            return Some(rstd::move(value));
+        }
+    }
 
     auto try_extend_from_slice(slice<T> source) -> Result<empty, TryReserveError>
         requires Impled<T, Clone>
