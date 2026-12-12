@@ -182,6 +182,10 @@ auto Directory::open(ref<Path> path) -> IOResult<Directory> {
     return Err(unsupported_error());
 }
 
+auto Directory::open_at(RawFd) -> IOResult<Directory> {
+    return Err(unsupported_error());
+}
+
 auto Directory::next() -> Option<IOResult<DirectoryEntryData>> {
     return None();
 }

@@ -599,6 +599,10 @@ using ::fstat;
 using ::fstatat;
 using ::lstat;
 using ::opendir;
+using ::fdopendir;
+inline auto directory_fd(::DIR* directory) noexcept -> int {
+    [[unsafe]] { return dirfd(directory); }
+}
 using ::readdir;
 using ::closedir;
 using ::rename;

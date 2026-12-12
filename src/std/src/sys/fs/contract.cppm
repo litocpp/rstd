@@ -2,9 +2,7 @@ export module rstd:sys.fs.contract;
 import :fs.types;
 import rstd.io;
 import :time;
-import rstd.alloc;
-
-using ::alloc::vec::Vec;
+import rstd.ffi;
 
 namespace rstd::sys::fs
 {
@@ -42,8 +40,8 @@ export struct MetadataData {
     u32                            gid {};
 };
 
-export struct DirectoryEntryData {
-    Vec<u8>                name;
+export struct [[safety::borrowed]] DirectoryEntryData {
+    ref<rstd::ffi::OsStr>  name;
     rstd::fs::FileTypeKind file_type;
 };
 

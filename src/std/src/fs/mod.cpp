@@ -546,24 +546,32 @@ auto ReadDir::operator=(ReadDir&& other) noexcept -> ReadDir& {
 ReadDir::~ReadDir() = default;
 
 auto ReadDir::next() -> Option<FsResult<DirEntry>> {
-    auto result = m_directory.next();
-    if (result.is_none()) return None();
-    auto entry_result = rstd::move(result).unwrap_unchecked();
-    if (entry_result.is_err()) {
-        return Some(FsResult<DirEntry>(Err(rstd::move(entry_result).unwrap_err_unchecked())));
-    }
-    auto entry = rstd::move(entry_result).unwrap_unchecked();
-    auto parent =
-        rstd::path::PathBuf::from(rstd::ffi::OsString::from(m_parent.as_path().as_os_str()));
-    [[unsafe]] {
-        auto name = rstd::ffi::OsString::from_encoded_bytes_unchecked(rstd::move(entry.name));
-        return Some(FsResult<DirEntry>(
-            Ok(DirEntry { rstd::move(parent), rstd::move(name), FileType { entry.file_type } })));
-    }
+    return m_directory.next().map([this](auto item) -> FsResult<DirEntry> {
+        auto entry = rstd_try(rstd::move(item));
+        return Ok(
+            DirEntry { m_parent.clone(), entry.name.to_os_string(), FileType { entry.file_type } });
+    });
+}
+
+auto DirEntries::next() & -> Option<FsResult<DirEntryRef>> {
+    return m_directory.next().map([this](auto item) -> FsResult<DirEntryRef> {
+        auto entry = rstd_try(rstd::move(item));
+        if (entry.file_type == FileTypeKind::Unknown) {
+            auto info = rstd_try(sys_fs::metadata_at(m_directory.as_raw_fd(), entry.name, false));
+            entry.file_type = info.file_type;
+        }
+        return Ok(DirEntryRef { FileType { entry.file_type }, entry.name });
+    });
 }
 
 auto Dir::open(ref<Path> path) -> FsResult<Dir> {
     return open_with(path, OpenOptions::make().read(true));
+}
+
+auto Dir::open_nofollow(ref<Path> path) -> FsResult<Dir> {
+    return sys_fs::open_directory_nofollow(None(), path).map([](OwnedFd fd) {
+        return Dir(rstd::move(fd));
+    });
 }
 
 auto Dir::open_with(ref<Path> path, const OpenOptions& options) -> FsResult<Dir> {
@@ -578,8 +586,20 @@ auto Dir::open_for_traversal(ref<Path> path) -> FsResult<Dir> {
     });
 }
 
+auto Dir::entries() const -> FsResult<DirEntries> {
+    return sys_fs::Directory::open_at(m_fd.as_raw_fd()).map([](sys_fs::Directory directory) {
+        return DirEntries(rstd::move(directory));
+    });
+}
+
 auto Dir::open_dir(ref<Path> path) const -> FsResult<Dir> {
     return open_dir_with(path, OpenOptions::make().read(true));
+}
+
+auto Dir::open_dir_nofollow(ref<Path> path) const -> FsResult<Dir> {
+    return sys_fs::open_directory_nofollow(Some(m_fd.as_raw_fd()), path).map([](OwnedFd fd) {
+        return Dir(rstd::move(fd));
+    });
 }
 
 auto Dir::open_dir_with(ref<Path> path, const OpenOptions& options) const -> FsResult<Dir> {

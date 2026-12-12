@@ -28,6 +28,7 @@ using rstd::os::fd::RawFd;
 using rstd::path::Path;
 using rstd::path::PathBuf;
 using rstd::ffi::CStr;
+using rstd::ffi::OsStr;
 using rstd::ffi::OsString;
 using ::alloc::ffi::CString;
 using ::alloc::vec::Vec;
@@ -168,6 +169,22 @@ auto open_directory(ref<Path> path, const OpenOptionsData& options) -> IOResult<
     auto configured = options;
     configured.custom_flags |= i32(libc::O_DIRECTORY);
     return open(path, configured);
+}
+
+auto open_directory_nofollow(Option<RawFd> parent, ref<Path> path) -> IOResult<OwnedFd> {
+    // A trailing slash would make the final name an intermediate component for O_NOFOLLOW.
+    auto bytes = ref<OsStr>::encoded_bytes(path.as_os_str());
+    auto end   = bytes.len();
+    while (end > usize {} && bytes[end - usize(1)] == u8('/')) --end;
+    if (end > usize {} && end != bytes.len()) {
+        [[unsafe]] {
+            path =
+                ref<Path>(ref<OsStr>::from_encoded_bytes_unchecked(bytes.subslice(usize {}, end)));
+        }
+    }
+    auto options = OpenOptionsData { .read = true, .custom_flags = i32(libc::O_NOFOLLOW) };
+    if (parent.is_some()) return open_at(*parent, path, options, true);
+    return open_directory(path, options);
 }
 
 auto open_directory_for_traversal(ref<Path> path) -> IOResult<OwnedFd> {
@@ -534,21 +551,38 @@ auto Directory::open(ref<Path> path) -> IOResult<Directory> {
     return Ok(Directory { handle });
 }
 
+auto Directory::open_at(RawFd dir) -> IOResult<Directory> {
+    using namespace rstd::literals;
+    // A duplicated descriptor would share the caller's directory offset.
+    auto fd     = rstd_try(open_directory_nofollow(Some(dir), "."_str));
+    auto handle = libc::fdopendir(fd.as_raw_fd());
+    if (! handle) return Err(last_error());
+    (void)rstd::move(fd).into_raw_fd();
+    return Ok(Directory { handle });
+}
+
+auto Directory::as_raw_fd() const noexcept -> RawFd {
+    return m_handle ? libc::directory_fd(m_handle) : rstd::os::fd::INVALID_RAW_FD;
+}
+
 auto Directory::next() -> Option<IOResult<DirectoryEntryData>> {
     if (! m_handle) return None();
     while (true) {
         libc::get_errno() = 0;
         auto entry        = libc::readdir(m_handle);
         if (! entry) {
-            if (libc::get_errno() == 0) return None();
-            return Some(IOResult<DirectoryEntryData>(Err(last_error())));
+            auto error = libc::get_errno();
+            if (error == libc::EINTR) continue;
+            close();
+            if (error == 0) return None();
+            return Some(IOResult<DirectoryEntryData>(Err(Error::from_raw_os_error(i32(error)))));
         }
         [[unsafe]] {
             auto name = entry->d_name;
             if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))) continue;
-            auto bytes = Vec<u8>::from(CStr::from_ptr(name).to_bytes());
+            auto c_name = CStr::from_ptr(name);
             return Some(IOResult<DirectoryEntryData>(Ok(DirectoryEntryData {
-                .name      = rstd::move(bytes),
+                .name      = ref<OsStr>::from_encoded_bytes_unchecked(c_name.to_bytes()),
                 .file_type = file_type_from_dirent(entry->d_type),
             })));
         }

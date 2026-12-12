@@ -75,13 +75,20 @@ TEST(Fs, NativeFilenameRoundTrip) {
     using rstd::os::unix::ffi::OsStrExt;
     auto temporary = rstd::fs::TempDir::make("rstd-native-fs"_str).unwrap();
     auto root      = rstd::path::PathBuf::from(temporary.path().as_os_str().to_os_string());
-    auto name      = OsStrExt::from_bytes("file-\xff"_bytes);
-    auto source    = root.join(rstd::ref<rstd::path::Path>(name));
-    auto destination =
-        root.join(rstd::ref<rstd::path::Path>(OsStrExt::from_bytes("copy-\xfe"_bytes)));
-    auto renamed =
-        root.join(rstd::ref<rstd::path::Path>(OsStrExt::from_bytes("rename-\xfd"_bytes)));
-    auto link = root.join("link"_str);
+#if RSTD_VENDOR_APPLE
+    // APFS rejects ill-formed UTF-8 before the directory can be enumerated.
+    auto name         = OsStrExt::from_bytes("file-文件"_bytes);
+    auto copy_name    = OsStrExt::from_bytes("copy-副本"_bytes);
+    auto renamed_name = OsStrExt::from_bytes("rename-移动"_bytes);
+#else
+    auto name         = OsStrExt::from_bytes("file-\xff"_bytes);
+    auto copy_name    = OsStrExt::from_bytes("copy-\xfe"_bytes);
+    auto renamed_name = OsStrExt::from_bytes("rename-\xfd"_bytes);
+#endif
+    auto source      = root.join(name);
+    auto destination = root.join(copy_name);
+    auto renamed     = root.join(renamed_name);
+    auto link        = root.join("link"_str);
     ASSERT_TRUE(rstd::fs::write(source.as_path(), "content"_bytes).is_ok());
     EXPECT_EQ(rstd::fs::read(source.as_path()).unwrap().as_slice(), "content"_bytes);
     EXPECT_TRUE(rstd::fs::copy(source.as_path(), destination.as_path()).is_ok());

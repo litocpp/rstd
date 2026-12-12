@@ -6,6 +6,7 @@ export import :time;
 import rstd.os.fd;
 import :sys.fs;
 
+using rstd::ffi::OsStr;
 using rstd::io::Error;
 using rstd::io::ErrorKind;
 using rstd::io::SeekFrom;
@@ -29,6 +30,8 @@ export class File;
 export class FileLock;
 export class Metadata;
 export class ReadDir;
+export class Dir;
+export class DirEntries;
 
 export class TempDir {
     Option<rstd::path::PathBuf> m_path;
@@ -68,6 +71,7 @@ export class FileType {
     explicit FileType(FileTypeKind kind) noexcept: m_kind(kind) {}
     friend class MetadataFactory;
     friend class ReadDir;
+    friend class DirEntries;
 
 public:
     FileType() noexcept = default;
@@ -277,6 +281,37 @@ public:
     }
 };
 
+export class [[safety::borrowed]] DirEntryRef {
+    ref<OsStr> m_name;
+    FileType   m_type;
+
+    DirEntryRef(FileType type, ref<OsStr> name [[clang::lifetimebound]]
+                ) noexcept
+        : m_name(name), m_type(type) {}
+    friend class DirEntries;
+
+public:
+    auto file_name() const noexcept -> ref<OsStr> { return m_name; }
+    auto file_type() const noexcept -> FileType { return m_type; }
+};
+
+export class DirEntries {
+    rstd::sys::fs::Directory m_directory;
+
+    explicit DirEntries(rstd::sys::fs::Directory directory) noexcept
+        : m_directory(rstd::move(directory)) {}
+    friend class Dir;
+
+public:
+    DirEntries(DirEntries const&)                        = delete;
+    auto operator=(DirEntries const&) -> DirEntries&     = delete;
+    DirEntries(DirEntries&&) noexcept                    = default;
+    auto operator=(DirEntries&&) noexcept -> DirEntries& = default;
+
+    /// The name is borrowed until the next advance, move or destruction of this stream.
+    auto next() & [[clang::lifetimebound]] -> Option<FsResult<DirEntryRef>>;
+};
+
 // Paths use native resolution relative to this handle, not a confined directory boundary.
 // Windows relative operations use NT paths (backslash separators, no DOS normalization).
 // Only open_file/open_file_with also accept absolute DOS paths on Windows.
@@ -291,6 +326,8 @@ public:
     Dir(Dir&&) noexcept                           = default;
     auto        operator=(Dir&&) noexcept -> Dir& = default;
     static auto open(ref<Path> path) -> FsResult<Dir>;
+    /// Reject a final symbolic link, including all Windows reparse points.
+    static auto open_nofollow(ref<Path> path) -> FsResult<Dir>;
     static auto open_with(ref<Path> path, const OpenOptions& options) -> FsResult<Dir>;
     static auto open_for_traversal(ref<Path> path) -> FsResult<Dir>;
     auto        try_clone() const -> FsResult<Dir> {
@@ -298,7 +335,11 @@ public:
             return Dir(rstd::move(fd));
         });
     }
+    /// Opens an independent stream, requesting permission to list this directory.
+    auto entries() const -> FsResult<DirEntries>;
     auto open_dir(ref<Path> path) const -> FsResult<Dir>;
+    /// Applies open_nofollow's final-component check relative to this directory.
+    auto open_dir_nofollow(ref<Path> path) const -> FsResult<Dir>;
     auto open_dir_with(ref<Path> path, const OpenOptions& options) const -> FsResult<Dir>;
     auto open_file(ref<Path> path) const -> FsResult<File>;
     auto open_file_with(ref<Path> path, const OpenOptions& options) const -> FsResult<File>;

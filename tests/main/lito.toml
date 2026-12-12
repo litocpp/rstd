@@ -136,6 +136,7 @@ sources = [
   "process.cpp",
   "os_fd.cpp",
   "fs.cpp",
+  "fs_dir.cpp",
   "net.cpp",
   "process_windows.cpp",
   "fs_windows.cpp",

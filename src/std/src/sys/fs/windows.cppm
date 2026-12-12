@@ -27,6 +27,7 @@ namespace rstd::sys::fs::windows
 export auto open(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd>;
 export auto open_directory(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd>;
 export auto open_directory_for_traversal(ref<Path> path) -> IOResult<OwnedFd>;
+export auto open_directory_nofollow(Option<RawFd> parent, ref<Path> path) -> IOResult<OwnedFd>;
 export auto open_at(RawFd dir, ref<Path> path, OpenOptionsData const& options, bool directory)
     -> IOResult<OwnedFd>;
 export auto metadata_at(RawFd dir, ref<Path> path, bool follow) -> IOResult<MetadataData>;
@@ -60,11 +61,17 @@ export auto canonicalize(ref<Path> path) -> IOResult<PathBuf>;
 export auto create_dir(ref<Path> path) -> IOResult<empty>;
 
 export class Directory {
-    libc::HANDLE           m_handle { libc::M_INVALID_HANDLE_VALUE };
-    libc::WIN32_FIND_DATAW m_entry {};
-    bool                   m_pending { true };
+    struct State {
+        OwnedFd             handle;
+        rstd::ffi::OsString name;
+        rstd::size_t        offset {};
+        alignas(libc::FILE_FULL_DIR_INFO) wchar_t buffer[16 * 1024];
 
-    void close() noexcept;
+        explicit State(OwnedFd fd) noexcept: handle(rstd::move(fd)) {}
+    };
+    Option<::alloc::boxed::Box<State>> m_state;
+
+    explicit Directory(OwnedFd handle);
 
 public:
     Directory() noexcept                           = default;
@@ -72,9 +79,10 @@ public:
     auto operator=(Directory const&) -> Directory& = delete;
     Directory(Directory&& other) noexcept;
     auto operator=(Directory&& other) noexcept -> Directory&;
-    ~Directory();
 
     static auto open(ref<Path> path) -> IOResult<Directory>;
+    static auto open_at(RawFd dir) -> IOResult<Directory>;
+    auto        as_raw_fd() const noexcept -> RawFd;
     auto        next() -> Option<IOResult<DirectoryEntryData>>;
 };
 

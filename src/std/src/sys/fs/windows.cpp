@@ -259,17 +259,23 @@ auto open(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd> {
     [[unsafe]] { return Ok(OwnedFd::from_raw_fd(static_cast<RawFd>(handle.unwrap_unchecked()))); }
 }
 
-auto open_directory_native(ref<Path> path, libc::DWORD access, libc::DWORD flags)
-    -> IOResult<OwnedFd> {
-    auto    raw = rstd_try(open_native(
-        path, access, libc::M_OPEN_EXISTING, flags | libc::M_FILE_FLAG_BACKUP_SEMANTICS));
-    OwnedFd handle;
-    [[unsafe]] { handle = OwnedFd::from_raw_fd(raw); }
+auto check_directory(OwnedFd handle, bool reject_reparse) -> IOResult<OwnedFd> {
     libc::BY_HANDLE_FILE_INFORMATION info {};
-    if (! libc::GetFileInformationByHandle(raw, &info)) return Err(windows_error());
-    if ((info.dwFileAttributes & libc::M_FILE_ATTRIBUTE_DIRECTORY) == 0)
+    if (! libc::GetFileInformationByHandle(handle.as_raw_fd(), &info)) return Err(windows_error());
+    if (file_type_from_attributes(info.dwFileAttributes, reject_reparse) !=
+        rstd::fs::FileTypeKind::Directory)
         return Err(Error::from_kind(ErrorKind { ErrorKind::NotADirectory }));
     return Ok(rstd::move(handle));
+}
+
+auto open_directory_native(ref<Path>   path,
+                           libc::DWORD access,
+                           libc::DWORD flags,
+                           bool        reject_reparse = false) -> IOResult<OwnedFd> {
+    if (reject_reparse) flags |= libc::M_FILE_FLAG_OPEN_REPARSE_POINT;
+    auto raw = rstd_try(open_native(
+        path, access, libc::M_OPEN_EXISTING, flags | libc::M_FILE_FLAG_BACKUP_SEMANTICS));
+    [[unsafe]] { return check_directory(OwnedFd::from_raw_fd(raw), reject_reparse); }
 }
 
 auto open_directory(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd> {
@@ -295,14 +301,11 @@ auto nt_error(long status) noexcept -> Error {
     return Error::from_raw_os_error(i32(libc::RtlNtStatusToDosError(status)));
 }
 
-auto open_relative(RawFd       dir,
-                   ref<Path>   path,
-                   libc::DWORD access,
-                   libc::DWORD disposition,
-                   libc::DWORD create_options) -> IOResult<OwnedFd> {
-    auto wide   = rstd_try(relative_path_wide(path));
-    auto length = static_cast<unsigned short>(wide.len().to_primitive() * sizeof(wchar_t));
-    libc::UNICODE_STRING    name { length, length, wide.as_mut_ptr() };
+auto open_relative_native(RawFd                dir,
+                          libc::UNICODE_STRING name,
+                          libc::DWORD          access,
+                          libc::DWORD          disposition,
+                          libc::DWORD          create_options) -> IOResult<OwnedFd> {
     libc::OBJECT_ATTRIBUTES attributes {};
     attributes.Length        = sizeof(attributes);
     attributes.RootDirectory = dir;
@@ -323,6 +326,30 @@ auto open_relative(RawFd       dir,
                                      0);
     if (status < 0) return Err(nt_error(status));
     [[unsafe]] { return Ok(OwnedFd::from_raw_fd(handle)); }
+}
+
+auto open_relative(RawFd       dir,
+                   ref<Path>   path,
+                   libc::DWORD access,
+                   libc::DWORD disposition,
+                   libc::DWORD create_options) -> IOResult<OwnedFd> {
+    auto wide   = rstd_try(relative_path_wide(path));
+    auto length = static_cast<unsigned short>(wide.len().to_primitive() * sizeof(wchar_t));
+    libc::UNICODE_STRING name { length, length, wide.as_mut_ptr() };
+    return open_relative_native(dir, name, access, disposition, create_options);
+}
+
+auto open_directory_nofollow(Option<RawFd> parent, ref<Path> path) -> IOResult<OwnedFd> {
+    if (parent.is_none())
+        return open_directory_native(
+            path, libc::M_GENERIC_READ, libc::M_FILE_ATTRIBUTE_NORMAL, true);
+    auto handle =
+        rstd_try(open_relative(*parent,
+                               path,
+                               libc::M_GENERIC_READ,
+                               libc::M_FILE_OPEN,
+                               libc::M_FILE_DIRECTORY_FILE | libc::M_FILE_OPEN_REPARSE_POINT));
+    return check_directory(rstd::move(handle), true);
 }
 
 auto open_at(RawFd dir, ref<Path> path, OpenOptionsData const& options, bool directory)
@@ -770,71 +797,80 @@ auto create_dir(ref<Path> path) -> IOResult<empty> {
     return Ok(empty {});
 }
 
-void Directory::close() noexcept {
-    if (m_handle != libc::M_INVALID_HANDLE_VALUE) (void)libc::FindClose(m_handle);
-    m_handle = libc::M_INVALID_HANDLE_VALUE;
+Directory::Directory(OwnedFd handle)
+    : m_state(Some(::alloc::boxed::Box<State>::make(rstd::move(handle)))) {
 }
 
-Directory::Directory(Directory&& other) noexcept
-    : m_handle(other.m_handle), m_entry(other.m_entry), m_pending(other.m_pending) {
-    other.m_handle = libc::M_INVALID_HANDLE_VALUE;
+Directory::Directory(Directory&& other) noexcept: m_state(other.m_state.take()) {
 }
 
 auto Directory::operator=(Directory&& other) noexcept -> Directory& {
-    if (this != &other) {
-        close();
-        m_handle       = other.m_handle;
-        m_entry        = other.m_entry;
-        m_pending      = other.m_pending;
-        other.m_handle = libc::M_INVALID_HANDLE_VALUE;
-    }
+    if (this != &other) m_state = other.m_state.take();
     return *this;
 }
 
-Directory::~Directory() {
-    close();
+auto Directory::open(ref<Path> path) -> IOResult<Directory> {
+    auto handle =
+        rstd_try(open_directory_native(path,
+                                       libc::M_FILE_LIST_DIRECTORY | libc::M_FILE_READ_ATTRIBUTES,
+                                       libc::M_FILE_ATTRIBUTE_NORMAL));
+    return Ok(Directory { rstd::move(handle) });
 }
 
-auto Directory::open(ref<Path> path) -> IOResult<Directory> {
-    auto wide = path_wide(path);
-    if (wide.is_err()) return Err(rstd::move(wide).unwrap_err_unchecked());
-    auto pattern = rstd::move(wide).unwrap_unchecked();
-    (void)pattern.pop();
-    if (! pattern.is_empty()) {
-        auto last = pattern[pattern.len() - usize(1)];
-        if (last != L'\\' && last != L'/') pattern.push(L'\\');
-    }
-    pattern.push(L'*');
-    pattern.push(L'\0');
+auto Directory::open_at(RawFd dir) -> IOResult<Directory> {
+    // An empty NT name reopens the directory itself with a fresh enumeration position.
+    auto handle = rstd_try(open_relative_native(
+        dir, {}, libc::M_FILE_LIST_DIRECTORY, libc::M_FILE_OPEN, libc::M_FILE_DIRECTORY_FILE));
+    return Ok(Directory { rstd::move(handle) });
+}
 
-    auto result     = Directory {};
-    result.m_handle = libc::FindFirstFileW(pattern.as_ptr(), &result.m_entry);
-    if (result.m_handle == libc::M_INVALID_HANDLE_VALUE) return Err(windows_error());
-    return Ok(rstd::move(result));
+auto Directory::as_raw_fd() const noexcept -> RawFd {
+    return m_state.is_some() ? (**m_state).handle.as_raw_fd() : libc::M_INVALID_HANDLE_VALUE;
 }
 
 auto Directory::next() -> Option<IOResult<DirectoryEntryData>> {
-    if (m_handle == libc::M_INVALID_HANDLE_VALUE) return None();
+    if (m_state.is_none()) return None();
+    auto& state = **m_state;
     while (true) {
-        if (m_pending) {
-            m_pending = false;
-        } else if (! libc::FindNextFileW(m_handle, &m_entry)) {
+        if (state.offset == 0 &&
+            ! libc::GetFileInformationByHandleEx(state.handle.as_raw_fd(),
+                                                 libc::M_FILE_FULL_DIRECTORY_INFO_CLASS,
+                                                 state.buffer,
+                                                 sizeof(state.buffer))) {
             auto error = libc::GetLastError();
+            m_state    = None();
             if (error == libc::M_ERROR_NO_MORE_FILES) return None();
             return Some(IOResult<DirectoryEntryData>(Err(Error::from_raw_os_error(i32(error)))));
         }
 
         [[unsafe]] {
-            auto* name = m_entry.cFileName;
-            if (name[0] == L'.' && (name[1] == L'\0' || (name[1] == L'.' && name[2] == L'\0')))
+            // FileName[1] marks a variable-length UTF-16 tail in the batch.
+            using Info               = libc::FILE_FULL_DIR_INFO;
+            constexpr auto header    = __builtin_offsetof(Info, FileName);
+            auto           remaining = sizeof(state.buffer) - state.offset;
+            auto           record    = state.buffer + state.offset / sizeof(wchar_t);
+            Info           info {};
+            rstd::mem::memcpy(&info, record, usize(header));
+            auto next  = info.NextEntryOffset;
+            auto bytes = info.FileNameLength;
+            if (bytes == 0 || bytes % sizeof(wchar_t) != 0 || bytes > remaining - header ||
+                (next != 0 && (next < header + bytes || next > remaining - header ||
+                               next % sizeof(wchar_t) != 0))) {
+                m_state = None();
+                return Some(IOResult<DirectoryEntryData>(
+                    Err(Error::from_kind(ErrorKind { ErrorKind::InvalidData }))));
+            }
+            state.offset = next == 0 ? 0 : state.offset + next;
+            auto name    = record + header / sizeof(wchar_t);
+            auto length  = bytes / sizeof(wchar_t);
+            if (name[length - 1] == L'\0') --length;
+            if ((length == 1 && name[0] == L'.') ||
+                (length == 2 && name[0] == L'.' && name[1] == L'.'))
                 continue;
-            auto length = rstd::size_t {};
-            while (length < sizeof(m_entry.cFileName) / sizeof(wchar_t) && name[length] != L'\0')
-                ++length;
-            auto converted = rstd::sys::os_str::windows::from_wide(name, usize(length));
+            state.name = rstd::sys::os_str::windows::from_wide(name, usize(length));
             return Some(IOResult<DirectoryEntryData>(Ok(DirectoryEntryData {
-                .name      = rstd::move(converted).into_encoded_bytes(),
-                .file_type = file_type_from_attributes(m_entry.dwFileAttributes),
+                .name      = state.name.as_os_str(),
+                .file_type = file_type_from_attributes(info.FileAttributes),
             })));
         }
     }

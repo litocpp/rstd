@@ -57,6 +57,8 @@ public:
     ~Directory()                                       = default;
 
     static auto open(ref<Path> path) -> IOResult<Directory>;
+    static auto open_at(RawFd dir) -> IOResult<Directory>;
+    auto        as_raw_fd() const noexcept -> RawFd { return os::fd::INVALID_RAW_FD; }
     auto        next() -> Option<IOResult<DirectoryEntryData>>;
 };
 
