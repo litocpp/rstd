@@ -473,7 +473,7 @@ public:
 /// A contiguous growable array type, analogous to Rust's `Vec<T>`.
 /// \tparam T The element type, which must be `Sized`.
 export template<typename T, typename A>
-class [[safety::owner]] Vec {
+class [[safety::owner, clang::annotate("safety::borrow_carrier", 0)]] Vec {
     RawVec<T, A> m_buf;
     usize        m_len;
 
@@ -840,6 +840,7 @@ public:
 
     /// Constructs an element in-place at the back of the vector.
     template<typename... Args>
+    [[clang::annotate("safety::borrow_append", 0)]]
     constexpr decltype(auto) emplace_back(Args&&... args) {
         if (m_len == m_buf.cap) reserve(usize(1));
         auto slot = m_buf.ptr_at(m_len);
@@ -850,16 +851,20 @@ public:
 
     /// Appends an element to the back of the vector by moving it.
     /// \param value The value to append.
-    [[clang::exclude_from_explicit_instantiation]]
+    [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_append", 0)]]
     constexpr void push(T&& value) {
         (void)emplace_back(rstd::move(value));
     }
 
     /// Inserts before `index`, preserving order. Panics if `index > len()`.
     /// Takes O(len()) time; reallocation invalidates existing borrows.
-    constexpr void insert(usize index, T&& value) { (void)insert_mut(index, rstd::move(value)); }
+    [[clang::annotate("safety::borrow_append", 1)]]
+    constexpr void insert(usize index, T&& value) {
+        (void)insert_mut(index, rstd::move(value));
+    }
 
     /// Inserts and borrows the new element. Shifted slots no longer hold their original values.
+    [[clang::annotate("safety::borrow_append", 1)]]
     constexpr auto insert_mut(usize index, T&& value) [[clang::lifetimebound]] -> mut_ref<T> {
         if (index > m_len) {
             rstd::panic { "Vec insertion index {} exceeds length {}", index, m_len };
@@ -884,6 +889,7 @@ public:
 
     /// Removes the last element from the vector and returns it, or `None` if empty.
     /// \return An `Option<T>` containing the removed element.
+    [[clang::annotate("safety::borrow_transfer", -1, "Element", "Some.value")]]
     constexpr auto pop() -> Option<T> {
         if (m_len == usize()) {
             return None();
@@ -898,7 +904,7 @@ public:
 
     /// Appends a cloned copy of the element to the back of the vector.
     /// \param value The value to clone and append.
-    [[clang::exclude_from_explicit_instantiation]]
+    [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_append", 0)]]
     constexpr void push_back(const T& value)
         requires Impled<T, Clone>
     {
@@ -1005,7 +1011,9 @@ public:
     /// Returns a mutable reference to the element at the given index, panicking if out of bounds.
     /// \param index The index of the element.
     /// \return A mutable reference to the element.
-    [[clang::exclude_from_explicit_instantiation]] [[safety::not_invalidating]]
+    [[clang::exclude_from_explicit_instantiation,
+      clang::annotate("safety::borrow_element"),
+      safety::not_invalidating]]
     constexpr decltype(auto) at(usize index) [[clang::lifetimebound]] {
         if (index >= m_len) rstd::panic { "Vec index out of bounds" };
         return m_buf.ptr_at(index).get();
@@ -1013,19 +1021,21 @@ public:
     /// Returns a const reference to the element at the given index, panicking if out of bounds.
     /// \param index The index of the element.
     /// \return A const reference to the element.
-    [[clang::exclude_from_explicit_instantiation]]
+    [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_element")]]
     constexpr decltype(auto) at(usize index) const [[clang::lifetimebound]] {
         if (index >= m_len) rstd::panic { "Vec index out of bounds" };
         return m_buf.ptr_at(index).as_ptr().get();
     }
 
     /// Indexes into the vector, panicking if out of bounds.
-    [[clang::exclude_from_explicit_instantiation]] [[safety::not_invalidating]]
+    [[clang::exclude_from_explicit_instantiation,
+      clang::annotate("safety::borrow_element"),
+      safety::not_invalidating]]
     constexpr decltype(auto) operator[](usize index) [[clang::lifetimebound]] {
         return at(index);
     }
     /// Indexes into the vector (const), panicking if out of bounds.
-    [[clang::exclude_from_explicit_instantiation]]
+    [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_element")]]
     constexpr decltype(auto) operator[](usize index) const [[clang::lifetimebound]] {
         return at(index);
     }
@@ -1092,6 +1102,7 @@ public:
     }
 
     template<typename B>
+    [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
     auto clone_in(B allocator) const -> Vec<T, B>
         requires rstd::Impled<T, rstd::clone::Clone>
     {
@@ -1100,6 +1111,7 @@ public:
         return result;
     }
 
+    [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
     auto clone() const -> Vec
         requires rstd::Impled<T, rstd::clone::Clone> && rstd::alloc::CloneableAllocator<A>
     {
@@ -1122,7 +1134,7 @@ public:
     }
 
     /// Clears the vector, destroying all elements but not deallocating memory.
-    [[gnu::always_inline]]
+    [[gnu::always_inline, clang::annotate("safety::borrow_clear")]]
     constexpr void clear() {
         if constexpr (mtp::triv_drop<T>) {
             m_len = usize();
