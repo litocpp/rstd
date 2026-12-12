@@ -111,7 +111,7 @@ union union_pack<Base, T, Rest...> {
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get() & noexcept {
         if constexpr (I == Base)
             return (head);
@@ -120,7 +120,7 @@ union union_pack<Base, T, Rest...> {
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get() const& noexcept {
         if constexpr (I == Base)
             return (head);
@@ -129,7 +129,7 @@ union union_pack<Base, T, Rest...> {
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get() && noexcept {
         if constexpr (I == Base)
             return static_cast<T&&>(head);
@@ -138,7 +138,7 @@ union union_pack<Base, T, Rest...> {
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get() const&& noexcept {
         if constexpr (I == Base)
             return static_cast<T const&&>(head);
@@ -338,10 +338,7 @@ public:
     replace(in_place_index_t<I>,
             Args&&... args) noexcept(mtp::noex_init_v<type_at_t<I, Ts...>, Args...>) {
         using next_type = type_at_t<I, Ts...>;
-        if constexpr (mtp::noex_init<next_type, Args...>) {
-            destroy();
-            construct(in_place_index<I>, rstd::forward<Args>(args)...);
-        } else if constexpr (mtp::noex_move<next_type>) {
+        if constexpr (! mtp::noex_init<next_type, Args...> && mtp::noex_move<next_type>) {
             next_type tmp(rstd::forward<Args>(args)...);
             destroy();
             construct(in_place_index<I>, rstd::move(tmp));
@@ -352,43 +349,43 @@ public:
     }
 
     constexpr void destroy() noexcept {
-        if (index_ != invalid_index) {
-            destroy_impl<0>();
-            index_ = invalid_index;
+        if constexpr (! (mtp::triv_drop<Ts> && ...)) {
+            if (index_ != invalid_index) destroy_impl<0>();
         }
+        index_ = invalid_index;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto index() const noexcept -> rstd::size_t {
         return static_cast<rstd::size_t>(index_);
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto is(in_place_index_t<I>) const noexcept -> bool {
         return index_ == static_cast<index_type>(I);
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(in_place_index_t<I>) & noexcept {
         return data_.template get<I>();
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(in_place_index_t<I>) const& noexcept {
         return data_.template get<I>();
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(in_place_index_t<I>) && noexcept {
         return rstd::move(data_).template get<I>();
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(in_place_index_t<I>) const&& noexcept {
         return static_cast<union_pack<0, Ts...> const&&>(data_).template get<I>();
     }
@@ -411,13 +408,13 @@ public:
         index_ = static_cast<index_type>(I);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto index() const noexcept -> rstd::size_t {
         return static_cast<rstd::size_t>(index_);
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto is(in_place_index_t<I>) const noexcept -> bool {
         return index_ == static_cast<index_type>(I);
     }
@@ -501,6 +498,16 @@ consteval auto case_index() -> rstd::size_t {
 template<auto V, typename First, typename... Rest>
 using case_for_t = case_at_t<case_index<V, First, Rest...>(), First, Rest...>;
 
+struct access {
+    // The caller has checked the active tag.
+    template<auto V, typename Self>
+    [[nodiscard, gnu::always_inline]]
+    static constexpr decltype(auto) get_unchecked(Self&& self) noexcept {
+        constexpr auto i = mtp::rm_cvf<Self>::template index_for<V>();
+        return rstd::forward<Self>(self).storage_.get(in_place_index<i>);
+    }
+};
+
 template<typename...>
 inline constexpr bool dependent_false = false;
 
@@ -563,6 +570,8 @@ class Choice {
 
 export template<typename First, typename... Rest>
 class Choice<First, Rest...> final {
+    friend struct choice_detail::access;
+
     using first_case   = First;
     using storage_type = choice_detail::storage_for_t<First, Rest...>;
 
@@ -776,7 +785,7 @@ public:
         return tags[index()];
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto index() const noexcept -> rstd::size_t {
         auto const value = storage_.index();
         if (value >= case_count) enum_detail::bad_enum_state();
@@ -784,42 +793,41 @@ public:
     }
 
     template<Tag V>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto is() const noexcept -> bool {
         return storage_.is(choice_detail::in_place_index<index_for<V>()>);
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() & noexcept {
         if (! is<V>()) enum_detail::bad_enum_state();
-        return storage_.get(choice_detail::in_place_index<index_for<V>()>);
+        return choice_detail::access::get_unchecked<V>(*this);
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() const& noexcept {
         if (! is<V>()) enum_detail::bad_enum_state();
-        return storage_.get(choice_detail::in_place_index<index_for<V>()>);
+        return choice_detail::access::get_unchecked<V>(*this);
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() && noexcept {
         if (! is<V>()) enum_detail::bad_enum_state();
-        return rstd::move(storage_).get(choice_detail::in_place_index<index_for<V>()>);
+        return choice_detail::access::get_unchecked<V>(rstd::move(*this));
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() const&& noexcept {
         if (! is<V>()) enum_detail::bad_enum_state();
-        return static_cast<storage_type const&&>(storage_).get(
-            choice_detail::in_place_index<index_for<V>()>);
+        return choice_detail::access::get_unchecked<V>(rstd::move(*this));
     }
 
     template<Tag V, typename... Args>

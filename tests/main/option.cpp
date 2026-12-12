@@ -80,6 +80,28 @@ struct TakeOnlyValue {
     }
 };
 
+constexpr auto move_preserves_source_state() -> bool {
+    int live  = 0;
+    int drops = 0;
+    {
+        auto source = Some(TakeOnlyValue(live, drops));
+        auto moved  = rstd::move(source);
+        if (source.is_none() || source->drops != nullptr) return false;
+        if (moved.is_none() || moved->drops != &drops || live != 2 || drops != 0) return false;
+
+        Option<TakeOnlyValue> empty;
+        auto                  moved_empty = rstd::move(empty);
+        if (empty.is_some() || moved_empty.is_some() || live != 2) return false;
+    }
+    return live == 0 && drops == 1;
+}
+
+static_assert(move_preserves_source_state());
+
+TEST(Option, MovePreservesSourceState) {
+    EXPECT_TRUE(move_preserves_source_state());
+}
+
 constexpr auto take_nonassignable_callback() -> bool {
     int  calls    = 0;
     auto callback = [&] {
@@ -145,6 +167,13 @@ TEST(Option, Basic) {
     EXPECT_FALSE(some.is_none());
     EXPECT_TRUE(some.is_some());
     EXPECT_EQ(*some, 42);
+}
+
+TEST(Option, RejectsEmptyDereference) {
+    Option<int> empty;
+    const auto& view = empty;
+    EXPECT_DEATH(static_cast<void>(*empty), "is_some");
+    EXPECT_DEATH(static_cast<void>(view.operator->()), "is_some");
 }
 
 TEST(Option, Reference) {

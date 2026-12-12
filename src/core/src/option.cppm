@@ -117,6 +117,9 @@ struct option_storage {
     using choice_type = rstd::Choice<rstd::choice_case<option_state::None, NonePayload>,
                                      rstd::choice_case<option_state::Some, SomePayload>>;
 
+    template<rstd::size_t I>
+    static constexpr auto state = I == 0 ? option_state::None : option_state::Some;
+
     choice_type choice_;
 
     constexpr option_storage() noexcept
@@ -124,25 +127,17 @@ struct option_storage {
 
     template<rstd::size_t I, typename... Args>
     explicit constexpr option_storage(option_in_place_t<I>, Args&&... args)
-        : choice_(choice_type::template with<I == 0 ? option_state::None : option_state::Some>(
-              rstd::forward<Args>(args)...)) {}
+        : choice_(choice_type::template with<state<I>>(rstd::forward<Args>(args)...)) {}
 
     template<rstd::size_t I, typename... Args>
     constexpr void replace(option_in_place_t<I>, Args&&... args) {
-        if constexpr (I == 0) {
-            choice_.template set<option_state::None>(rstd::forward<Args>(args)...);
-        } else {
-            choice_.template set<option_state::Some>(rstd::forward<Args>(args)...);
-        }
+        choice_.template set<state<I>>(rstd::forward<Args>(args)...);
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto is(option_in_place_t<I>) const noexcept -> bool {
-        if constexpr (I == 0)
-            return choice_.template is<option_state::None>();
-        else
-            return choice_.template is<option_state::Some>();
+        return choice_.template is<state<I>>();
     }
 
     [[nodiscard]]
@@ -155,40 +150,27 @@ struct option_storage {
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(option_in_place_t<I>) & noexcept {
-        if constexpr (I == 0)
-            return choice_.template as<option_state::None>();
-        else
-            return choice_.template as<option_state::Some>();
+        return rstd::choice_detail::access::get_unchecked<state<I>>(choice_);
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(option_in_place_t<I>) const& noexcept {
-        if constexpr (I == 0)
-            return choice_.template as<option_state::None>();
-        else
-            return choice_.template as<option_state::Some>();
+        return rstd::choice_detail::access::get_unchecked<state<I>>(choice_);
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(option_in_place_t<I>) && noexcept {
-        if constexpr (I == 0)
-            return rstd::move(choice_).template as<option_state::None>();
-        else
-            return rstd::move(choice_).template as<option_state::Some>();
+        return rstd::choice_detail::access::get_unchecked<state<I>>(rstd::move(choice_));
     }
 
     template<rstd::size_t I>
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(option_in_place_t<I>) const&& noexcept {
-        if constexpr (I == 0) {
-            return static_cast<choice_type const&&>(choice_).template as<option_state::None>();
-        } else {
-            return static_cast<choice_type const&&>(choice_).template as<option_state::Some>();
-        }
+        return rstd::choice_detail::access::get_unchecked<state<I>>(rstd::move(choice_));
     }
 };
 
@@ -210,12 +192,12 @@ struct option_storage<T&, NonePayload, SomePayload> {
         some_.value = rstd::forward<V>(val);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr bool is(option_in_place_t<0>) const noexcept {
         return some_.value == nullptr;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr bool is(option_in_place_t<1>) const noexcept {
         return some_.value != nullptr;
     }
@@ -230,42 +212,42 @@ struct option_storage<T&, NonePayload, SomePayload> {
         return true;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload& get(option_in_place_t<0>) & noexcept {
         return none_;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload const& get(option_in_place_t<0>) const& noexcept {
         return none_;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload&& get(option_in_place_t<0>) && noexcept {
         return rstd::move(none_);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload const&& get(option_in_place_t<0>) const&& noexcept {
         return rstd::move(none_);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload& get(option_in_place_t<1>) & noexcept {
         return some_;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload const& get(option_in_place_t<1>) const& noexcept {
         return some_;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload&& get(option_in_place_t<1>) && noexcept {
         return rstd::move(some_);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload const&& get(option_in_place_t<1>) const&& noexcept {
         return rstd::move(some_);
     }
@@ -302,12 +284,12 @@ struct zero_niche_option_storage {
         rstd::construct_at(_some_ptr(), rstd::forward<V>(val));
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr bool is(option_in_place_t<0>) const noexcept {
         return ! is(option_in_place<1>);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr bool is(option_in_place_t<1>) const noexcept {
         for (rstd::size_t i = 0; i < sizeof(m_storage); ++i) {
             if (m_storage[i] != rstd::byte(0)) {
@@ -327,42 +309,42 @@ struct zero_niche_option_storage {
         return true;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload& get(option_in_place_t<0>) & noexcept {
         return none_;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload const& get(option_in_place_t<0>) const& noexcept {
         return none_;
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload&& get(option_in_place_t<0>) && noexcept {
         return rstd::move(none_);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr NonePayload const&& get(option_in_place_t<0>) const&& noexcept {
         return rstd::move(none_);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload& get(option_in_place_t<1>) & noexcept {
         return *_some_ptr();
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload const& get(option_in_place_t<1>) const& noexcept {
         return *_some_ptr();
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload&& get(option_in_place_t<1>) && noexcept {
         return rstd::move(*_some_ptr());
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr SomePayload const&& get(option_in_place_t<1>) const&& noexcept {
         return rstd::move(*_some_ptr());
     }
@@ -419,28 +401,28 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
     using rstd_enum_storage_type = option_storage<T, None_payload, Some_payload>;
     rstd_enum_storage_type rstd_enum_storage_;
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto _ptr() const noexcept -> union_value_t const* {
         return rstd::addressof(rstd_enum_storage_.get(option_in_place<1>).value);
     }
 
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto _ptr() noexcept -> union_value_t* {
         return rstd::addressof(rstd_enum_storage_.get(option_in_place<1>).value);
     }
 
     template<typename V>
-    constexpr void _assign_val(V&& val) {
-        if constexpr (mtp::is_ref<T>) {
-            rstd_enum_storage_.replace(option_in_place<1>, rstd::addressof(val));
-        } else {
-            rstd_enum_storage_.replace(option_in_place<1>, rstd::forward<V>(val));
-        }
+    [[gnu::always_inline]]
+    static constexpr decltype(auto) _storage_arg(V&& val) noexcept {
+        if constexpr (mtp::is_ref<T>)
+            return rstd::addressof(val);
+        else
+            return rstd::forward<V>(val);
     }
 
     template<typename V>
-    constexpr void _construct_val(V&& val) {
-        _assign_val(rstd::forward<V>(val));
+    constexpr void _assign_val(V&& val) {
+        rstd_enum_storage_.replace(option_in_place<1>, _storage_arg(rstd::forward<V>(val)));
     }
 
     constexpr void _assign_none() { rstd_enum_storage_.replace(option_in_place<0>); }
@@ -489,6 +471,15 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
         }
     }
 
+    static constexpr auto _move_storage(Option&& other) noexcept(mtp::noex_move_v<union_value_t>)
+        -> rstd_enum_storage_type
+        requires mtp::user_move<union_value_t>
+    {
+        if (other.is_some())
+            return rstd_enum_storage_type(option_in_place<1>, _get(rstd::move(other)));
+        return {};
+    }
+
     auto _clone_some() const
         requires Impled<union_value_t, clone::Clone>
     {
@@ -515,13 +506,7 @@ public:
 
     constexpr Option(Option&& o) noexcept(mtp::noex_move_v<union_value_t>)
         requires mtp::user_move<union_value_t>
-        : rstd_enum_storage_(option_in_place<0>) {
-        if (o.is_some()) {
-            this->_construct_val(_get(rstd::move(o)));
-        } else {
-            this->_assign_none();
-        }
-    }
+        : rstd_enum_storage_(_move_storage(rstd::move(o))) {}
 
     inline ~Option() = default;
 
@@ -548,13 +533,16 @@ public:
     }
 
     /// Returns `true` if the option contains a value.
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr auto is_some() const noexcept -> bool {
         return rstd_enum_storage_.is(option_in_place<1>);
     }
 
     /// Returns `true` if the option is `None`.
-    constexpr auto is_none() const noexcept -> bool { return ! this->is_some(); }
+    [[gnu::always_inline]]
+    constexpr auto is_none() const noexcept -> bool {
+        return ! this->is_some();
+    }
 
     /// Returns `true` if the option contains a value and the predicate returns `true`.
     /// \param f A predicate applied to the contained value.
@@ -706,7 +694,7 @@ public:
     }
 
     /// Returns `true` if the option is `Some`.
-    [[nodiscard]]
+    [[nodiscard, gnu::always_inline]]
     constexpr explicit operator bool() const noexcept {
         return this->is_some();
     }
@@ -748,15 +736,11 @@ private:
     template<typename U>
         requires mtp::init<T, U>
     explicit constexpr Option(U&& val) noexcept(mtp::noex_init_v<T, U>)
-        : rstd_enum_storage_(option_in_place<0>) {
-        this->_construct_val(rstd::forward<U>(val));
-    }
+        : rstd_enum_storage_(option_in_place<1>, _storage_arg(rstd::forward<U>(val))) {}
 
     explicit constexpr Option(mtp::rm_ref<T>* ptr) noexcept
         requires mtp::is_ref<T>
-        : rstd_enum_storage_(option_in_place<0>) {
-        this->_construct_val(*ptr);
-    }
+        : rstd_enum_storage_(option_in_place<1>, ptr) {}
 };
 
 } // namespace rstd::option

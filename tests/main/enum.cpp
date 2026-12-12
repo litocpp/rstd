@@ -384,6 +384,29 @@ TEST(Choice, SupportsConstexprConstructionAndSwitching) {
     static_assert(result == 8);
 }
 
+TEST(Choice, ReplacesTrivialPayloadsAcrossTags) {
+    enum class Tag
+    {
+        Empty,
+        First,
+        Second
+    };
+    using Choice =
+        rstd::Choice<RSTD_CHOICE_TYPES((Tag::Empty, void), (Tag::First, int), (Tag::Second, int))>;
+    constexpr auto switch_tags = [] {
+        auto value = Choice::with<Tag::Empty>();
+        value.set<Tag::Second>(2);
+        if (value.as<Tag::Second>() != 2) return false;
+        value.set<Tag::First>(3);
+        value.set<Tag::First>(4);
+        if (value.as<Tag::First>() != 4) return false;
+        value.set<Tag::Empty>();
+        return value.is<Tag::Empty>();
+    };
+    static_assert(switch_tags());
+    EXPECT_TRUE(switch_tags());
+}
+
 TEST(Choice, VisitsCasesWithTagsAndForwardedPayloads) {
     auto choice = DirectChoice::with<ChoiceTag::Number>(5);
     auto result = choice.visit([]<auto Tag>(rstd::choice_tag<Tag>, auto&&... payload) -> int {
