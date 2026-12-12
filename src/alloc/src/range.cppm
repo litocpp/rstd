@@ -335,7 +335,7 @@ public:
         head_ = spare_ = none;
         used_ = count_ = 0;
     }
-    /// Constant-time counters; detailed free-range scans belong to statistics().
+    /// Constant-time counters without walking the free lists.
     auto counters() const noexcept -> RangeCounters {
         return { capacity_,
                  used_,
@@ -346,11 +346,19 @@ public:
                  sizeof(*this) + RangeSize(nodes_.capacity().to_primitive()) * sizeof(Node),
                  searches_ };
     }
+    /// The highest occupied size bucket can contain several different lengths.
+    auto largest_free_range() const noexcept -> RangeSize {
+        if (outer_ == 0) return head_ == none ? capacity_ : 0;
+        const auto f = 63U - unsigned(__builtin_clzll(outer_));
+        const auto s = 63U - unsigned(__builtin_clzll(inner_[f]));
+        RangeSize  largest {};
+        for (auto i = lists_[f][s]; i != none; i = node(i).free_next)
+            if (node(i).size > largest) largest = node(i).size;
+        return largest;
+    }
     auto statistics() const noexcept -> RangeStatistics {
-        RangeSize largest = head_ == none ? capacity_ : 0;
-        for (auto i = head_; i != none; i = node(i).next)
-            if (node(i).free && node(i).size > largest) largest = node(i).size;
-        const auto counts = counters();
+        const auto largest = largest_free_range();
+        const auto counts  = counters();
         return { counts.capacity,         counts.requested_bytes, counts.occupied_bytes,
                  counts.padding_bytes,    counts.free_bytes,      largest,
                  counts.allocation_count, counts.metadata_bytes,  counts.search_steps };

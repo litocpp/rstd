@@ -85,6 +85,25 @@ TEST(Range, ModelAndCoalescing) {
     EXPECT_EQ(ranges.statistics().largest_free_range, 4096u);
     EXPECT_TRUE(ranges.allocate(4096, 1).is_ok());
 }
+
+TEST(Range, LargestFreeRangeDistinguishesLengthsInTheSameBucket) {
+    alloc::RangeAllocator ranges(132);
+    EXPECT_EQ(ranges.largest_free_range(), 132u);
+    auto longer  = ranges.allocate(67, 1).unwrap();
+    auto barrier = ranges.allocate(1, 1).unwrap();
+    auto shorter = ranges.allocate(64, 1).unwrap();
+    EXPECT_EQ(ranges.largest_free_range(), 0u);
+    EXPECT_TRUE(ranges.deallocate(longer.id).is_ok());
+    EXPECT_TRUE(ranges.deallocate(shorter.id).is_ok());
+    EXPECT_EQ(ranges.largest_free_range(), 67u);
+    auto split = ranges.allocate(66, 1).unwrap();
+    EXPECT_EQ(ranges.largest_free_range(), 64u);
+    EXPECT_TRUE(ranges.deallocate(barrier.id).is_ok());
+    EXPECT_EQ(ranges.largest_free_range(), 66u);
+    EXPECT_TRUE(ranges.deallocate(split.id).is_ok());
+    EXPECT_EQ(ranges.largest_free_range(), 132u);
+}
+
 TEST(Range, IdentityAndLargeBoundaries) {
     alloc::RangeAllocator a(~alloc::RangeSize(0)), b(4096);
     EXPECT_TRUE(a.allocate(0, 1).is_err());
@@ -92,7 +111,9 @@ TEST(Range, IdentityAndLargeBoundaries) {
     auto first = a.allocate(alloc::RangeSize(1) << 40, 4096).unwrap_unchecked();
     EXPECT_TRUE(b.deallocate(first.id).is_err());
     a.reset();
+    EXPECT_EQ(a.largest_free_range(), ~alloc::RangeSize(0));
     auto second = a.allocate(16, 16).unwrap_unchecked();
+    EXPECT_EQ(a.largest_free_range(), ~alloc::RangeSize(0) - 16);
     EXPECT_TRUE(a.deallocate(first.id).is_err());
     EXPECT_TRUE(a.get(second.id).is_some());
     a.reset();

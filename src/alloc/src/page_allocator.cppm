@@ -8,10 +8,16 @@ using namespace rstd::prelude;
 
 export namespace rstd::alloc
 {
+enum class PageMappingSelection
+{
+    FirstFit,
+    LongestFreeRange
+};
 struct PageAllocatorOptions {
-    usize page_size { 4096 };
-    usize mapping_bytes { 256 * 1024 };
-    usize retained_bytes { 256 * 1024 };
+    usize                page_size { 4096 };
+    usize                mapping_bytes { 256 * 1024 };
+    usize                retained_bytes { 256 * 1024 };
+    PageMappingSelection mapping_selection { PageMappingSelection::FirstFit };
 };
 
 struct PageAllocatorStatistics {
@@ -73,6 +79,7 @@ struct PageAllocatorRelease {
 class PageAllocator {
     using AllocatorRef = ref<dyn<Allocator>>;
     using Ranges       = ::alloc::RangeAllocator<AllocatorRef>;
+    using Mask         = rstd::uint64_t;
 
     struct Span {
         ::alloc::RangeId id;
@@ -94,6 +101,7 @@ class PageAllocator {
         Ranges                                      ranges;
         ::alloc::vec::Vec<Span, AllocatorRef>       spans;
         ::alloc::vec::Vec<PurgeState, AllocatorRef> purge_states;
+        usize                                       indexed_range {};
 
         OrdinaryMapping(usize size, AllocatorRef metadata)
             : ranges(size.to_primitive(), metadata),
@@ -122,8 +130,20 @@ class PageAllocator {
         PageMappingKind  kind {};
         void*            dedicated_pointer {};
         Layout           dedicated_layout {};
-        Mapping*         previous_empty {};
-        Mapping*         next_empty {};
+        // A mapping is either in a partial range bucket or in the empty queue.
+        Mapping* previous {};
+        Mapping* next {};
+
+        void unlink(Mapping*& first) noexcept {
+            [[unsafe]] {
+                if (previous)
+                    previous->next = next;
+                else
+                    first = next;
+                if (next) next->previous = previous;
+                previous = next = nullptr;
+            }
+        }
 
         auto metadata_bytes() const noexcept -> usize {
             [[unsafe]] {
@@ -143,6 +163,8 @@ class PageAllocator {
     mutable usize                                          purged_bytes_ {}, failed_purges_ {};
     mutable Mapping*                                       first_empty_ {};
     mutable Mapping*                                       last_empty_ {};
+    mutable array<Mapping*, 64>                            partial_ {};
+    mutable Mask                                           nonempty_ {};
 
     static auto page_layout(usize size, usize page) noexcept -> Option<Layout> {
         if (! page.is_power_of_two()) return None();
@@ -216,9 +238,9 @@ class PageAllocator {
 
     void keep_empty(Mapping& mapping) const noexcept {
         [[unsafe]] {
-            mapping.previous_empty = last_empty_;
+            mapping.previous = last_empty_;
             if (last_empty_)
-                last_empty_->next_empty = &mapping;
+                last_empty_->next = &mapping;
             else
                 first_empty_ = &mapping;
             last_empty_ = &mapping;
@@ -227,18 +249,82 @@ class PageAllocator {
     }
 
     void remove_empty(Mapping& mapping) const noexcept {
-        [[unsafe]] {
-            if (mapping.previous_empty)
-                mapping.previous_empty->next_empty = mapping.next_empty;
-            else
-                first_empty_ = mapping.next_empty;
-            if (mapping.next_empty)
-                mapping.next_empty->previous_empty = mapping.previous_empty;
-            else
-                last_empty_ = mapping.previous_empty;
-        }
-        mapping.previous_empty = mapping.next_empty = nullptr;
+        if (! mapping.next) last_empty_ = mapping.previous;
+        mapping.unlink(first_empty_);
         stats_.retained_bytes -= mapping.backing_layout.size();
+    }
+
+    // Partial mappings always have less free space than the unrounded mapping size.
+    auto bucket(usize bytes) const noexcept -> usize {
+        return (bytes - usize(1)) / options_.mapping_bytes.div_ceil(partial_.len());
+    }
+
+    void index_partial(Mapping& mapping) const noexcept {
+        if (options_.mapping_selection != PageMappingSelection::LongestFreeRange) return;
+        [[unsafe]] {
+            auto&      ordinary = *mapping.ordinary;
+            const auto size     = ordinary.ranges.counters().allocation_count == 0
+                                      ? usize()
+                                      : usize(ordinary.ranges.largest_free_range());
+            auto&      previous = ordinary.indexed_range;
+            if (size == previous) return;
+            if (previous != usize()) {
+                const auto index = bucket(previous);
+                auto&      first = partial_[index];
+                mapping.unlink(first);
+                if (! first) nonempty_ &= ~(Mask(1) << index.to_primitive());
+            }
+            previous = size;
+            if (size == usize()) return;
+            const auto index = bucket(size);
+            auto&      first = partial_[index];
+            mapping.next     = first;
+            if (first) first->previous = &mapping;
+            first = &mapping;
+            nonempty_ |= Mask(1) << index.to_primitive();
+        }
+    }
+
+    auto select_mapping(usize reserved) const noexcept -> Mapping* {
+        [[unsafe]] {
+            if (options_.mapping_selection == PageMappingSelection::FirstFit) {
+                Mapping* empty = nullptr;
+                for (auto* mapping : mappings_) {
+                    if (! mapping->ordinary) continue;
+                    const auto& ranges = mapping->ordinary->ranges;
+                    const auto  counts = ranges.counters();
+                    if (counts.allocation_count == 0) {
+                        if (! empty) empty = mapping;
+                        continue;
+                    }
+                    if (usize(counts.free_bytes) >= reserved &&
+                        usize(ranges.largest_free_range()) >= reserved)
+                        return mapping;
+                }
+                return empty;
+            }
+
+            // For mappings larger than 64 pages a bucket can hold multiple lengths.
+            auto buckets = nonempty_ & (~Mask(0) << bucket(reserved).to_primitive());
+            while (buckets) {
+                auto*    first = partial_[usize(__builtin_ctzll(buckets))];
+                Mapping* best  = nullptr;
+                for (auto* mapping = first; mapping; mapping = mapping->next) {
+                    const auto& candidate = *mapping->ordinary;
+                    if (candidate.indexed_range < reserved) continue;
+                    if (! best || candidate.indexed_range < best->ordinary->indexed_range ||
+                        (candidate.indexed_range == best->ordinary->indexed_range &&
+                         candidate.ranges.counters().allocation_count >
+                             best->ordinary->ranges.counters().allocation_count))
+                        best = mapping;
+                }
+                if (best) return best;
+                buckets &= buckets - 1;
+            }
+            for (auto* mapping = first_empty_; mapping; mapping = mapping->next)
+                if (mapping->ordinary) return mapping;
+            return nullptr;
+        }
     }
 
     auto try_unmap(const Mapping& mapping) const noexcept -> bool {
@@ -278,35 +364,22 @@ class PageAllocator {
 
     auto allocate_from_existing(Layout request, usize reserved) const
         -> Result<Option<Allocation>, AllocError> {
-        // Fill active mappings first so wholly empty mappings remain releasable.
+        auto* mapping = select_mapping(reserved);
+        if (! mapping) return Ok(Option<Allocation>(None()));
         [[unsafe]] {
-            for (unsigned pass = 0; pass < 2; ++pass) {
-                for (usize i {}; i < mappings_.len(); ++i) {
-                    auto& mapping = *mappings_[i];
-                    if (! mapping.ordinary) continue;
-                    auto& ordinary  = *mapping.ordinary;
-                    auto  before    = ordinary.ranges.counters();
-                    auto  was_empty = before.allocation_count == 0;
-                    if (was_empty != (pass != 0) || usize(before.free_bytes) < reserved) continue;
-
-                    auto result = reserve_span(ordinary, request, reserved);
-                    stats_.metadata_bytes +=
-                        usize(ordinary.ranges.counters().metadata_bytes - before.metadata_bytes);
-                    if (result.is_err()) {
-                        if (result.unwrap_err_unchecked() == ::alloc::RangeError::Exhausted)
-                            continue;
-                        return Err(AllocError {});
-                    }
-
-                    if (was_empty) remove_empty(mapping);
-                    stats_.reserved_bytes += reserved;
-                    stats_.live_bytes += request.size();
-                    return Ok(Option<Allocation>(Some(
-                        Allocation { mapping.base + result->to_primitive(), request.size() })));
-                }
-            }
+            auto&      ordinary = *mapping->ordinary;
+            const auto before   = ordinary.ranges.counters();
+            auto       result   = reserve_span(ordinary, request, reserved);
+            stats_.metadata_bytes +=
+                usize(ordinary.ranges.counters().metadata_bytes - before.metadata_bytes);
+            if (result.is_err()) return Err(AllocError {});
+            if (before.allocation_count == 0) remove_empty(*mapping);
+            index_partial(*mapping);
+            stats_.reserved_bytes += reserved;
+            stats_.live_bytes += request.size();
+            return Ok(Option<Allocation>(
+                Some(Allocation { mapping->base + result->to_primitive(), request.size() })));
         }
-        return Ok(Option<Allocation>(None()));
     }
 
     auto
@@ -368,6 +441,7 @@ class PageAllocator {
             stats_.reserved_bytes += ordinary ? reserved : backing.size();
             stats_.live_bytes += request.size();
             auto* pointer = mapping->base + offset.to_primitive();
+            if (ordinary) index_partial(*mapping);
             mappings_.insert(lower_bound(mapping->base_address), rstd::move(mapping));
             return Ok(Allocation { pointer, request.size() });
         }
@@ -516,6 +590,7 @@ public:
                 span = {};
                 ordinary.mark_pages(index, capacity / options_.page_size, PurgeState::Returned);
                 stats_.reserved_bytes -= capacity;
+                index_partial(*mapping);
                 if (ordinary.ranges.counters().allocation_count == 0) {
                     keep_empty(*mapping);
                     if (stats_.retained_bytes > options_.retained_bytes)
@@ -560,7 +635,7 @@ public:
         PageTrimReport result;
         [[unsafe]] {
             for (auto* mapping = first_empty_; mapping && stats_.retained_bytes > retain;) {
-                auto* next = mapping->next_empty;
+                auto* next = mapping->next;
                 if (try_unmap(*mapping)) {
                     auto size = mapping->backing_layout.size();
                     if (! mapping->ordinary) unreleased_dedicated_bytes_ -= size;

@@ -14,6 +14,7 @@ using rstd::alloc::Layout;
 using rstd::alloc::PageAllocator;
 using rstd::alloc::PageAllocatorOptions;
 using rstd::alloc::PageAllocatorRelease;
+using rstd::alloc::PageMappingSelection;
 using rstd::alloc::PoolOptions;
 using rstd::alloc::ThreadCacheOptions;
 
@@ -161,6 +162,135 @@ TEST(SharedHeap, FailedUnmapRetainsMappingUntilRetry) {
     fail = false;
     EXPECT_EQ(pages.trim().mappings, usize(1));
     EXPECT_EQ(pages.statistics().mapped_bytes, usize());
+}
+
+TEST(SharedHeap, LongestFreeRangePreservesLargeSpansForLaterRequests) {
+    EXPECT_EQ(PageAllocatorOptions {}.mapping_selection, PageMappingSelection::FirstFit);
+    for (auto policy : { PageMappingSelection::FirstFit, PageMappingSelection::LongestFreeRange }) {
+        auto                 source = ::alloc::allocator_ref(::alloc::GLOBAL);
+        PageAllocatorOptions options { .mapping_bytes     = usize(16 * 4096),
+                                       .mapping_selection = policy };
+        PageAllocator        pages(options, source, source);
+        const auto           single = layout(options.page_size);
+        const auto           four   = layout(options.page_size * usize(4));
+        const auto           six    = layout(options.page_size * usize(6));
+        void*                slots[32] {};
+        for (auto& slot : slots) slot = pages.allocate(single).unwrap().pointer;
+        EXPECT_EQ(pages.snapshot().largest_free_span_bytes, usize());
+        const auto low  = reinterpret_cast<rstd::uintptr_t>(slots[0]) <
+                                  reinterpret_cast<rstd::uintptr_t>(slots[16])
+                              ? 0u
+                              : 16u;
+        const auto high = 16u - low;
+        for (unsigned i = 0; i < 6; ++i) pages.deallocate(slots[low + i], single);
+        for (unsigned i = 0; i < 4; ++i) pages.deallocate(slots[high + i], single);
+        const bool lfr   = policy == PageMappingSelection::LongestFreeRange;
+        auto       small = pages.allocate(four).unwrap();
+        EXPECT_EQ(small.pointer, slots[lfr ? high : low]);
+        auto large = pages.allocate(six).unwrap();
+        if (lfr) EXPECT_EQ(large.pointer, slots[low]);
+        EXPECT_EQ(pages.statistics().mapping_allocations, usize(lfr ? 2 : 3));
+        pages.deallocate(small.pointer, four);
+        pages.deallocate(large.pointer, six);
+        for (unsigned i = 6; i < 16; ++i) pages.deallocate(slots[low + i], single);
+        for (unsigned i = 4; i < 16; ++i) pages.deallocate(slots[high + i], single);
+        pages.trim();
+        EXPECT_EQ(pages.statistics().mapped_bytes, usize());
+    }
+}
+
+TEST(SharedHeap, LongestFreeRangePrefersMoreSpansThenReusesEmptyMappings) {
+    PageAllocatorOptions options { .mapping_bytes     = usize(8 * 4096),
+                                   .mapping_selection = PageMappingSelection::LongestFreeRange };
+    auto                 source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator        pages(options, source, source);
+    const auto           one   = layout(options.page_size);
+    const auto           two   = layout(options.page_size * usize(2));
+    const auto           three = layout(options.page_size * usize(3));
+    auto                 a     = pages.allocate(three).unwrap();
+    auto                 b     = pages.allocate(three).unwrap();
+    auto                 end   = pages.allocate(two).unwrap();
+    void*                many[8] {};
+    for (auto& slot : many) slot = pages.allocate(one).unwrap().pointer;
+    pages.deallocate(many[0], one);
+    pages.deallocate(many[1], one);
+    pages.deallocate(end.pointer, two);
+    auto chosen = pages.allocate(two).unwrap();
+    EXPECT_EQ(chosen.pointer, many[0]);
+    pages.deallocate(a.pointer, three);
+    pages.deallocate(b.pointer, three);
+    pages.deallocate(chosen.pointer, two);
+    EXPECT_EQ(pages.statistics().retained_bytes, options.mapping_bytes);
+    auto partial = pages.allocate(two).unwrap();
+    EXPECT_EQ(partial.pointer, many[0]);
+    auto recycled = pages.allocate(three).unwrap();
+    EXPECT_EQ(recycled.pointer, a.pointer);
+    EXPECT_EQ(pages.statistics().mapping_allocations, usize(2));
+    EXPECT_EQ(pages.statistics().retained_bytes, usize());
+    pages.deallocate(partial.pointer, two);
+    pages.deallocate(recycled.pointer, three);
+    for (unsigned i = 2; i < 8; ++i) pages.deallocate(many[i], one);
+    EXPECT_EQ(pages.trim().mappings, usize(2));
+}
+
+TEST(SharedHeap, LongestFreeRangeChoosesExactLengthsInWideBuckets) {
+    PageAllocatorOptions options { .mapping_bytes     = usize(128 * 4096 - 1),
+                                   .mapping_selection = PageMappingSelection::LongestFreeRange };
+    auto                 source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator        pages(options, source, source);
+    const auto           large   = layout(options.page_size * usize(62));
+    const auto           four    = layout(options.page_size * usize(4));
+    const auto           three   = layout(options.page_size * usize(3));
+    const auto           one     = layout(options.page_size);
+    auto                 a       = pages.allocate(large).unwrap();
+    auto                 b       = pages.allocate(large).unwrap();
+    auto                 longer  = pages.allocate(four).unwrap();
+    auto                 c       = pages.allocate(large).unwrap();
+    auto                 d       = pages.allocate(large).unwrap();
+    auto                 shorter = pages.allocate(three).unwrap();
+    auto                 tail    = pages.allocate(one).unwrap();
+    pages.deallocate(shorter.pointer, three);
+    pages.deallocate(longer.pointer, four);
+    auto first = pages.allocate(three).unwrap();
+    EXPECT_EQ(first.pointer, shorter.pointer);
+    pages.deallocate(first.pointer, three);
+    auto second = pages.allocate(four).unwrap();
+    EXPECT_EQ(second.pointer, longer.pointer);
+    EXPECT_EQ(pages.statistics().mapping_allocations, usize(2));
+    pages.deallocate(second.pointer, four);
+    pages.deallocate(tail.pointer, one);
+    for (auto span : { a, b, c, d }) pages.deallocate(span.pointer, large);
+    EXPECT_EQ(pages.statistics().mapped_bytes, usize());
+}
+
+TEST(SharedHeap, LongestFreeRangeKeepsCandidatesAfterFailedReservations) {
+    TestAllocator        upstream {};
+    TestAllocator        metadata {};
+    PageAllocatorOptions options { .mapping_selection = PageMappingSelection::LongestFreeRange };
+    PageAllocator        pages(
+        options, ::alloc::allocator_ref(upstream), ::alloc::allocator_ref(metadata));
+    const auto one = layout(options.page_size);
+    upstream.fail  = true;
+    EXPECT_TRUE(pages.allocate(one).is_err());
+    upstream.fail = false;
+    void* live[64] {};
+    live[0]        = pages.allocate(one).unwrap().pointer;
+    metadata.fail  = true;
+    unsigned count = 1;
+    for (; count < 64; ++count) {
+        auto added = pages.allocate(one);
+        if (added.is_err()) break;
+        live[count] = added->pointer;
+    }
+    EXPECT_LT(count, 64u);
+    EXPECT_EQ(pages.statistics().live_bytes, options.page_size * usize(count));
+    metadata.fail = false;
+    auto retry    = pages.allocate(one).unwrap();
+    EXPECT_EQ(pages.statistics().mapping_allocations, usize(1));
+    pages.deallocate(retry.pointer, one);
+    for (unsigned i = 0; i < count; ++i) pages.deallocate(live[i], one);
+    EXPECT_EQ(pages.trim().mappings, usize(1));
+    EXPECT_EQ(upstream.allocations, upstream.releases);
 }
 
 TEST(SharedHeap, CacheIsOptionalAndDrainsOnThreadExit) {

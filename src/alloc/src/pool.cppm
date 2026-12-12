@@ -22,6 +22,8 @@ struct PoolOptions {
     // Zero keeps fixed slabs; otherwise slab_bytes caps their size before rounding.
     usize             target_blocks_per_slab {}, min_slab_bytes { 16384 }, slab_granularity { 1 };
     PoolSlabSelection slab_selection { PoolSlabSelection::FirstAvailable };
+    // A nonzero initial count grows with the class's current slots up to a nonzero target.
+    usize initial_blocks_per_slab {};
 };
 struct PoolSizeClass {
     usize index, capacity;
@@ -45,8 +47,11 @@ struct PoolSlabStatistics {
     array<usize, 6> occupancy {};
 };
 struct PoolClassStatistics {
+    // A single slab size or slot count is reported only when uniform, otherwise zero.
     usize              capacity_bytes {}, stride_bytes {}, slab_bytes {}, slots_per_slab {};
     PoolSlabStatistics slabs;
+    usize              min_slab_bytes {}, max_slab_bytes {};
+    usize              min_slots_per_slab {}, max_slots_per_slab {};
 };
 struct PoolSnapshot {
     static constexpr unsigned               MAX_CLASSES = 68;
@@ -127,6 +132,7 @@ private:
     mutable Slab *                                          empty_head_ {}, *empty_tail_ {};
     mutable array<array<Slab*, PARTIAL_BANDS>, MAX_CLASSES> partial_ {};
     mutable array<Slab*, MAX_CLASSES>                       empty_ {};
+    mutable array<usize, MAX_CLASSES>                       class_slots_ {};
 
     static constexpr auto relaxed = sync::atomic::Ordering::Relaxed;
 
@@ -213,6 +219,11 @@ private:
         }
         return { index, capacity };
     }
+    static auto uniform_size(usize value, usize& low, usize& high) noexcept -> usize {
+        low  = low == usize() ? value : low.min(value);
+        high = high.max(value);
+        return low == high ? low : usize();
+    }
     static auto occupancy_band(usize occupied, usize slots) noexcept -> usize {
         return (occupied * usize(PARTIAL_BANDS) - usize(1)) / slots;
     }
@@ -278,6 +289,7 @@ private:
             if (slab->index != usize::MAX) {
                 debug_assert(slab->live == usize());
                 remove_empty(slab);
+                class_slots_[slab->index] -= slab->slots;
             }
             if (slab->previous)
                 slab->previous->next = slab->next;
@@ -308,6 +320,9 @@ private:
                 if (options_.target_blocks_per_slab != usize()) {
                     auto overhead = *offset - usize(sizeof(Block));
                     auto count = options_.target_blocks_per_slab.min((budget - overhead) / stride);
+                    if (options_.initial_blocks_per_slab != usize())
+                        count =
+                            count.min(options_.initial_blocks_per_slab.max(class_slots_[index]));
                     *size = (overhead + count * stride).max(options_.min_slab_bytes.min(budget));
                 } else
                     *size = budget;
@@ -339,7 +354,10 @@ private:
             stats_.reserved_bytes += *size;
             stats_.metadata_bytes += usize(sizeof(Slab)) + slots * usize(sizeof(Block));
             ++stats_.slabs;
-            if (pooled) make_empty(slab);
+            if (pooled) {
+                class_slots_[index] += slots;
+                make_empty(slab);
+            }
             return slab;
         }
     }
@@ -619,9 +637,11 @@ public:
                     auto& size_class          = result.classes[slab->index];
                     size_class.capacity_bytes = slab->stride - usize(sizeof(Block));
                     size_class.stride_bytes   = slab->stride;
-                    size_class.slab_bytes     = slab->layout.size();
-                    size_class.slots_per_slab = slab->slots;
-                    usage                     = &size_class.slabs;
+                    size_class.slab_bytes     = uniform_size(
+                        slab->layout.size(), size_class.min_slab_bytes, size_class.max_slab_bytes);
+                    size_class.slots_per_slab = uniform_size(
+                        slab->slots, size_class.min_slots_per_slab, size_class.max_slots_per_slab);
+                    usage = &size_class.slabs;
                 }
                 ++usage->slabs;
                 usage->reserved_bytes += slab->layout.size();

@@ -53,6 +53,7 @@ sources = [
   "alloc/shared_arena.cpp",
   "alloc/virtual_memory.cpp",
   "alloc/shared_heap.cpp",
+  "alloc/heap_trace.cpp",
   "alloc/sync.cpp",
   "alloc/string.cpp",
   "collections/btree_map.cpp",

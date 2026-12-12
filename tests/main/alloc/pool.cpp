@@ -71,6 +71,132 @@ TEST(PoolAllocator, SizeBasedSlabsScaleWithBucketCapacity) {
     EXPECT_EQ(pool.statistics().reserved_bytes, usize());
 }
 
+TEST(PoolAllocator, AdaptiveSlabsGrowPerClassAndResetWhenReleased) {
+    PoolOptions   options { .retained_bytes          = usize(),
+                            .size_classes            = PoolSizeClasses::Fine,
+                            .target_blocks_per_slab  = usize(6),
+                            .min_slab_bytes          = usize(4096),
+                            .slab_granularity        = usize(4096),
+                            .initial_blocks_per_slab = usize(2) };
+    PoolAllocator pool(options);
+    auto          hot   = Layout::from_size_align(usize(8192), usize(16)).unwrap();
+    auto          cold  = Layout::from_size_align(usize(4096), usize(16)).unwrap();
+    auto          index = pool.classify(hot).unwrap().index;
+    void*         blocks[15] {};
+    for (auto& block : blocks) block = pool.allocate(hot).unwrap().pointer;
+    const auto mixed = pool.snapshot().classes[index];
+    EXPECT_EQ(mixed.slab_bytes, usize());
+    EXPECT_EQ(mixed.slots_per_slab, usize());
+    EXPECT_EQ(mixed.min_slab_bytes, usize(20 * 1024));
+    EXPECT_EQ(mixed.max_slab_bytes, usize(52 * 1024));
+    EXPECT_EQ(mixed.min_slots_per_slab, usize(2));
+    EXPECT_EQ(mixed.max_slots_per_slab, usize(6));
+    EXPECT_EQ(mixed.slabs.slabs, usize(5));
+    EXPECT_EQ(mixed.slabs.slots, usize(20));
+    EXPECT_EQ(mixed.slabs.occupied_slots, usize(15));
+    EXPECT_EQ(mixed.slabs.reserved_bytes, usize(180 * 1024));
+    EXPECT_EQ(mixed.slabs.reusable_slot_bytes, usize(5) * mixed.stride_bytes);
+    EXPECT_EQ(mixed.slabs.slab_header_bytes + mixed.slabs.padding_bytes +
+                  mixed.slabs.reusable_slot_bytes,
+              pool.statistics().free_bytes());
+
+    auto       other = pool.allocate(cold).unwrap();
+    const auto first = pool.snapshot().classes[pool.classify(cold).unwrap().index];
+    EXPECT_EQ(first.slots_per_slab, usize(2));
+    EXPECT_EQ(first.slab_bytes, usize(12 * 1024));
+    for (unsigned i = 2; i < 15; ++i) pool.deallocate(blocks[i], hot);
+    auto       next    = pool.allocate(hot).unwrap();
+    const auto uniform = pool.snapshot().classes[index];
+    EXPECT_EQ(uniform.slabs.slots, usize(4));
+    EXPECT_EQ(uniform.slots_per_slab, usize(2));
+    EXPECT_EQ(uniform.slab_bytes, usize(20 * 1024));
+    EXPECT_EQ(uniform.min_slab_bytes, uniform.max_slab_bytes);
+    pool.deallocate(next.pointer, hot);
+    pool.deallocate(blocks[0], hot);
+    pool.deallocate(blocks[1], hot);
+    pool.deallocate(other.pointer, cold);
+    EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+}
+
+TEST(PoolAllocator, AdaptiveSlabsCountActualSlotsAfterRoundingAndTrim) {
+    PoolOptions   options { .target_blocks_per_slab  = usize(16),
+                            .min_slab_bytes          = usize(4096),
+                            .initial_blocks_per_slab = usize(2) };
+    PoolAllocator pool(options);
+    auto          input = Layout::from_size_align(usize(1024), usize(16)).unwrap();
+    auto          index = pool.classify(input).unwrap().index;
+    void*         blocks[7] {};
+    for (auto& block : blocks) block = pool.allocate(input).unwrap().pointer;
+    const auto grown = pool.snapshot().classes[index];
+    EXPECT_EQ(grown.min_slots_per_slab, usize(3));
+    EXPECT_EQ(grown.max_slots_per_slab, usize(6));
+    EXPECT_EQ(grown.slabs.slots, usize(12));
+    for (auto* block : blocks) pool.deallocate(block, input);
+    EXPECT_EQ(pool.snapshot().classes[index].slabs.slots, usize(12));
+    EXPECT_EQ(pool.trim().slabs, usize(3));
+    auto next = pool.allocate(input).unwrap();
+    EXPECT_EQ(pool.snapshot().classes[index].slots_per_slab, usize(3));
+    pool.deallocate(next.pointer, input);
+}
+
+TEST(PoolAllocator, AdaptiveSlabsRespectFixedModeAndClampInitialCount) {
+    auto input = Layout::from_size_align(usize(8192), usize(16)).unwrap();
+    for (auto target : { usize(), usize(2), usize::MAX }) {
+        PoolOptions   options { .slab_bytes             = usize(32 * 1024),
+                                .target_blocks_per_slab = target,
+                                .slab_granularity       = usize(4096),
+                                .initial_blocks_per_slab =
+                                    target == usize() ? usize(1) : usize::MAX };
+        PoolAllocator pool(options);
+        auto          block = pool.allocate(input).unwrap();
+        auto          bytes = target == usize()    ? usize(32 * 1024)
+                              : target == usize(2) ? usize(20 * 1024)
+                                                   : usize(28 * 1024);
+        EXPECT_EQ(pool.statistics().reserved_bytes, bytes);
+        pool.deallocate(block.pointer, input);
+    }
+}
+
+TEST(PoolAllocator, AdaptiveSlabFailureDoesNotAdvanceCapacity) {
+    auto          upstream = BudgetAllocator<>::try_make(usize(40 * 1024)).unwrap();
+    PoolAllocator pool(PoolOptions { .retained_bytes          = usize(),
+                                     .target_blocks_per_slab  = usize(16),
+                                     .slab_granularity        = usize(4096),
+                                     .initial_blocks_per_slab = usize(2) },
+                       alloc::allocator_ref(upstream));
+    auto          input   = Layout::from_size_align(usize(8192), usize(16)).unwrap();
+    auto          first   = pool.allocate(input).unwrap();
+    auto          second  = pool.allocate(input).unwrap();
+    auto          blocker = upstream.allocate(input).unwrap();
+    EXPECT_TRUE(pool.allocate(input).is_err());
+    EXPECT_EQ(pool.statistics().reserved_bytes, usize(20 * 1024));
+    EXPECT_EQ(pool.statistics().failures, usize(1));
+    upstream.deallocate(blocker.pointer, input);
+    auto third = pool.allocate(input).unwrap();
+    EXPECT_EQ(pool.statistics().reserved_bytes, usize(40 * 1024));
+    pool.deallocate(first.pointer, input);
+    pool.deallocate(second.pointer, input);
+    pool.deallocate(third.pointer, input);
+    EXPECT_EQ(upstream.statistics().live_bytes, usize());
+}
+
+TEST(SharedPoolCache, AdaptiveSlabsDrainAfterMixedRefill) {
+    PoolOptions options { .retained_bytes          = usize(),
+                          .target_blocks_per_slab  = usize(16),
+                          .min_slab_bytes          = usize(),
+                          .initial_blocks_per_slab = usize(2) };
+    auto pool = SharedPoolAllocator::try_make(options, ThreadCacheOptions { usize(8192) }).unwrap();
+    auto input = Layout::from_size_align(usize(512), usize(16)).unwrap();
+    for (unsigned i = 0; i < 2; ++i) {
+        auto block = pool.allocate(input).unwrap();
+        EXPECT_EQ(pool.statistics().slabs, usize(3));
+        pool.deallocate(block.pointer, input);
+        EXPECT_EQ(pool.statistics().cached_block_bytes, usize(8 * (512 + 16)));
+        EXPECT_EQ(pool.trim().slabs, usize(3));
+        EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    }
+}
+
 TEST(PoolAllocator, FixedSlabDefaultsAndExplicitOptOutKeepTheirSize) {
     const usize targets[] { usize(), usize(64) };
     for (auto target : targets) {
