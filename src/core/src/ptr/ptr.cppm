@@ -66,6 +66,7 @@ template<typename T>
 using address_type_t = mtp::cond<byte_addressed<mtp::rm_ext<T>>, byte, storage_type_t<T>>;
 
 template<typename T, typename P>
+[[gnu::always_inline]]
 constexpr auto address(P* pointer) noexcept {
     using Address = mtp::cond<mtp::is_const<P>, const address_type_t<T>, address_type_t<T>>;
     if constexpr (byte_addressed<mtp::rm_ext<T>>) {
@@ -76,6 +77,7 @@ constexpr auto address(P* pointer) noexcept {
 }
 
 template<typename T, typename P>
+[[gnu::always_inline]]
 constexpr auto element(P* pointer) noexcept {
     using Storage = mtp::cond<mtp::is_const<P>, const storage_type_t<T>, storage_type_t<T>>;
     if constexpr (byte_addressed<mtp::rm_ext<T>>) {
@@ -86,7 +88,7 @@ constexpr auto element(P* pointer) noexcept {
 }
 
 template<typename T>
-constexpr auto stride() noexcept -> rstd::size_t {
+consteval auto stride() noexcept -> rstd::size_t {
     if constexpr (byte_addressed<mtp::rm_ext<T>>)
         return sizeof(storage_type_t<T>);
     else
@@ -156,6 +158,7 @@ private:
     constexpr ref_base(ref_base const&) noexcept                    = default;
     constexpr auto operator=(ref_base const&) noexcept -> ref_base& = default;
 
+    [[gnu::always_inline]]
     constexpr auto self() const noexcept -> Self const& {
         [[unsafe]] { return static_cast<Self const&>(*this); }
     }
@@ -192,10 +195,12 @@ public:
         return rstd::from_raw_parts<mut_ptr<T>>(self());
     }
 
+    [[gnu::always_inline]]
     constexpr auto as_raw_ptr() const noexcept -> value_type* {
         return ptr_detail::element<T>(self().p);
     }
 
+    [[gnu::always_inline]]
     constexpr auto as_byte_ptr() const noexcept -> mtp::cond<Mutable, byte, const byte>* {
         [[unsafe]] { return reinterpret_cast<mtp::cond<Mutable, byte, const byte>*>(self().p); }
     }
@@ -411,10 +416,12 @@ private:
 export template<typename Self, typename T, bool Mutable>
 struct ptr_base {
 private:
+    [[gnu::always_inline]]
     constexpr auto self() const noexcept -> Self const& {
         [[unsafe]] { return static_cast<Self const&>(*this); }
     }
 
+    [[gnu::always_inline]]
     constexpr auto self() noexcept -> Self& {
         [[unsafe]] { return static_cast<Self&>(*this); }
     }
@@ -596,10 +603,12 @@ public:
         }
     }
 
+    [[gnu::always_inline]]
     constexpr auto as_raw_ptr() const noexcept -> value_type* {
         return ptr_detail::element<T>(self().p);
     }
 
+    [[gnu::always_inline]]
     constexpr auto as_byte_ptr() const noexcept -> mtp::cond<Mutable, byte, const byte>* {
         [[unsafe]] { return reinterpret_cast<mtp::cond<Mutable, byte, const byte>*>(self().p); }
     }
