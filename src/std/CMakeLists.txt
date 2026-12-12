@@ -173,6 +173,7 @@ target_sources(
          src/path.cppm
          src/fs/types.cppm
          src/fs/mod.cppm
+         src/fs/walk.cppm
          src/ffi/mod.cppm
          src/ffi/os_str.cppm
          src/sys/os_str/encoding.cppm
@@ -335,6 +336,7 @@ target_sources(
           src/signal/mod.cpp
           src/sys/signal/mod.cpp
           src/fs/mod.cpp
+          src/fs/walk.cpp
           src/env.cpp
           src/dirs/mod.cpp
           src/os/fd.cpp

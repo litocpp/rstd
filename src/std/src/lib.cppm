@@ -14,6 +14,7 @@ export import :random;
 export import :path;
 export import :panicking;
 export import :fs;
+export import :fs.walk;
 #if ! RSTD_OS_UNKNOWN
 export import :sync;
 export import :thread;

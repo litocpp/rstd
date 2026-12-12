@@ -137,6 +137,8 @@ sources = [
   "os_fd.cpp",
   "fs.cpp",
   "fs_dir.cpp",
+  "fs_walk.cpp",
+  "fs_walk_links.cpp",
   "net.cpp",
   "process_windows.cpp",
   "fs_windows.cpp",

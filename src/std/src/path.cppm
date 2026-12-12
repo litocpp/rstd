@@ -360,6 +360,19 @@ public:
         return name;
     }
 
+    /// A single native file name, without separators, prefixes, NUL or dot components.
+    constexpr auto is_file_name() const noexcept -> bool {
+        auto name = file_name();
+        if (name.is_none() || name->len() != len()) return false;
+        for (auto byte : name->as_encoded_bytes()) {
+            if (byte == u8 {}) return false;
+#if RSTD_OS_WINDOWS
+            if (byte == u8(':')) return false;
+#endif
+        }
+        return true;
+    }
+
     /// Returns the file name without its final extension.
     constexpr auto file_stem() const noexcept -> Option<ref<OsStr>> {
         auto name = file_name();
@@ -509,6 +522,8 @@ public:
     }
 
     auto len() const noexcept -> usize { return inner.len(); }
+    /// Restores a saved path length at an encoded character boundary.
+    void truncate(usize length) { inner.truncate(length); }
     /// Replaces the final component's extension, without a leading dot.
     /// Returns false without a file stem; panics if the extension contains a separator.
     auto set_extension(ref<OsStr> extension) -> bool {
