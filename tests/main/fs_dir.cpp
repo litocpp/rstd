@@ -106,6 +106,36 @@ TEST(FsDir, StreamOutlivesDirAndReadDirEntriesOwnNames) {
     EXPECT_TRUE(owned.metadata().unwrap().is_file());
 }
 
+TEST(FsDir, NoFollowRejectsFileLinksBeforeTruncation) {
+    auto temporary = rstd::test::TempDir::make().unwrap();
+    auto root      = PathBuf::from(temporary.path());
+    auto target    = root.join("target"_str);
+    auto link      = root.join("link"_str);
+    auto dir       = Dir::open(root.as_path()).unwrap();
+    fs::write(target.as_path(), "original"_bytes).unwrap();
+    auto linked = fs::soft_link(target.as_path(), link.as_path());
+#if RSTD_OS_WINDOWS
+    if (linked.is_err() && linked.unwrap_err().raw_os_error() == Some(i32(1314)))
+        GTEST_SKIP() << "Creating symbolic links needs developer mode or a privilege";
+#endif
+    ASSERT_TRUE(linked.is_ok());
+    auto read = fs::OpenOptions::make().read(true);
+    EXPECT_TRUE(read.open(link.as_path()).is_ok());
+    read.nofollow(true);
+    EXPECT_TRUE(read.open(link.as_path()).is_err());
+    EXPECT_TRUE(dir.open_file_with("link"_str, read).is_err());
+    EXPECT_TRUE(dir.open_file_with("target"_str, read).is_ok());
+    EXPECT_TRUE(dir.open_file_with("link"_str, read.nofollow(false)).is_ok());
+
+    auto write = fs::OpenOptions::make().write(true).nofollow(true).truncate(true);
+    EXPECT_TRUE(write.open(link.as_path()).is_err());
+    EXPECT_TRUE(dir.open_file_with("link"_str, write.create(true)).is_err());
+    EXPECT_TRUE(fs::symlink_metadata(link.as_path()).unwrap().file_type().is_symlink());
+    EXPECT_TRUE(fs::read(target.as_path()).unwrap().as_slice() == "original"_bytes);
+    EXPECT_TRUE(write.open(target.as_path()).is_ok());
+    EXPECT_EQ(fs::metadata(target.as_path()).unwrap().len(), u64 {});
+}
+
 TEST(FsDir, RejectsReplacementSymlinkWhenOpening) {
     auto temporary = rstd::test::TempDir::make().unwrap();
     auto root      = PathBuf::from(temporary.path());
@@ -128,10 +158,16 @@ TEST(FsDir, RejectsReplacementSymlinkWhenOpening) {
     EXPECT_TRUE(dir.open_dir(name.as_os_str()).is_ok());
     EXPECT_TRUE(Dir::open_nofollow(child.as_path()).is_err());
     EXPECT_TRUE(dir.open_dir_nofollow(name.as_os_str()).is_err());
+    auto options = fs::OpenOptions::make().read(true).nofollow(true);
+    EXPECT_TRUE(Dir::open_with(child.as_path(), options).is_err());
+    EXPECT_TRUE(dir.open_dir_with(name.as_os_str(), options).is_err());
+    EXPECT_TRUE(dir.open_dir_with("target"_str, options).is_ok());
 #if RSTD_OS_WINDOWS
     EXPECT_TRUE(dir.open_dir_nofollow("child\\"_str).is_err());
 #else
     EXPECT_TRUE(dir.open_dir_nofollow("child/"_str).is_err());
+    EXPECT_TRUE(dir.open_file_with("child/"_str, options).is_err());
+    EXPECT_TRUE(dir.open_dir_with("target/"_str, options).is_ok());
 #endif
     auto updated = dir.entries().unwrap();
     auto found   = false;

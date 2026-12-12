@@ -230,52 +230,63 @@ auto parse_open_options(OpenOptionsData const& options) -> IOResult<NativeOpenOp
         access |= libc::M_GENERIC_WRITE;
     }
 
+    // Defer truncation until the opened handle has passed the reparse point check.
+    const bool  truncate    = options.truncate && ! options.nofollow;
     libc::DWORD creation    = libc::M_OPEN_EXISTING;
     libc::DWORD disposition = libc::M_FILE_OPEN;
     if (options.create_new) {
         creation    = libc::M_CREATE_NEW;
         disposition = libc::M_FILE_CREATE;
-    } else if (options.create && options.truncate) {
+    } else if (options.create && truncate) {
         creation    = libc::M_CREATE_ALWAYS;
         disposition = libc::M_FILE_OVERWRITE_IF;
     } else if (options.create) {
         creation    = libc::M_OPEN_ALWAYS;
         disposition = libc::M_FILE_OPEN_IF;
-    } else if (options.truncate) {
+    } else if (truncate) {
         creation    = libc::M_TRUNCATE_EXISTING;
         disposition = libc::M_FILE_OVERWRITE;
     }
 
     auto flags = libc::M_FILE_ATTRIBUTE_NORMAL |
                  static_cast<libc::DWORD>(options.custom_flags.to_primitive());
-    if (options.create_new) flags |= libc::M_FILE_FLAG_OPEN_REPARSE_POINT;
+    if (options.nofollow) {
+        if (flags & libc::M_FILE_FLAG_DELETE_ON_CLOSE)
+            return Err(Error::from_kind(ErrorKind { ErrorKind::InvalidInput }));
+        access |= libc::M_FILE_READ_ATTRIBUTES;
+    }
+    if (options.create_new || options.nofollow) flags |= libc::M_FILE_FLAG_OPEN_REPARSE_POINT;
     return Ok(NativeOpenOptions { access, creation, disposition, flags });
+}
+
+auto finish_open(OwnedFd handle, const OpenOptionsData& options, bool directory)
+    -> IOResult<OwnedFd> {
+    if (! directory && ! options.nofollow) return Ok(rstd::move(handle));
+    libc::BY_HANDLE_FILE_INFORMATION info {};
+    if (! libc::GetFileInformationByHandle(handle.as_raw_fd(), &info)) return Err(windows_error());
+    auto type = file_type_from_attributes(info.dwFileAttributes, options.nofollow);
+    if (directory && type != rstd::fs::FileTypeKind::Directory)
+        return Err(Error::from_kind(ErrorKind { ErrorKind::NotADirectory }));
+    if (type == rstd::fs::FileTypeKind::Symlink)
+        return Err(Error::from_kind(ErrorKind { ErrorKind::FilesystemLoop }));
+    if (options.nofollow && options.truncate && ! options.create_new)
+        rstd_try(set_len(handle.as_raw_fd(), u64 {}));
+    return Ok(rstd::move(handle));
 }
 
 auto open(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd> {
     auto native = rstd_try(parse_open_options(options));
-    auto handle = open_native(path, native.access, native.creation, native.flags);
-    if (handle.is_err()) return Err(rstd::move(handle).unwrap_err_unchecked());
-    [[unsafe]] { return Ok(OwnedFd::from_raw_fd(static_cast<RawFd>(handle.unwrap_unchecked()))); }
+    auto raw    = rstd_try(open_native(path, native.access, native.creation, native.flags));
+    [[unsafe]] { return finish_open(OwnedFd::from_raw_fd(raw), options, false); }
 }
 
-auto check_directory(OwnedFd handle, bool reject_reparse) -> IOResult<OwnedFd> {
-    libc::BY_HANDLE_FILE_INFORMATION info {};
-    if (! libc::GetFileInformationByHandle(handle.as_raw_fd(), &info)) return Err(windows_error());
-    if (file_type_from_attributes(info.dwFileAttributes, reject_reparse) !=
-        rstd::fs::FileTypeKind::Directory)
-        return Err(Error::from_kind(ErrorKind { ErrorKind::NotADirectory }));
-    return Ok(rstd::move(handle));
-}
-
-auto open_directory_native(ref<Path>   path,
-                           libc::DWORD access,
-                           libc::DWORD flags,
-                           bool        reject_reparse = false) -> IOResult<OwnedFd> {
-    if (reject_reparse) flags |= libc::M_FILE_FLAG_OPEN_REPARSE_POINT;
+auto open_directory_native(ref<Path>              path,
+                           libc::DWORD            access,
+                           libc::DWORD            flags,
+                           const OpenOptionsData& options = {}) -> IOResult<OwnedFd> {
     auto raw = rstd_try(open_native(
         path, access, libc::M_OPEN_EXISTING, flags | libc::M_FILE_FLAG_BACKUP_SEMANTICS));
-    [[unsafe]] { return check_directory(OwnedFd::from_raw_fd(raw), reject_reparse); }
+    [[unsafe]] { return finish_open(OwnedFd::from_raw_fd(raw), options, true); }
 }
 
 auto open_directory(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd> {
@@ -283,7 +294,7 @@ auto open_directory(ref<Path> path, OpenOptionsData const& options) -> IOResult<
     // CreateFileW cannot constrain creation/truncation to directories.
     if (options.create || options.create_new || options.truncate)
         return Err(Error::from_kind(ErrorKind { ErrorKind::InvalidInput }));
-    return open_directory_native(path, native.access, native.flags);
+    return open_directory_native(path, native.access, native.flags, options);
 }
 
 auto open_directory_for_traversal(ref<Path> path) -> IOResult<OwnedFd> {
@@ -339,22 +350,11 @@ auto open_relative(RawFd       dir,
     return open_relative_native(dir, name, access, disposition, create_options);
 }
 
-auto open_directory_nofollow(Option<RawFd> parent, ref<Path> path) -> IOResult<OwnedFd> {
-    if (parent.is_none())
-        return open_directory_native(
-            path, libc::M_GENERIC_READ, libc::M_FILE_ATTRIBUTE_NORMAL, true);
-    auto handle =
-        rstd_try(open_relative(*parent,
-                               path,
-                               libc::M_GENERIC_READ,
-                               libc::M_FILE_OPEN,
-                               libc::M_FILE_DIRECTORY_FILE | libc::M_FILE_OPEN_REPARSE_POINT));
-    return check_directory(rstd::move(handle), true);
-}
-
 auto open_at(RawFd dir, ref<Path> path, OpenOptionsData const& options, bool directory)
     -> IOResult<OwnedFd> {
     if (! directory && path.is_absolute()) return open(path, options);
+    if (directory && options.nofollow && options.truncate)
+        return Err(Error::from_kind(ErrorKind { ErrorKind::InvalidInput }));
     auto native    = rstd_try(parse_open_options(options));
     auto supported = libc::M_FILE_ATTRIBUTE_NORMAL | libc::M_FILE_FLAG_OPEN_REPARSE_POINT |
                      libc::M_FILE_FLAG_BACKUP_SEMANTICS;
@@ -365,7 +365,9 @@ auto open_at(RawFd dir, ref<Path> path, OpenOptionsData const& options, bool dir
         flags |= libc::M_FILE_OPEN_REPARSE_POINT;
     if ((native.flags & libc::M_FILE_FLAG_BACKUP_SEMANTICS) != 0)
         flags |= libc::M_FILE_OPEN_FOR_BACKUP_INTENT;
-    return open_relative(dir, path, native.access, native.disposition, flags);
+    auto handle = rstd_try(open_relative(dir, path, native.access, native.disposition, flags));
+    if (! options.nofollow) return Ok(rstd::move(handle));
+    return finish_open(rstd::move(handle), options, directory);
 }
 
 auto metadata_at(RawFd dir, ref<Path> path, bool follow) -> IOResult<MetadataData> {

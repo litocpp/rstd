@@ -148,43 +148,59 @@ auto checked_off_t(u64 value) -> IOResult<libc::off_t> {
 auto open_flags(const OpenOptionsData& options) -> IOResult<int> {
     auto access   = rstd_try(access_mode(options));
     auto creation = rstd_try(creation_mode(options));
-    return Ok(access | creation | (options.custom_flags.to_primitive() & ~libc::O_ACCMODE) |
-              libc::O_CLOEXEC);
+    auto flags    = access | creation | (options.custom_flags.to_primitive() & ~libc::O_ACCMODE) |
+                    libc::O_CLOEXEC;
+    if (options.nofollow) flags |= libc::O_NOFOLLOW;
+    if (options.nonblock) flags |= libc::O_NONBLOCK;
+    return Ok(flags);
+}
+
+auto open_impl(Option<RawFd> parent, ref<Path> path, const OpenOptionsData& options, bool directory)
+    -> IOResult<OwnedFd> {
+    auto flags = rstd_try(open_flags(options));
+    if (options.nofollow) {
+        // A trailing slash would make the final name an intermediate component for O_NOFOLLOW.
+        auto bytes = ref<OsStr>::encoded_bytes(path.as_os_str());
+        auto end   = bytes.len();
+        while (end > usize {} && bytes[end - usize(1)] == u8('/')) --end;
+        if (end > usize {} && end != bytes.len()) {
+            if (flags & libc::O_CREAT)
+                return Err(Error::from_kind(ErrorKind { ErrorKind::InvalidInput }));
+            directory = true;
+            [[unsafe]] {
+                path = ref<Path>(
+                    ref<OsStr>::from_encoded_bytes_unchecked(bytes.subslice(usize {}, end)));
+            }
+        }
+    }
+    if (directory) flags |= libc::O_DIRECTORY;
+    auto value = rstd_try(path_cstring(path));
+    auto mode  = static_cast<libc::mode_t>(options.mode.to_primitive());
+    while (true) {
+        auto fd = parent.is_some() ? libc::openat(*parent, value.as_ptr(), flags, mode)
+                                   : libc::open(value.as_ptr(), flags, mode);
+        if (fd < 0) {
+            if (libc::get_errno() == libc::EINTR) continue;
+            return Err(last_error());
+        }
+        OwnedFd handle;
+        [[unsafe]] { handle = OwnedFd::from_raw_fd(fd); }
+        // Custom flags such as O_PATH can return a handle to the link itself.
+        if (options.nofollow && options.custom_flags != i32 {}) {
+            auto info = rstd_try(metadata(fd));
+            if (info.file_type == rstd::fs::FileTypeKind::Symlink)
+                return Err(Error::from_kind(ErrorKind { ErrorKind::FilesystemLoop }));
+        }
+        return Ok(rstd::move(handle));
+    }
 }
 
 auto open(ref<Path> path, const OpenOptionsData& options) -> IOResult<OwnedFd> {
-    auto value = rstd_try(path_cstring(path));
-    auto flags = rstd_try(open_flags(options));
-    while (true) {
-        auto fd = libc::open(
-            value.as_ptr(), flags, static_cast<libc::mode_t>(options.mode.to_primitive()));
-        if (fd >= 0) {
-            [[unsafe]] { return Ok(OwnedFd::from_raw_fd(fd)); }
-        }
-        if (libc::get_errno() != libc::EINTR) return Err(last_error());
-    }
+    return open_impl(None(), path, options, false);
 }
 
 auto open_directory(ref<Path> path, const OpenOptionsData& options) -> IOResult<OwnedFd> {
-    auto configured = options;
-    configured.custom_flags |= i32(libc::O_DIRECTORY);
-    return open(path, configured);
-}
-
-auto open_directory_nofollow(Option<RawFd> parent, ref<Path> path) -> IOResult<OwnedFd> {
-    // A trailing slash would make the final name an intermediate component for O_NOFOLLOW.
-    auto bytes = ref<OsStr>::encoded_bytes(path.as_os_str());
-    auto end   = bytes.len();
-    while (end > usize {} && bytes[end - usize(1)] == u8('/')) --end;
-    if (end > usize {} && end != bytes.len()) {
-        [[unsafe]] {
-            path =
-                ref<Path>(ref<OsStr>::from_encoded_bytes_unchecked(bytes.subslice(usize {}, end)));
-        }
-    }
-    auto options = OpenOptionsData { .read = true, .custom_flags = i32(libc::O_NOFOLLOW) };
-    if (parent.is_some()) return open_at(*parent, path, options, true);
-    return open_directory(path, options);
+    return open_impl(None(), path, options, true);
 }
 
 auto open_directory_for_traversal(ref<Path> path) -> IOResult<OwnedFd> {
@@ -201,17 +217,7 @@ auto open_directory_for_traversal(ref<Path> path) -> IOResult<OwnedFd> {
 
 auto open_at(RawFd parent, ref<Path> path, const OpenOptionsData& options, bool directory)
     -> IOResult<OwnedFd> {
-    auto value = rstd_try(path_cstring(path));
-    auto flags = rstd_try(open_flags(options));
-    if (directory) flags |= libc::O_DIRECTORY;
-    while (true) {
-        auto fd = libc::openat(
-            parent, value.as_ptr(), flags, static_cast<libc::mode_t>(options.mode.to_primitive()));
-        if (fd >= 0) {
-            [[unsafe]] { return Ok(OwnedFd::from_raw_fd(fd)); }
-        }
-        if (libc::get_errno() != libc::EINTR) return Err(last_error());
-    }
+    return open_impl(Some(parent), path, options, directory);
 }
 
 auto metadata_at(RawFd parent, ref<Path> path, bool follow) -> IOResult<MetadataData> {
@@ -554,7 +560,7 @@ auto Directory::open(ref<Path> path) -> IOResult<Directory> {
 auto Directory::open_at(RawFd dir) -> IOResult<Directory> {
     using namespace rstd::literals;
     // A duplicated descriptor would share the caller's directory offset.
-    auto fd     = rstd_try(open_directory_nofollow(Some(dir), "."_str));
+    auto fd     = rstd_try(unix::open_at(dir, "."_str, { .read = true, .nofollow = true }, true));
     auto handle = libc::fdopendir(fd.as_raw_fd());
     if (! handle) return Err(last_error());
     (void)rstd::move(fd).into_raw_fd();

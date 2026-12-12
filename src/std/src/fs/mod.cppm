@@ -185,6 +185,8 @@ export class OpenOptions {
     bool m_truncate { false };
     bool m_create { false };
     bool m_create_new { false };
+    bool m_nofollow {};
+    bool m_nonblock {};
     i32  m_custom_flags {};
     u32  m_mode { rstd::uint32_t(0666) };
 
@@ -216,6 +218,16 @@ public:
     }
     auto create_new(bool value) noexcept -> OpenOptions& {
         m_create_new = value;
+        return *this;
+    }
+    /// Reject a final symbolic link, including all Windows reparse points.
+    auto nofollow(bool value) noexcept -> OpenOptions& {
+        m_nofollow = value;
+        return *this;
+    }
+    /// Request O_NONBLOCK on Unix. Ignored on Windows. Regular file I/O may still block.
+    auto nonblock(bool value) noexcept -> OpenOptions& {
+        m_nonblock = value;
         return *this;
     }
     auto custom_flags(i32 flags) noexcept -> OpenOptions& {

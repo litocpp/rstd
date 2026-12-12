@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <rstd/test/gtest.hpp>
@@ -174,6 +175,35 @@ TEST(Fs, ExternalRawBufferRoundTrip) {
     auto       writable = rstd::mut_ref<rstd::byte[]>::from_raw_parts(output, rstd::usize(4));
     EXPECT_EQ(file.read(rstd::as_u8_slice_mut(writable)).unwrap_unchecked(), rstd::usize(4));
     for (rstd::size_t index = 0; index < 4; ++index) EXPECT_EQ(output[index], input[index]);
+}
+
+TEST(Fs, NonblockAndCustomFlagsAreIndependent) {
+    auto temp   = rstd::fs::TempDir::make("rstd-open"_str).unwrap();
+    auto root   = rstd::path::PathBuf::from(temp.path());
+    auto fifo   = root.join("fifo"_str);
+    auto native = fifo.as_path().to_cstring().unwrap();
+    ASSERT_EQ(::mkfifo(native.as_ptr(), 0600), 0);
+    auto options = OpenOptions::make().read(true).nonblock(true).custom_flags(rstd::i32(O_APPEND));
+    auto reader  = options.open(fifo.as_path()).unwrap();
+    auto flags   = ::fcntl(reader.as_raw_fd(), F_GETFL);
+    ASSERT_NE(flags, -1);
+    EXPECT_EQ(flags & (O_NONBLOCK | O_APPEND), O_NONBLOCK | O_APPEND);
+
+    auto dir      = rstd::fs::Dir::open(temp.path()).unwrap();
+    auto relative = dir.open_file_with("fifo"_str, options.nofollow(true)).unwrap();
+    EXPECT_TRUE(relative.metadata().unwrap().file_type().is_fifo());
+    auto path = root.join("file"_str);
+    File::create(path.as_path()).unwrap();
+    auto regular = dir.open_file_with("file"_str, options.nonblock(false)).unwrap();
+    flags        = ::fcntl(regular.as_raw_fd(), F_GETFL);
+    ASSERT_NE(flags, -1);
+    EXPECT_EQ(flags & (O_NONBLOCK | O_APPEND), O_APPEND);
+    EXPECT_TRUE(dir.open_file_with("file/"_str, options).is_err());
+#if RSTD_OS_LINUX
+    auto link = root.join("link"_str);
+    rstd::fs::soft_link(path.as_path(), link.as_path()).unwrap();
+    EXPECT_TRUE(options.custom_flags(rstd::i32(O_PATH)).open(link.as_path()).is_err());
+#endif
 }
 
 TEST(Fs, OpenMissingReturnsNotFound) {

@@ -14,6 +14,8 @@ export struct OpenOptionsData {
     bool truncate;
     bool create;
     bool create_new;
+    bool nofollow;
+    bool nonblock;
     i32  custom_flags;
     u32  mode;
 };

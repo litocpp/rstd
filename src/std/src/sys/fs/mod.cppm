@@ -32,7 +32,6 @@ export namespace rstd::sys::fs
 using backend::Directory;
 #if RSTD_OS_UNIX || RSTD_OS_WINDOWS
 using backend::open_directory;
-using backend::open_directory_nofollow;
 using backend::open_directory_for_traversal;
 using backend::open_at;
 using backend::metadata_at;
@@ -47,11 +46,6 @@ inline auto open_directory(ref<path::Path>, const OpenOptionsData&)
         rstd::io::Error::from_kind(rstd::io::ErrorKind { rstd::io::ErrorKind::Unsupported }));
 }
 inline auto open_directory_for_traversal(ref<path::Path>) -> rstd::io::Result<os::fd::OwnedFd> {
-    return Err(
-        rstd::io::Error::from_kind(rstd::io::ErrorKind { rstd::io::ErrorKind::Unsupported }));
-}
-inline auto open_directory_nofollow(Option<os::fd::RawFd>, ref<path::Path>)
-    -> rstd::io::Result<os::fd::OwnedFd> {
     return Err(
         rstd::io::Error::from_kind(rstd::io::ErrorKind { rstd::io::ErrorKind::Unsupported }));
 }

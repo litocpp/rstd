@@ -25,7 +25,6 @@ namespace rstd::sys::fs::unix
 
 export auto open(ref<Path> path, OpenOptionsData const& options) -> IOResult<OwnedFd>;
 export auto open_directory(ref<Path> path, const OpenOptionsData& options) -> IOResult<OwnedFd>;
-export auto open_directory_nofollow(Option<RawFd> parent, ref<Path> path) -> IOResult<OwnedFd>;
 export auto open_directory_for_traversal(ref<Path> path) -> IOResult<OwnedFd>;
 export auto open_at(RawFd parent, ref<Path> path, const OpenOptionsData& options, bool directory)
     -> IOResult<OwnedFd>;

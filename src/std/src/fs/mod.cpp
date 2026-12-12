@@ -126,6 +126,8 @@ auto OpenOptions::data() const -> sys_fs::OpenOptionsData {
              .truncate     = m_truncate,
              .create       = m_create,
              .create_new   = m_create_new,
+             .nofollow     = m_nofollow,
+             .nonblock     = m_nonblock,
              .custom_flags = m_custom_flags,
              .mode         = m_mode };
 }
@@ -569,9 +571,7 @@ auto Dir::open(ref<Path> path) -> FsResult<Dir> {
 }
 
 auto Dir::open_nofollow(ref<Path> path) -> FsResult<Dir> {
-    return sys_fs::open_directory_nofollow(None(), path).map([](OwnedFd fd) {
-        return Dir(rstd::move(fd));
-    });
+    return open_with(path, OpenOptions::make().read(true).nofollow(true));
 }
 
 auto Dir::open_with(ref<Path> path, const OpenOptions& options) -> FsResult<Dir> {
@@ -597,9 +597,7 @@ auto Dir::open_dir(ref<Path> path) const -> FsResult<Dir> {
 }
 
 auto Dir::open_dir_nofollow(ref<Path> path) const -> FsResult<Dir> {
-    return sys_fs::open_directory_nofollow(Some(m_fd.as_raw_fd()), path).map([](OwnedFd fd) {
-        return Dir(rstd::move(fd));
-    });
+    return open_dir_with(path, OpenOptions::make().read(true).nofollow(true));
 }
 
 auto Dir::open_dir_with(ref<Path> path, const OpenOptions& options) const -> FsResult<Dir> {
