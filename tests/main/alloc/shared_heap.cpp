@@ -425,25 +425,112 @@ TEST(SharedHeap, SnapshotsDistinguishMappingReasonsAndReturnedSpans) {
     EXPECT_EQ(snapshot.partial_free_bytes, usize());
 }
 
-TEST(SharedHeap, PurgeBudgetAndFailurePreserveReturnedPagesForRetry) {
-    struct DiscardProbe {
-        bool  fail {};
-        void* start {};
-        usize bytes {}, calls {};
-    };
-    DiscardProbe               probe { .fail = true };
-    const PageAllocatorRelease release { .context     = &probe,
-                                         .try_discard = +[](void* context,
-                                                            void* pointer,
-                                                            usize bytes) noexcept {
-                                             auto& call = *static_cast<DiscardProbe*>(context);
-                                             call.start = pointer;
-                                             call.bytes = bytes;
-                                             ++call.calls;
-                                             return ! call.fail;
-                                         } };
+namespace
+{
+struct DiscardProbe {
+    bool  fail {};
+    void* start {};
+    usize bytes {}, calls {};
+
+    auto release() -> PageAllocatorRelease {
+        return { .context     = this,
+                 .try_discard = +[](void* context, void* pointer, usize bytes) noexcept {
+                     auto& call = *static_cast<DiscardProbe*>(context);
+                     call.start = pointer;
+                     call.bytes = bytes;
+                     ++call.calls;
+                     return ! call.fail;
+                 } };
+    }
+};
+} // namespace
+
+TEST(SharedHeap, MaintenanceAgesReturnedPagesAndResetsAgeOnReuse) {
+    DiscardProbe  probe;
     auto          source = ::alloc::allocator_ref(::alloc::GLOBAL);
-    PageAllocator pages(PageAllocatorOptions {}, source, source, release);
+    PageAllocator pages(PageAllocatorOptions {}, source, source, probe.release());
+    const auto    page   = pages.snapshot().page_size;
+    const auto    single = layout(page);
+    const auto    pair   = layout(page * usize(2));
+    auto          anchor = pages.allocate(single).unwrap();
+    auto          span   = pages.allocate(pair).unwrap();
+    auto          last   = pages.allocate(single).unwrap();
+    pages.deallocate(span.pointer, pair);
+    EXPECT_EQ(pages.maintain(u64()).bytes, usize());
+    EXPECT_EQ(pages.maintain(u64(999)).bytes, usize());
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, pair.size());
+    EXPECT_EQ(probe.calls, usize());
+
+    auto reused = pages.allocate(single).unwrap();
+    EXPECT_EQ(reused.pointer, span.pointer);
+    pages.deallocate(reused.pointer, single);
+    EXPECT_EQ(pages.maintain(u64(1000)).bytes, page);
+    EXPECT_EQ(probe.start, static_cast<byte*>(span.pointer) + page.to_primitive());
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, page);
+    EXPECT_EQ(pages.maintain(u64(1000)).bytes, usize());
+    EXPECT_EQ(pages.maintain(u64(1999)).bytes, usize());
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, page);
+    EXPECT_EQ(pages.maintain(u64(2000)).bytes, page);
+    EXPECT_EQ(probe.start, span.pointer);
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, pair.size());
+
+    auto prefix = pages.allocate(single).unwrap();
+    EXPECT_EQ(prefix.pointer, span.pointer);
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, page);
+    pages.deallocate(prefix.pointer, single);
+    EXPECT_EQ(pages.maintain(u64(60000)).bytes, usize());
+    pages.deallocate(last.pointer, single);
+    EXPECT_EQ(pages.purge().ranges, usize(2));
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, page * usize(3));
+    pages.deallocate(anchor.pointer, single);
+    EXPECT_EQ(pages.maintain(u64(61000)).bytes, usize());
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, page * usize(3));
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, usize());
+    auto borrowed = pages.allocate(pair).unwrap();
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, page * usize(2));
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, usize());
+    pages.deallocate(borrowed.pointer, pair);
+    EXPECT_EQ(pages.trim().mappings, usize(1));
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, usize());
+    EXPECT_EQ(pages.snapshot().purged_bytes, page * usize(4));
+}
+
+TEST(SharedHeap, MaintenanceBoundsAttemptsAndRetriesAfterFailure) {
+    DiscardProbe  probe { .fail = true };
+    auto          source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator pages(PageAllocatorOptions {}, source, source, probe.release());
+    const auto    page   = pages.snapshot().page_size;
+    const auto    single = layout(page);
+    const auto    pair   = layout(page * usize(2));
+    auto          anchor = pages.allocate(single).unwrap();
+    auto          first  = pages.allocate(pair).unwrap();
+    auto          live   = pages.allocate(single).unwrap();
+    auto          second = pages.allocate(single).unwrap();
+    pages.deallocate(first.pointer, pair);
+    pages.deallocate(second.pointer, single);
+    EXPECT_EQ(pages.maintain(u64(100)).bytes, usize());
+    const auto failed = pages.maintain(u64(30100), { .max_ranges = usize(1) });
+    EXPECT_EQ(failed.failed_ranges, usize(1));
+    EXPECT_EQ(probe.calls, usize(1));
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, usize());
+    EXPECT_EQ(pages.snapshot().purgeable_bytes, page * usize(3));
+
+    probe.fail = false;
+    EXPECT_EQ(pages.maintain(u64(30101)).bytes, usize());
+    EXPECT_EQ(pages.maintain(u64(31100), { .max_bytes = page }).bytes, page);
+    EXPECT_EQ(probe.start, second.pointer);
+    EXPECT_EQ(pages.maintain(u64(32100)).bytes, pair.size());
+    EXPECT_EQ(pages.snapshot().failed_purges, usize(1));
+    EXPECT_EQ(pages.statistics().discarded_free_bytes, page * usize(3));
+    EXPECT_EQ(pages.maintain(u64(33100)).ranges, usize());
+    pages.deallocate(live.pointer, single);
+    pages.deallocate(anchor.pointer, single);
+}
+
+TEST(SharedHeap, PurgeBudgetAndFailurePreserveReturnedPagesForRetry) {
+    DiscardProbe  probe { .fail = true };
+    auto          source = ::alloc::allocator_ref(::alloc::GLOBAL);
+    PageAllocator pages(PageAllocatorOptions {}, source, source, probe.release());
     const auto    page      = pages.snapshot().page_size;
     const auto    single    = layout(page);
     const auto    pair      = layout(page * usize(2));
@@ -510,6 +597,7 @@ TEST(SharedHeap, PurgeReportsUnsupportedWithoutADiscardSource) {
     PageAllocator pages(PageAllocatorOptions {}, source, source);
     EXPECT_FALSE(pages.snapshot().purge_supported);
     EXPECT_FALSE(pages.purge().supported);
+    EXPECT_FALSE(pages.maintain(u64()).supported);
     EXPECT_EQ(pages.purge().failed_ranges, usize());
 }
 
@@ -551,6 +639,7 @@ TEST(SharedHeap, LinuxPurgeRemovesBackingAndPreservesAdjacentLivePages) {
     EXPECT_EQ(residency[1] & 1, 1);
 
     rstd::as<Allocator>(allocator).deallocate(returned.pointer, pair);
+    EXPECT_EQ(heap.maintain().bytes, usize());
     const auto report = heap.purge();
     EXPECT_TRUE(report.supported);
     EXPECT_EQ(report.bytes, pair.size());

@@ -3,6 +3,7 @@ import rstd.alloc;
 import :alloc.shared_pool;
 import :alloc.virtual_memory;
 import :sync.mutex;
+import :time;
 
 using namespace rstd::prelude;
 
@@ -49,6 +50,12 @@ public:
     auto trim(usize retain) const -> PageTrimReport { return lock_pages()->trim(retain); }
     auto purge(PagePurgeOptions options) const -> PagePurgeReport {
         return lock_pages()->purge(options);
+    }
+    auto maintain(PagePurgeOptions options) const -> PagePurgeReport {
+        auto guard = pages_.try_lock();
+        if (guard.is_err()) return { .supported = VirtualMemoryAllocator::supports_discard() };
+        return guard.unwrap_unchecked()->maintain(
+            time::Instant::now().duration_since_epoch().as_millis(), options);
     }
 };
 
@@ -151,6 +158,11 @@ public:
     /// Discards backing for returned pages while preserving their virtual addresses.
     auto purge(PagePurgeOptions options = {}) const -> PagePurgeReport {
         return pages_->purge(options);
+    }
+
+    /// Advances delayed page reclamation, skipping this pass if the heap is busy.
+    auto maintain(PagePurgeOptions options = {}) const -> PagePurgeReport {
+        return pages_->maintain(options);
     }
 };
 
