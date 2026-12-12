@@ -9,7 +9,7 @@ export template<typename T>
 class RwLock;
 
 export template<typename T>
-class RwLockReadGuard {
+class [[safety::owner, safety::borrowed, clang::annotate("safety::lock_guard")]] RwLockReadGuard {
     const RwLock<T>* lock_;
     friend class RwLock<T>;
     explicit RwLockReadGuard(const RwLock<T>* lock): lock_(lock) {}
@@ -30,14 +30,15 @@ public:
     ~RwLockReadGuard() {
         if (lock_) lock_->release_read();
     }
-    auto deref() const noexcept -> ref<T> {
+    [[safety::lifetimes(return = this)]]
+    auto deref() const noexcept [[clang::lifetimebound]] -> ref<T> {
         if (lock_ == nullptr) rstd::panic { "read guard was moved from" };
         [[unsafe]] { return ref<T>::from_ref(lock_->data_); }
     }
 };
 
 export template<typename T>
-class RwLockWriteGuard {
+class [[safety::owner, safety::borrowed, clang::annotate("safety::lock_guard")]] RwLockWriteGuard {
     const RwLock<T>* lock_;
     friend class RwLock<T>;
     explicit RwLockWriteGuard(const RwLock<T>* lock): lock_(lock) {}
@@ -58,11 +59,13 @@ public:
     ~RwLockWriteGuard() {
         if (lock_) lock_->release_write();
     }
-    auto deref() const noexcept -> ref<T> {
+    [[safety::lifetimes(return = this)]]
+    auto deref() const noexcept [[clang::lifetimebound]] -> ref<T> {
         if (lock_ == nullptr) rstd::panic { "write guard was moved from" };
         [[unsafe]] { return ref<T>::from_ref(lock_->data_); }
     }
-    auto deref_mut() noexcept -> mut_ref<T> {
+    [[safety::lifetimes(return = this), safety::not_invalidating]]
+    auto deref_mut() noexcept [[clang::lifetimebound]] -> mut_ref<T> {
         if (lock_ == nullptr) rstd::panic { "write guard was moved from" };
         [[unsafe]] { return mut_ref<T>::from_ref(lock_->data_); }
     }
@@ -101,6 +104,7 @@ public:
     RwLock(RwLock&&)                         = delete;
     auto operator=(RwLock&&) -> RwLock&      = delete;
 
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto read() const [[clang::lifetimebound]] -> Result<RwLockReadGuard<T>, empty> {
         auto state = state_.lock().unwrap();
         while (state->writer) changed_.wait(state);
@@ -108,12 +112,14 @@ public:
         ++state->readers;
         return Ok(RwLockReadGuard<T>(this));
     }
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto write() const [[clang::lifetimebound]] -> Result<RwLockWriteGuard<T>, empty> {
         auto state = state_.lock().unwrap();
         while (state->writer || state->readers != usize()) changed_.wait(state);
         state->writer = true;
         return Ok(RwLockWriteGuard<T>(this));
     }
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto try_read() const [[clang::lifetimebound]] -> Result<RwLockReadGuard<T>, TryLockError> {
         auto acquired = state_.try_lock();
         if (acquired.is_err()) return Err(TryLockError::WouldBlock);
@@ -123,6 +129,7 @@ public:
         ++state->readers;
         return Ok(RwLockReadGuard<T>(this));
     }
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto try_write() const [[clang::lifetimebound]] -> Result<RwLockWriteGuard<T>, TryLockError> {
         auto acquired = state_.try_lock();
         if (acquired.is_err()) return Err(TryLockError::WouldBlock);

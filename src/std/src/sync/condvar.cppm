@@ -26,25 +26,28 @@ public:
     static auto make() -> Condvar { return {}; }
 
     template<typename T>
-    void wait(MutexGuard<T>& guard) const {
+    void wait(MutexGuard<T>& guard [[clang::annotate("safety::invalidates")]]) const {
         m_inner.wait(guard.raw_lock());
     }
 
     template<typename T, typename F>
-    void wait_while(MutexGuard<T>& guard, F condition) const {
+    void wait_while(MutexGuard<T>& guard [[clang::annotate("safety::invalidates")]],
+                    F              condition) const {
         while (condition(*guard)) {
             wait(guard);
         }
     }
 
     template<typename T>
-    auto wait_timeout(MutexGuard<T>& guard, time::Duration timeout) const -> WaitTimeoutResult {
+    auto wait_timeout(MutexGuard<T>& guard [[clang::annotate("safety::invalidates")]],
+                      time::Duration timeout) const -> WaitTimeoutResult {
         return WaitTimeoutResult { ! m_inner.wait_timeout(guard.raw_lock(), timeout) };
     }
 
     template<typename T, typename F>
-    auto wait_timeout_while(MutexGuard<T>& guard, time::Duration timeout, F condition) const
-        -> WaitTimeoutResult {
+    auto wait_timeout_while(MutexGuard<T>& guard [[clang::annotate("safety::invalidates")]],
+                            time::Duration timeout,
+                            F              condition) const -> WaitTimeoutResult {
         auto start = time::Instant::now();
 
         while (condition(*guard)) {

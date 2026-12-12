@@ -697,6 +697,7 @@ private:
     ptr_detail::address_type_t<T> const* p { nullptr };
 
 public:
+    [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
     constexpr decltype(auto) get() const noexcept {
         if (p == nullptr) ptr_detail::panic_empty_ref();
         [[unsafe]] {
@@ -784,10 +785,12 @@ private:
     ptr_detail::address_type_t<T>* p { nullptr };
 
 public:
+    [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
     constexpr auto get() const noexcept -> T const& {
         if (p == nullptr) ptr_detail::panic_empty_ref();
         [[unsafe]] { return *ptr_detail::element<T>(p); }
     }
+    [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
     constexpr auto get_mut() noexcept -> T& {
         if (p == nullptr) ptr_detail::panic_empty_ref();
         [[unsafe]] { return *ptr_detail::element<T>(p); }

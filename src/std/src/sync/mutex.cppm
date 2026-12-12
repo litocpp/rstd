@@ -20,7 +20,7 @@ export enum class TryLockError { WouldBlock };
 /// The mutex is released when this guard is dropped.
 /// \tparam T The type of the data protected by the mutex.
 export template<typename T>
-class MutexGuard {
+class [[safety::owner, safety::borrowed, clang::annotate("safety::lock_guard")]] MutexGuard {
     sys_mutex_t* m_lock;
     T*           m_data;
 
@@ -62,12 +62,14 @@ public:
         return *this;
     }
 
-    auto deref() const noexcept -> ref<T> {
+    [[safety::lifetimes(return = this)]]
+    auto deref() const noexcept [[clang::lifetimebound]] -> ref<T> {
         if (m_lock == nullptr) rstd::panic { "mutex guard was moved from" };
         [[unsafe]] { return ref<T>::from_raw_parts(m_data); }
     }
 
-    auto deref_mut() noexcept -> mut_ref<T> {
+    [[safety::lifetimes(return = this), safety::not_invalidating]]
+    auto deref_mut() noexcept [[clang::lifetimebound]] -> mut_ref<T> {
         if (m_lock == nullptr) rstd::panic { "mutex guard was moved from" };
         [[unsafe]] { return mut_ref<T>::from_raw_parts(m_data); }
     }
@@ -93,15 +95,18 @@ public:
 
     /// Acquires the mutex, blocking the current thread until it is able to do so.
     /// \return A MutexGuard providing mutable access to the protected data.
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto lock_mut() const [[clang::lifetimebound]] -> Result<MutexGuard<T>, empty> {
         [[unsafe]] { return Ok<MutexGuard<T>, empty>(MutexGuard<T>(&m_lock, &m_data)); }
     }
 
     /// Acquires the mutex (alias for lock_mut; no poisoning support yet).
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto lock() const [[clang::lifetimebound]] -> Result<MutexGuard<T>, empty> {
         return lock_mut();
     }
 
+    [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
     auto try_lock() const [[clang::lifetimebound]] -> Result<MutexGuard<T>, TryLockError> {
         if (! m_lock.try_lock()) return Err(TryLockError::WouldBlock);
         return Ok(MutexGuard<T>(&m_lock, &m_data, typename MutexGuard<T>::AdoptLock {}));
