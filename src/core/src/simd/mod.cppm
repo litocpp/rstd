@@ -58,7 +58,8 @@ public:
     }
 
     auto operator[](usize index) const noexcept -> bool {
-        if (index.to_primitive() >= N) panic { "SIMD mask index out of bounds" };
+        if (index.to_primitive() >= N) [[unlikely]]
+            panic { "SIMD mask index out of bounds" };
         using Lanes = uint8_t __attribute__((ext_vector_type(N)));
         return __builtin_convertvector(bits_, Lanes)[index.to_primitive()] != 0;
     }
@@ -196,11 +197,13 @@ public:
     }
 
     auto operator[](usize index) const noexcept -> T {
-        if (index.to_primitive() >= N) panic { "SIMD lane index out of bounds" };
+        if (index.to_primitive() >= N) [[unlikely]]
+            panic { "SIMD lane index out of bounds" };
         return T(values_[index.to_primitive()]);
     }
     auto with_lane(usize index, T value) const noexcept -> Simd {
-        if (index.to_primitive() >= N) panic { "SIMD lane index out of bounds" };
+        if (index.to_primitive() >= N) [[unlikely]]
+            panic { "SIMD lane index out of bounds" };
         auto result                          = *this;
         result.values_[index.to_primitive()] = value.to_primitive();
         return result;

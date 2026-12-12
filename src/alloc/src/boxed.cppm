@@ -37,7 +37,7 @@ class [[safety::owner]] Box {
         }
     };
 
-    [[noreturn]]
+    [[gnu::cold]] [[noreturn]]
     static void panic_moved(rstd::source_location loc = rstd::source_location::current()) {
         rstd::panic_message("Box used after move", loc);
     }

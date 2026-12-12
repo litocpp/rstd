@@ -407,7 +407,8 @@ constexpr auto ref<str>::get(usize start, usize end) const noexcept -> Option<re
 template<slice_::RangeIndex Index>
 constexpr auto ref<str>::operator[](Index indices) const -> Self {
     auto view = get(indices);
-    if (view.is_none()) rstd::panic("string slice range out of bounds or not on a UTF-8 boundary");
+    if (view.is_none()) [[unlikely]]
+        rstd::panic("string slice range out of bounds or not on a UTF-8 boundary");
     return view.unwrap();
 }
 
@@ -469,7 +470,8 @@ constexpr auto mut_ref<str>::get(usize start, usize end) const noexcept -> Optio
 template<slice_::RangeIndex Index>
 constexpr auto mut_ref<str>::operator[](Index indices) const -> Self {
     auto view = get_mut(indices);
-    if (view.is_none()) rstd::panic("string slice range out of bounds or not on a UTF-8 boundary");
+    if (view.is_none()) [[unlikely]]
+        rstd::panic("string slice range out of bounds or not on a UTF-8 boundary");
     return view.unwrap();
 }
 

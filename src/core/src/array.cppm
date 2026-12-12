@@ -235,12 +235,14 @@ public:
     }
 
     constexpr decltype(auto) at(usize index) [[clang::lifetimebound]] {
-        if (index.to_primitive() >= N) rstd::panic { "array index out of bounds" };
+        if (index.to_primitive() >= N) [[unlikely]]
+            rstd::panic { "array index out of bounds" };
         [[unsafe]] { return as_mut_ptr().add(index).get(); }
     }
 
     constexpr decltype(auto) at(usize index) const [[clang::lifetimebound]] {
-        if (index.to_primitive() >= N) rstd::panic { "array index out of bounds" };
+        if (index.to_primitive() >= N) [[unlikely]]
+            rstd::panic { "array index out of bounds" };
         [[unsafe]] { return as_ptr().add(index).get(); }
     }
 

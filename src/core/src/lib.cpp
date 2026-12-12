@@ -44,6 +44,7 @@ bool reporting_panic {};
 thread_local bool reporting_panic {};
 #endif
 
+[[gnu::cold]]
 void report_panic(PanicInfo const& info) noexcept {
     PanicHook hook;
     [[unsafe]] { hook = __atomic_load_n(&panic_hook, __ATOMIC_ACQUIRE); }
@@ -79,6 +80,7 @@ auto write_panic_message(const void* data, void* ctx, rstd::panic_::WriteFn writ
     }
 }
 
+[[gnu::cold]]
 auto capture_panic(PanicInfo const& info) noexcept -> PanicException {
     auto exception = PanicException(info.location.line(), info.location.column());
     [[unsafe]] {
@@ -90,7 +92,7 @@ auto capture_panic(PanicInfo const& info) noexcept -> PanicException {
 }
 #endif
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void runtime_panic(PanicInfo const& info) {
     if (reporting_panic) rstd_panic_abort();
 #if RSTD_PANIC_HAS_UNWIND
@@ -182,22 +184,22 @@ void panic_slice_index(source_location loc) noexcept {
 
 } // namespace rstd::ptr_detail
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void panic_overflow(rstd::source_location loc) {
     rstd::panic_message("attempt to perform integer arithmetic with overflow", loc);
 }
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void panic_divide_by_zero(rstd::source_location loc) {
     rstd::panic_message("attempt to divide by zero", loc);
 }
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void panic_invalid_shift(rstd::source_location loc) {
     rstd::panic_message("attempt to shift with overflow", loc);
 }
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void panic_invalid_float_clamp(rstd::source_location loc) {
     rstd::panic_message("min > max, or either was NaN", loc);
 }

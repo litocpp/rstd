@@ -24,7 +24,7 @@ constexpr auto MIN_FRAME_ALIGNMENT = alignof(void*) > alignof(Layout) ? alignof(
                                                                       : alignof(Layout);
 static_assert(SIZE_T_BIT_WIDTH <= 256);
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void invalid_frame_layout() {
 #if defined(__cpp_exceptions)
     throw std::bad_alloc {};
@@ -33,7 +33,7 @@ void invalid_frame_layout() {
 #endif
 }
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void frame_allocation_failed(Layout layout) {
 #if defined(__cpp_exceptions)
     (void)layout;

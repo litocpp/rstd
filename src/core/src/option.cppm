@@ -571,10 +571,10 @@ public:
     /// \return The contained value.
     [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
     auto expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) -> T {
-        if (this->is_some()) {
-            return _get_move(*this);
+        if (this->is_none()) [[unlikely]] {
+            rstd::panic_message(msg, loc);
         }
-        rstd::panic_message(msg, loc);
+        return _get_move(*this);
     }
 
     /// Returns the contained value, consuming the option. Panics if the value is `None`.
@@ -582,10 +582,10 @@ public:
     /// \return The contained value.
     [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
     constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) -> T {
-        if (this->is_some()) {
-            return _get_move(*this);
+        if (this->is_none()) [[unlikely]] {
+            rstd::panic_message("called `Option::unwrap()` on a `None` value", loc);
         }
-        rstd::panic_message("called `Option::unwrap()` on a `None` value", loc);
+        return _get_move(*this);
     }
 
     /// Returns the contained value or the provided default.

@@ -79,7 +79,7 @@ export using result::Err;
 
 } // namespace rstd
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 auto unwrap_failed(ref<str> msg, rstd::source_location loc) -> void {
     rstd::panic_message(msg, loc);
 }
@@ -301,11 +301,10 @@ public:
     /// \return The contained `Ok` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
     auto expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) -> T {
-        if (is_ok()) {
-            return _get_move<0>();
-        } else {
+        if (is_err()) [[unlikely]] {
             unwrap_failed(msg, loc);
         }
+        return _get_move<0>();
     }
 
     /// Returns the contained `Ok` value. Panics if the result is `Err`.
@@ -313,12 +312,11 @@ public:
     /// \return The contained `Ok` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
     constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) -> T {
-        if (is_ok()) {
-            return _get_move<0>();
-        } else {
+        if (is_err()) [[unlikely]] {
             using namespace rstd::literals;
             unwrap_failed("called `Result::unwrap()` on an `Err` value"_str, loc);
         }
+        return _get_move<0>();
     }
 
     /// Returns the contained `Ok` value or a default-constructed `T`.
@@ -340,11 +338,10 @@ public:
     [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
     auto expect_err(ref<str> msg, rstd::source_location loc = rstd::source_location::current())
         -> E {
-        if (is_ok()) {
+        if (is_ok()) [[unlikely]] {
             unwrap_failed(msg, loc);
-        } else {
-            return _get_move<1>();
         }
+        return _get_move<1>();
     }
 
     /// Returns the contained `Err` value. Panics if the result is `Ok`.
@@ -352,12 +349,11 @@ public:
     /// \return The contained `Err` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
     constexpr auto unwrap_err(rstd::source_location loc = rstd::source_location::current()) -> E {
-        if (is_err()) {
-            return _get_move<1>();
-        } else {
+        if (is_ok()) [[unlikely]] {
             using namespace rstd::literals;
             unwrap_failed("called `Result::unwrap_err()` on an `Ok` value"_str, loc);
         }
+        return _get_move<1>();
     }
 
     /// Calls `op` with the `Ok` value and returns the result. Returns the `Err` value unchanged if `Err`.

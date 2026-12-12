@@ -43,15 +43,15 @@ struct rstd_panic_info {
 #ifdef __cplusplus
 [[unsafe]]
 #endif
-void rstd_panic_report(const struct rstd_panic_info* info);
+__attribute__((cold)) void rstd_panic_report(const struct rstd_panic_info* info);
 
-__attribute__((noreturn)) void rstd_panic_abort(void);
+__attribute__((cold, noreturn)) void rstd_panic_abort(void);
 
 // Reports the panic and terminates.
 #ifdef __cplusplus
 [[unsafe]]
 #endif
-__attribute__((noreturn)) void rstd_panic_impl(const struct rstd_panic_info* info);
+__attribute__((cold, noreturn)) void rstd_panic_impl(const struct rstd_panic_info* info);
 
 #ifdef __cplusplus
 }

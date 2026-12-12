@@ -21,7 +21,8 @@ constexpr auto ref_base<Self, T, Mutable>::operator[](Index indices) const noexc
         return self();
     } else {
         auto bounds = slice_::try_range(indices, len());
-        if (bounds.is_none()) ptr_detail::panic_slice_index();
+        if (bounds.is_none()) [[unlikely]]
+            ptr_detail::panic_slice_index();
         return subslice(bounds->start, bounds->fin - bounds->start);
     }
 }
@@ -143,13 +144,13 @@ constexpr auto ref_base<Self, T, Mutable>::last_mut() const noexcept
 namespace rstd::slice_::detail
 {
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 inline void
 split_index_out_of_bounds(rstd::source_location loc = rstd::source_location::current()) {
     rstd::panic_message("slice split index out of bounds", loc);
 }
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 inline void length_mismatch(rstd::source_location loc = rstd::source_location::current()) {
     rstd::panic_message("source and destination slices have different lengths", loc);
 }
@@ -161,7 +162,8 @@ export namespace rstd::slice_
 
 template<typename T>
 constexpr void swap(mut_ref<T[]> values, usize a, usize b) {
-    if (a >= values.len() || b >= values.len()) rstd::panic("slice swap index out of bounds");
+    if (a >= values.len() || b >= values.len()) [[unlikely]]
+        rstd::panic("slice swap index out of bounds");
     auto pointer = mut_ptr<T>::from_raw_parts(values.as_raw_ptr());
     [[unsafe]] { ptr_::swap(pointer.add(a), pointer.add(b)); }
 }
@@ -169,7 +171,8 @@ constexpr void swap(mut_ref<T[]> values, usize a, usize b) {
 template<typename T>
 constexpr auto split_at_mut(mut_ref<T[]> values [[clang::lifetimebound]], usize mid)
     -> tuple<mut_ref<T[]>, mut_ref<T[]>> {
-    if (mid > values.len()) detail::split_index_out_of_bounds();
+    if (mid > values.len()) [[unlikely]]
+        detail::split_index_out_of_bounds();
 
     auto* data = values.as_raw_ptr();
     [[unsafe]] {
@@ -183,7 +186,8 @@ template<typename T>
 void copy_from_slice(mut_ref<T[]> destination, slice<T> source)
     requires Impled<T, Copy>
 {
-    if (destination.len() != source.len()) detail::length_mismatch();
+    if (destination.len() != source.len()) [[unlikely]]
+        detail::length_mismatch();
     const auto from = ptr<T>::from_raw_parts(source.as_raw_ptr());
     const auto to   = mut_ptr<T>::from_raw_parts(destination.as_raw_ptr());
     [[unsafe]] { ptr_::copy(from, to, source.len()); }
@@ -193,7 +197,8 @@ template<typename T>
 void clone_from_slice(mut_ref<T[]> destination, slice<T> source)
     requires Impled<T, clone::Clone>
 {
-    if (destination.len() != source.len()) detail::length_mismatch();
+    if (destination.len() != source.len()) [[unlikely]]
+        detail::length_mismatch();
 
     if constexpr (Impled<T, Copy>) {
         copy_from_slice(destination, source);

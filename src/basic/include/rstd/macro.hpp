@@ -148,12 +148,12 @@
 #define debug_assert_eq(...) ((void)0)
 #else
 #define debug_assert(EXP, ...) \
-    if (! (EXP)) rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
+    if (! (EXP)) [[unlikely]] rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
 #define debug_assert_eq(A, B) debug_assert((A) == (B))
 #endif
 
 #define rstd_assert(EXP, ...) \
-    if (! (EXP)) rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
+    if (! (EXP)) [[unlikely]] rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
 #define rstd_assert_eq(A, B) rstd_assert((A) == (B))
 
 #define rstd_error(...)                                                                \

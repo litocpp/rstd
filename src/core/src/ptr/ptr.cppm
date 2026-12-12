@@ -95,10 +95,10 @@ consteval auto stride() noexcept -> rstd::size_t {
         return 1;
 }
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void panic_empty_ref(source_location loc = source_location::current()) noexcept;
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void panic_slice_index(source_location loc = source_location::current()) noexcept;
 
 template<typename View>
@@ -292,7 +292,8 @@ public:
     constexpr auto subslice(usize start, usize count) const noexcept -> Self
         requires mtp::DSTArray<T>
     {
-        if (! contains_range(start, count)) ptr_detail::panic_slice_index();
+        if (! contains_range(start, count)) [[unlikely]]
+            ptr_detail::panic_slice_index();
         if (count == usize()) return {};
         [[unsafe]] {
             if constexpr (Mutable)
@@ -740,7 +741,8 @@ public:
     }
 
     constexpr decltype(auto) element_at(usize index) const noexcept {
-        if (index >= length) ptr_detail::panic_slice_index();
+        if (index >= length) [[unlikely]]
+            ptr_detail::panic_slice_index();
         [[unsafe]] {
             if constexpr (mtp::same_as<element_type, u8>) {
                 return u8::from_byte(p[index.to_primitive()]);
@@ -885,7 +887,8 @@ public:
     }
 
     constexpr decltype(auto) element_at(usize index) const noexcept {
-        if (index >= length) ptr_detail::panic_slice_index();
+        if (index >= length) [[unlikely]]
+            ptr_detail::panic_slice_index();
         [[unsafe]] {
             if constexpr (mtp::same_as<element_type, u8>) {
                 return mut_ref<u8>(p + index.to_primitive());

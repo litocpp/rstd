@@ -301,25 +301,29 @@ public:
     auto chunk() const noexcept [[clang::lifetimebound]] -> rstd::slice<u8> { return as_slice(); }
     /// Shares ownership of a half-open subrange without copying its contents.
     auto slice(usize start, usize end) const -> Bytes {
-        if (start > end || end > len()) rstd::panic { "Bytes::slice out of bounds" };
+        if (start > end || end > len()) [[unlikely]]
+            rstd::panic { "Bytes::slice out of bounds" };
         auto result  = clone();
         result.view_ = subview(start, end);
         return result;
     }
     auto split_to(usize at) -> Bytes {
-        if (at > len()) rstd::panic { "Bytes::split_to out of bounds" };
+        if (at > len()) [[unlikely]]
+            rstd::panic { "Bytes::split_to out of bounds" };
         auto result = slice(usize(), at);
         view_       = subview(at, len());
         return result;
     }
     auto split_off(usize at) -> Bytes {
-        if (at > len()) rstd::panic { "Bytes::split_off out of bounds" };
+        if (at > len()) [[unlikely]]
+            rstd::panic { "Bytes::split_off out of bounds" };
         auto result = slice(at, len());
         view_       = subview(usize(), at);
         return result;
     }
     void advance(usize cnt) {
-        if (cnt > len()) rstd::panic { "Bytes::advance out of bounds" };
+        if (cnt > len()) [[unlikely]]
+            rstd::panic { "Bytes::advance out of bounds" };
         if (cnt == len())
             clear();
         else
@@ -330,7 +334,8 @@ public:
     }
     void clear() { view_ = storage_.as_ref()->empty_view(); }
     auto operator[](usize index) const -> u8 {
-        if (index >= len()) rstd::panic { "Bytes index out of bounds" };
+        if (index >= len()) [[unlikely]]
+            rstd::panic { "Bytes index out of bounds" };
         return view_[index];
     }
 };
@@ -504,7 +509,8 @@ public:
     auto remaining() const noexcept -> usize { return len(); }
     auto chunk() const noexcept [[clang::lifetimebound]] -> slice<u8> { return as_slice(); }
     void advance(usize cnt) {
-        if (cnt > len()) rstd::panic { "BytesMut::advance out of bounds" };
+        if (cnt > len()) [[unlikely]]
+            rstd::panic { "BytesMut::advance out of bounds" };
         m_pos += cnt;
         if (m_pos == m_end) clear();
     }
@@ -527,8 +533,9 @@ public:
     /// The caller must have initialized count bytes of the writable tail.
     [[unsafe]]
     void advance_mut_unchecked(usize count) {
-        if (count > remaining_mut())
+        if (count > remaining_mut()) [[unlikely]] {
             rstd::panic { "BytesMut::advance_mut_unchecked out of bounds" };
+        }
         m_end += count;
         if (m_storage.is_some() && buffer().len() < m_end) {
             [[unsafe]] { buffer().set_len_unchecked(m_end); }
@@ -536,7 +543,8 @@ public:
     }
     void advance_mut(usize cnt) {
         auto available = m_storage.is_some() ? buffer().len() - m_end : usize();
-        if (cnt > available) rstd::panic { "BytesMut::advance_mut out of bounds" };
+        if (cnt > available) [[unlikely]]
+            rstd::panic { "BytesMut::advance_mut out of bounds" };
         m_end += cnt;
     }
     void reserve(usize additional) {
@@ -594,7 +602,8 @@ public:
         m_end = usize();
     }
     auto split_to(usize at) -> BytesMut {
-        if (at > len()) rstd::panic { "BytesMut::split_to out of bounds" };
+        if (at > len()) [[unlikely]]
+            rstd::panic { "BytesMut::split_to out of bounds" };
         auto      out = BytesMut(make_storage(
             at, allocator(), m_storage.is_some() ? buffer().allocation_alignment() : usize(1)));
         slice<u8> prefix;
@@ -612,11 +621,13 @@ public:
         return Bytes(owner.m_storage.take().unwrap_unchecked(), owner.m_pos, owner.m_end);
     }
     auto operator[](usize index) -> mut_ref<u8> {
-        if (index >= len()) rstd::panic { "BytesMut index out of bounds" };
+        if (index >= len()) [[unlikely]]
+            rstd::panic { "BytesMut index out of bounds" };
         [[unsafe]] { return mut_ref<u8>::from_raw_parts(data() + index.to_primitive()); }
     }
     auto operator[](usize index) const -> u8 {
-        if (index >= len()) rstd::panic { "BytesMut index out of bounds" };
+        if (index >= len()) [[unlikely]]
+            rstd::panic { "BytesMut index out of bounds" };
         [[unsafe]] { return u8::from_byte(data()[index.to_primitive()]); }
     }
 };

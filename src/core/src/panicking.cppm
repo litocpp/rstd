@@ -10,21 +10,21 @@ namespace rstd
 /// Triggers a panic with a formatted message and source location.
 /// \param args The formatted message arguments.
 /// \param loc The source location of the panic.
-export [[noreturn]]
+export [[gnu::cold]] [[noreturn]]
 void panic_fmt(fmt::Arguments args, source_location loc);
 
 /// Triggers a non-unwinding panic for noexcept or FFI contexts.
 /// \param args The formatted message arguments.
 /// \param loc The source location of the panic.
-export [[noreturn]]
+export [[gnu::cold]] [[noreturn]]
 void panic_fmt_nounwind(fmt::Arguments args, source_location loc);
 
 /// Triggers a panic with an already constructed message and source location.
-export [[noreturn]]
+export [[gnu::cold]] [[noreturn]]
 void panic_message(ref<str> message, source_location loc);
 
 export template<rstd::size_t N>
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 inline void panic_message(const char (&message)[N], source_location loc) {
     panic_fmt({ message, N - 1, nullptr, 0 }, loc);
 }

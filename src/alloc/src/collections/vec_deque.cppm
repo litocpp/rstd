@@ -56,7 +56,8 @@ class [[safety::owner]] VecDeque {
     auto storage_ranges(Index indices) const -> StorageRanges {
         auto front_len = front_.len();
         auto bounds    = rstd::slice_::try_range(indices, front_len + back_.len());
-        if (bounds.is_none()) rstd::panic { "VecDeque range out of bounds" };
+        if (bounds.is_none()) [[unlikely]]
+            rstd::panic { "VecDeque range out of bounds" };
 
         auto start = bounds->start;
         auto end   = bounds->fin;

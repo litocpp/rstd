@@ -249,7 +249,8 @@ public:
         if (try_reserve(additional).is_err()) rstd::panic { "SmallVec allocation failed" };
     }
     void push(T value) {
-        if (len_ == capacity()) reserve(usize(1));
+        if (len_ == capacity()) [[unlikely]]
+            reserve(usize(1));
         append_unchecked(rstd::move(value));
     }
     [[clang::annotate("safety::borrow_transfer", -1, "Element", "Some.value")]]
@@ -318,7 +319,8 @@ public:
 
     [[safety::not_invalidating]]
     decltype(auto) operator[](usize index) [[clang::lifetimebound]] {
-        if (index >= len_) rstd::panic { "SmallVec index out of bounds" };
+        if (index >= len_) [[unlikely]]
+            rstd::panic { "SmallVec index out of bounds" };
         return slot(bytes(), index).get();
     }
     decltype(auto) operator[](usize index) const [[clang::lifetimebound]] {

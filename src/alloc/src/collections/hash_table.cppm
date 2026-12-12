@@ -11,7 +11,7 @@ using rstd::alloc::Allocator;
 using rstd::alloc::Layout;
 using alloc::collections::TryReserveError;
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 inline void hash_allocation_failure(TryReserveError error) {
     if (error == TryReserveError::CapacityOverflow) rstd::panic { "hash table capacity overflow" };
     rstd::panic { "memory allocation failed" };

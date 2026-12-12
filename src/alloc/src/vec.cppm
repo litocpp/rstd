@@ -350,7 +350,8 @@ public:
     constexpr auto is_empty() const noexcept -> bool { return length_ == usize(); }
 
     constexpr auto operator[](usize index) const -> SpareSlot<T> {
-        if (index >= length_) rstd::panic { "Vec spare capacity index out of bounds" };
+        if (index >= length_) [[unlikely]]
+            rstd::panic { "Vec spare capacity index out of bounds" };
         return SpareSlot<T>(pointer_.add(index * usize(sizeof(typename mut_ptr<T>::storage_type)))
                                 .template cast<T>());
     }
@@ -436,7 +437,8 @@ public:
     /// The newly included bytes must already be initialized.
     [[unsafe]]
     void set_len_unchecked(usize size) {
-        if (size > capacity()) rstd::panic { "ByteBuffer length exceeds capacity" };
+        if (size > capacity()) [[unlikely]]
+            rstd::panic { "ByteBuffer length exceeds capacity" };
         len_ = size;
     }
 
@@ -494,7 +496,8 @@ class [[safety::owner, clang::annotate("safety::borrow_carrier", 0)]] Vec {
 
     template<typename... Args>
     constexpr auto emplace_slot(Args&&... args) -> mut_ptr<T> {
-        if (m_len == m_buf.cap) reserve(usize(1));
+        if (m_len == m_buf.cap) [[unlikely]]
+            reserve(usize(1));
         auto slot = m_buf.ptr_at(m_len);
         rstd::ptr_::construct(slot, rstd::forward<Args>(args)...);
         ++m_len;
@@ -572,7 +575,7 @@ class [[safety::owner, clang::annotate("safety::borrow_carrier", 0)]] Vec {
             debug_assert(written == *upper, "TrustedLen ended before its length");
         } else {
             for (auto item = iterator.next(); item.is_some(); item = iterator.next()) {
-                if (m_len == m_buf.cap) {
+                if (m_len == m_buf.cap) [[unlikely]] {
                     auto additional = rstd::as<rstd::iter::Iterator>(iterator)
                                           .size_hint()
                                           .template get<0>()
@@ -843,7 +846,7 @@ public:
     /// Callers must ensure that all elements in the new initialized range are valid.
     [[unsafe]]
     constexpr void set_len_unchecked(usize new_len) {
-        if (new_len > m_buf.cap) {
+        if (new_len > m_buf.cap) [[unlikely]] {
             rstd::panic { "Vec::set_len_unchecked out of capacity" };
         }
         m_len = new_len;
@@ -884,12 +887,13 @@ public:
     /// Inserts and borrows the new element. Shifted slots no longer hold their original values.
     [[clang::annotate("safety::borrow_append", 1)]]
     constexpr auto insert_mut(usize index, T&& value) [[clang::lifetimebound]] -> mut_ref<T> {
-        if (index > m_len) {
+        if (index > m_len) [[unlikely]] {
             rstd::panic { "Vec insertion index {} exceeds length {}", index, m_len };
         }
         // The input may refer to an element invalidated by growth or shifting.
         T owned = rstd::move(value);
-        if (m_len == m_buf.cap) reserve(usize(1));
+        if (m_len == m_buf.cap) [[unlikely]]
+            reserve(usize(1));
         auto pointer = m_buf.ptr_at();
         for (auto current = m_len; current > index; --current) {
             auto source = pointer.byte_add((current - usize(1)) *
@@ -949,7 +953,8 @@ public:
     void extend_from_within(usize start, usize end)
         requires Impled<T, Clone>
     {
-        if (start > end || end > m_len) rstd::panic { "Vec extend range out of bounds" };
+        if (start > end || end > m_len) [[unlikely]]
+            rstd::panic { "Vec extend range out of bounds" };
         if (start == end) return;
         extend_from_slice(as_slice().subslice(start, end - start));
     }
@@ -1032,7 +1037,8 @@ public:
       clang::annotate("safety::borrow_element"),
       safety::not_invalidating]]
     constexpr decltype(auto) at(usize index) [[clang::lifetimebound]] {
-        if (index >= m_len) rstd::panic { "Vec index out of bounds" };
+        if (index >= m_len) [[unlikely]]
+            rstd::panic { "Vec index out of bounds" };
         return m_buf.ptr_at(index).get();
     }
     /// Returns a const reference to the element at the given index, panicking if out of bounds.
@@ -1040,7 +1046,8 @@ public:
     /// \return A const reference to the element.
     [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_element")]]
     constexpr decltype(auto) at(usize index) const [[clang::lifetimebound]] {
-        if (index >= m_len) rstd::panic { "Vec index out of bounds" };
+        if (index >= m_len) [[unlikely]]
+            rstd::panic { "Vec index out of bounds" };
         return m_buf.ptr_at(index).get();
     }
 
@@ -1246,7 +1253,8 @@ public:
     /// \param index The index of the element to remove.
     /// \return The removed element.
     constexpr T remove(usize index) {
-        if (index >= m_len) rstd::panic { "Vec index out of bounds" };
+        if (index >= m_len) [[unlikely]]
+            rstd::panic { "Vec index out of bounds" };
         auto p     = m_buf.ptr_at();
         T    value = rstd::ptr_::move_out(
             p.byte_add(index * usize(sizeof(typename mut_ptr<T>::storage_type))));
@@ -1675,7 +1683,7 @@ auto from_iter(I iterator) -> Vec<T> {
 
         for (auto item = rstd::as<rstd::iter::Iterator>(iterator).next(); item.is_some();
              item      = rstd::as<rstd::iter::Iterator>(iterator).next()) {
-            if (result.len() == result.capacity()) {
+            if (result.len() == result.capacity()) [[unlikely]] {
                 auto additional = rstd::as<rstd::iter::Iterator>(iterator)
                                       .size_hint()
                                       .template get<0>()

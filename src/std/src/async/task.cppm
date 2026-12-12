@@ -68,7 +68,7 @@ using namespace rstd::literals;
 namespace rstd::async
 {
 
-[[noreturn]]
+[[gnu::cold]] [[noreturn]]
 void abort_unhandled_coroutine_exception() noexcept {
     constexpr char message[] = "unhandled exception in async coro";
     rstd::panic_fmt_nounwind({ message, sizeof(message) - 1, nullptr, 0 },
