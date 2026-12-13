@@ -1,5 +1,4 @@
 #include <new>
-#include <stdint.h>
 
 int test_aligned_new() {
     const std::nothrow_t tag {};
@@ -13,12 +12,13 @@ int test_aligned_new() {
                                  ::operator new[](size, al),
                                  ::operator new[](size, al, tag) };
             for (void* ptr : pointers) {
-                if (! ptr || reinterpret_cast<uintptr_t>(ptr) % alignment != 0) return 4;
+                if (! ptr || ! __builtin_is_aligned(ptr, alignment)) return 4;
             }
-            ::operator delete(pointers[0], al);
-            ::operator delete(pointers[1], al, tag);
-            ::operator delete[](pointers[2], al);
-            ::operator delete[](pointers[3], al, tag);
+            auto [scalar, scalar_nothrow, array, array_nothrow] = pointers;
+            ::operator delete(scalar, al);
+            ::operator delete(scalar_nothrow, al, tag);
+            ::operator delete[](array, al);
+            ::operator delete[](array_nothrow, al, tag);
             ::operator delete(::operator new(size, al), size, al);
             ::operator delete[](::operator new[](size, al), size, al);
         }

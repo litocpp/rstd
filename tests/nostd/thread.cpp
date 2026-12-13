@@ -18,7 +18,7 @@ struct Worker {
             ~ThreadGuard() { ++count; }
         };
         thread_local ThreadGuard guard { destroyed };
-        passed = run();
+        [[unsafe]] { passed = run(); }
     }
 };
 
@@ -46,7 +46,7 @@ int test_thread(bool (*run)()) {
     if (pthread_create(&thread, nullptr, start, &worker)) return 12;
     if (pthread_join(thread, nullptr)) abort();
 #else
-    return run() ? 0 : 12;
+    [[unsafe]] { return run() ? 0 : 12; }
 #endif
     return worker.passed && worker.destroyed == 1 ? 0 : 12;
 }
