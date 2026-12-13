@@ -63,8 +63,10 @@ struct Cursor {
         switch (encoding & 0x70) {
         case 0x00: break;
         case 0x10: value += start; break;
+#if ! defined(__APPLE__)
         case 0x20: value += _Unwind_GetTextRelBase(context); break;
         case 0x30: value += _Unwind_GetDataRelBase(context); break;
+#endif
         case 0x40: value += _Unwind_GetRegionStart(context); break;
         default: abort();
         }
@@ -149,7 +151,7 @@ auto scan(_Unwind_Context*   context,
           _Unwind_Action     actions) noexcept -> LandingPad {
     Cursor table;
     [[unsafe]] {
-        table.pos = static_cast<const uint8_t*>(_Unwind_GetLanguageSpecificData(context));
+        table.pos = reinterpret_cast<const uint8_t*>(_Unwind_GetLanguageSpecificData(context));
     }
     if (! table.pos) return {};
 

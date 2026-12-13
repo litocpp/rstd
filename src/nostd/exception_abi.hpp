@@ -8,9 +8,16 @@ namespace rstd_nostd
 {
 inline constexpr uint64_t exception_class = 0x52535444432b2b00ULL; // RSTDC++\0
 
+// The Apple arm64 ABI returns the object address from a destructor.
+#if defined(__APPLE__) && defined(__aarch64__)
+using Destructor = void* (*)(void*);
+#else
+using Destructor = void (*)(void*);
+#endif
+
 struct Exception {
     const std::type_info* type;
-    void (*destroy)(void*);
+    Destructor            destroy;
     void (*terminate)();
     Exception*        next;
     int               handlers;

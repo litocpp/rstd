@@ -1,15 +1,28 @@
-#if defined(__cpp_exceptions) && defined(__linux__)
+int test_thread(bool (*run)());
+
+#if defined(__cpp_exceptions)
 #include <exception>
 #include <new>
-#include <pthread.h>
+#if defined(_MSC_VER)
+#include <eh.h>
+#else
 #include <sys/wait.h>
 #include <unistd.h>
 #include <unwind.h>
+#endif
 
 void throw_across_units(int&);
 
 namespace
 {
+auto exception_depth() noexcept -> int {
+#if defined(_WIN32) && defined(_MSC_VER)
+    return ::__uncaught_exceptions();
+#else
+    return std::uncaught_exceptions();
+#endif
+}
+
 struct Base {
     int value;
 };
@@ -54,6 +67,10 @@ auto test_matching() -> bool {
         throw nullptr;
     } catch (int* pointer) {
         if (pointer) return false;
+#if defined(_MSC_VER)
+    } catch (decltype(nullptr)) {
+        // VCRuntime can require an exact match for a thrown nullptr_t.
+#endif
     } catch (...) {
         return false;
     }
@@ -102,7 +119,7 @@ struct Message {
 };
 struct Observe {
     int& depth;
-    ~Observe() { depth = std::uncaught_exceptions(); }
+    ~Observe() { depth = exception_depth(); }
 };
 
 auto test_nested() -> bool {
@@ -112,7 +129,7 @@ auto test_nested() -> bool {
             Observe scope { depth };
             throw Message { destroyed };
         } catch (Message& first) {
-            if (depth != 1 || std::uncaught_exceptions() != 0) return false;
+            if (depth != 1 || exception_depth() != 0) return false;
             try {
                 throw 17;
             } catch (int n) {
@@ -128,9 +145,10 @@ auto test_nested() -> bool {
     } catch (Message&) {
         if (destroyed != 0) return false;
     }
-    return destroyed == 1 && std::uncaught_exceptions() == 0;
+    return destroyed == 1 && exception_depth() == 0;
 }
 
+#if ! defined(_WIN32)
 auto test_foreign() -> bool {
     struct Foreign : _Unwind_Exception {
         int destroyed;
@@ -151,8 +169,9 @@ auto test_foreign() -> bool {
         }
     } catch (...) {
     }
-    return object.destroyed == 1 && std::uncaught_exceptions() == 0;
+    return object.destroyed == 1 && exception_depth() == 0;
 }
+#endif
 
 auto retry_static(bool fail, int& destroyed) -> int {
     static int value = [=, &destroyed] {
@@ -162,6 +181,7 @@ auto retry_static(bool fail, int& destroyed) -> int {
     return value;
 }
 
+#if ! defined(_WIN32)
 void violate_noexcept() noexcept {
     int ignored {};
     throw_across_units(ignored);
@@ -180,6 +200,7 @@ auto test_terminate() -> bool {
     int status {};
     return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 37;
 }
+#endif
 } // namespace
 
 int test_exceptions() {
@@ -192,20 +213,15 @@ int test_exceptions() {
     }
     if (! test_matching()) return 9;
     if (! test_nested()) return 10;
+#if ! defined(_WIN32)
     if (! test_terminate()) return 11;
     if (! test_foreign()) return 15;
+#endif
 
     try {
         throw 82;
     } catch (...) {
-        pthread_t worker;
-        bool      ok {};
-        auto      run = [](void* data) -> void* {
-            [[unsafe]] { *static_cast<bool*>(data) = test_nested(); }
-            return nullptr;
-        };
-        if (pthread_create(&worker, nullptr, run, &ok) || pthread_join(worker, nullptr) || ! ok)
-            return 12;
+        if (auto result = test_thread(test_nested)) return result;
         try {
             throw;
         } catch (int outer) {
@@ -216,6 +232,8 @@ int test_exceptions() {
 }
 #else
 int test_exceptions() {
-    return 0;
+    return test_thread([] {
+        return true;
+    });
 }
 #endif

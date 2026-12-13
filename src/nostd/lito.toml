@@ -10,7 +10,7 @@ module = "rstd.nostd"
 archive = "rstd.nostd"
 sources = ["cxa.cpp", "glibcxx.cpp", "new.cpp"]
 when = [
-  { condition = 'target.os == "linux"', source-groups = ["exception-abi"] },
+  { condition = 'target.os == "linux" || target.os == "macos"', source-groups = ["exception-abi"] },
 ]
 
 [source-groups.exception-abi]

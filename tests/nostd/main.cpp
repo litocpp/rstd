@@ -5,17 +5,6 @@ using namespace rstd::literals;
 int test_aligned_new();
 int test_exceptions();
 
-#if defined(__cpp_exceptions) && defined(__linux__)
-[[gnu::noinline]]
-void throw_across_units(int& destroyed) {
-    struct Guard {
-        int& destroyed;
-        ~Guard() { ++destroyed; }
-    } guard { destroyed };
-    throw 42;
-}
-#endif
-
 [[gnu::noinline]]
 auto initial_value() noexcept -> rstd::i32 {
     return rstd::i32(42);

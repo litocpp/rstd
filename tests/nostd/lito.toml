@@ -3,11 +3,11 @@ name = "rstd-nostd-tests"
 
 [[test]]
 name = "rstd-nostd-tests"
-sources = ["main.cpp", "aligned_new.cpp", "exceptions.cpp"]
+sources = ["main.cpp", "aligned_new.cpp", "exceptions.cpp", "throw.cpp", "thread.cpp"]
 link-stdlib = false
 
 [[when]]
-condition = 'target.os == "linux"'
+condition = 'target.os == "linux" || target.os == "macos"'
 [when.usage]
 threads = true
 

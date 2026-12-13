@@ -4,6 +4,7 @@
 #include <new>
 #include <stddef.h>
 
+#if defined(__ELF__)
 // System headers export these by default. Other DSOs must use their own RTTI layouts.
 asm(".hidden _ZTVN10__cxxabiv117__class_type_infoE, _ZTVSt9type_info");
 asm(".hidden _ZTVSt9exception, _ZTVSt13bad_exception, _ZTVSt9bad_alloc, "
@@ -13,11 +14,12 @@ asm(".hidden _ZTVSt8bad_cast, _ZTVSt10bad_typeid");
 asm(".hidden _ZNKSt9type_info10__do_catchEPKS_PPvj, "
     "_ZNKSt9type_info11__do_upcastEPKN10__cxxabiv117__class_type_infoEPPv");
 #endif
+#endif
 
 namespace __cxxabiv1
 {
-extern const std::type_info void_type asm("_ZTIv");
-extern const std::type_info nullptr_type asm("_ZTIDn");
+extern "C" const std::type_info _ZTIv;
+extern "C" const std::type_info _ZTIDn;
 
 enum class Kind
 {
@@ -214,7 +216,7 @@ auto pointer_match(const __pbase_type_info& target,
         const auto& from = *source.pointee;
         if (to == from) return true;
         if (! nested && target.kind() == Kind::pointer) {
-            if (to == void_type) return from.kind() != Kind::function;
+            if (to == _ZTIv) return from.kind() != Kind::function;
             if (upcast(to, from, value)) return true;
         }
         if (! (target.flags & target.is_const) || to.kind() != from.kind() ||
@@ -244,7 +246,7 @@ auto match(const Descriptor& target, const Descriptor& source, void*& value) noe
     if (target == source) return true;
     auto kind = target.kind();
     if (kind != Kind::pointer && kind != Kind::member) return upcast(target, source, value);
-    if (source == nullptr_type) {
+    if (source == _ZTIDn) {
         value = kind == Kind::pointer ? nullptr : null_member(target);
         return true;
     }

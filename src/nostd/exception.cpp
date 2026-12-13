@@ -5,7 +5,9 @@
 #include <stdlib.h>
 
 // System headers give these symbols default visibility. Keep exception storage local to our ABI.
+#if defined(__ELF__)
 asm(".hidden __cxa_allocate_exception, __cxa_free_exception, _ZSt9terminatev");
+#endif
 
 namespace
 {
@@ -176,7 +178,7 @@ void __cxa_call_terminate(void* raw) noexcept {
 }
 
 extern "C" [[noreturn]]
-void __cxa_throw(void* object, std::type_info* type, void (*destroy)(void*)) {
+void __cxa_throw(void* object, std::type_info* type, rstd_nostd::Destructor destroy) {
     [[unsafe]] {
         auto* entry                     = from_object(object);
         entry->type                     = type;

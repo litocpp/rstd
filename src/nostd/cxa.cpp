@@ -1,10 +1,7 @@
-#if defined(__cpp_exceptions) && ! defined(__linux__)
 #if defined(_WIN32) && defined(_MSC_VER)
-// VCRuntime already supplies the exception ABI on Windows.
-#else
-#error "rstd-nostd C++ exceptions require Linux or VCRuntime on Windows"
-#endif
-
+// VCRuntime handles static initialization, thread exit and exceptions.
+#elif defined(__cpp_exceptions) && ! defined(__linux__) && ! __is_target_os(macos)
+#error "rstd-nostd C++ exceptions require Linux, macOS or Windows with the Microsoft ABI"
 #else
 
 #include <stdint.h>
@@ -25,58 +22,12 @@ auto lock(Guard* guard) noexcept -> unsigned char* {
 
 } // namespace
 
+// Darwin emits _tlv_atexit calls directly.
+#if ! defined(__APPLE__)
 using Dtor = void (*)(void*);
 extern "C" int __cxa_thread_atexit_impl(Dtor, void*, void*);
 extern "C" int __cxa_thread_atexit(Dtor dtor, void* obj, void* dso_symbol) noexcept {
     return __cxa_thread_atexit_impl(dtor, obj, dso_symbol);
-}
-
-#if __is_target_vendor(apple)
-// `__cxa_thread_atexit_impl` is a glibc-only ABI entry point that is not
-// exported by Apple's runtime. Register thread-local destructors through a
-// per-thread keyed list so `thread_local` objects are torn down at thread exit.
-#include <pthread.h>
-struct TsdRecord {
-    Dtor       dtor;
-    void*      obj;
-    TsdRecord* next;
-};
-static pthread_key_t  g_tsd_key;
-static pthread_once_t g_tsd_once = PTHREAD_ONCE_INIT;
-
-extern "C" void rstd_tsd_run(void* raw) {
-    TsdRecord* record;
-    [[unsafe]] { record = static_cast<TsdRecord*>(raw); }
-    while (record != nullptr) {
-        [[unsafe]] {
-            auto* next = record->next;
-            record->dtor(record->obj);
-            free(record);
-            record = next;
-        }
-    }
-}
-
-extern "C" void rstd_tsd_make_key() {
-    (void)pthread_key_create(&g_tsd_key, &rstd_tsd_run);
-}
-
-extern "C" int __cxa_thread_atexit_impl(Dtor dtor, void* obj, void*) {
-    pthread_once(&g_tsd_once, &rstd_tsd_make_key);
-    TsdRecord* head;
-    TsdRecord* record;
-    [[unsafe]] {
-        head   = static_cast<TsdRecord*>(pthread_getspecific(g_tsd_key));
-        record = static_cast<TsdRecord*>(malloc(sizeof(TsdRecord)));
-    }
-    if (record == nullptr) return -1;
-    [[unsafe]] {
-        record->dtor = dtor;
-        record->obj  = obj;
-        record->next = head;
-    }
-    (void)pthread_setspecific(g_tsd_key, record);
-    return 0;
 }
 #endif
 
