@@ -91,10 +91,11 @@ struct __pbase_type_info : Descriptor {
     unsigned          flags;
     const Descriptor* pointee;
 
-    static constexpr unsigned is_const       = 1;
-    static constexpr unsigned qualifiers     = is_const | 2 | 4;
-    static constexpr unsigned incomplete     = 8 | 16;
-    static constexpr unsigned function_flags = 32 | 64;
+    static constexpr unsigned is_const           = 1;
+    static constexpr unsigned qualifiers         = is_const | 2 | 4;
+    static constexpr unsigned incomplete_pointee = 8;
+    static constexpr unsigned incomplete_class   = 16;
+    static constexpr unsigned function_flags     = 32 | 64;
 
     ~__pbase_type_info() override;
 };
@@ -152,7 +153,7 @@ struct BaseSearch {
     bool              ambiguous  = false;
 
     void visit(const Descriptor& type, Subobject path, bool visible) noexcept {
-        if (type == target) {
+        if (&type == &target) {
             if (found && (result.virtual_root != path.virtual_root || result.offset != path.offset))
                 ambiguous = true;
             found = true;
@@ -198,25 +199,34 @@ auto upcast(const Descriptor& target, const Descriptor& source, void*& object) n
     }
 }
 
+// Only incomplete RTTI chains can have separate descriptors for one type in this image.
+auto same_type(const Descriptor& a, const Descriptor& b, bool incomplete) noexcept -> bool {
+    if (&a == &b) return true;
+    [[unsafe]] { return incomplete && __builtin_strcmp(a.name(), b.name()) == 0; }
+}
+
 auto pointer_match(const __pbase_type_info& target,
                    const __pbase_type_info& source,
                    void*&                   value,
                    bool                     nested = false) noexcept -> bool {
-    if ((source.flags & ~target.flags & target.qualifiers) ||
-        (target.flags & ~source.flags & target.function_flags))
-        return false;
+    const auto removed = source.flags & ~target.flags;
+    const auto added   = target.flags & ~source.flags;
+    if ((removed & target.qualifiers) || (added & target.function_flags)) return false;
+    if (nested && (removed & target.function_flags)) return false;
+
+    const auto flags = target.flags | source.flags;
     [[unsafe]] {
-        if ((source.flags | target.flags) & target.incomplete)
-            return __builtin_strcmp(target.name(), source.name()) == 0;
         if (target.kind() == Kind::member &&
-            *static_cast<const __pointer_to_member_type_info&>(target).context !=
-                *static_cast<const __pointer_to_member_type_info&>(source).context)
+            ! same_type(*static_cast<const __pointer_to_member_type_info&>(target).context,
+                        *static_cast<const __pointer_to_member_type_info&>(source).context,
+                        flags & target.incomplete_class))
             return false;
         const auto& to   = *target.pointee;
         const auto& from = *source.pointee;
-        if (to == from) return true;
+        if (same_type(to, from, flags & (target.incomplete_pointee | target.incomplete_class)))
+            return true;
         if (! nested && target.kind() == Kind::pointer) {
-            if (to == _ZTIv) return from.kind() != Kind::function;
+            if (&to == &_ZTIv) return from.kind() != Kind::function;
             if (upcast(to, from, value)) return true;
         }
         if (! (target.flags & target.is_const) || to.kind() != from.kind() ||
@@ -243,10 +253,10 @@ auto null_member(const Descriptor& type) noexcept -> void* {
 }
 
 auto match(const Descriptor& target, const Descriptor& source, void*& value) noexcept -> bool {
-    if (target == source) return true;
+    if (&target == &source) return true;
     auto kind = target.kind();
     if (kind != Kind::pointer && kind != Kind::member) return upcast(target, source, value);
-    if (source == _ZTIDn) {
+    if (&source == &_ZTIDn) {
         value = kind == Kind::pointer ? nullptr : null_member(target);
         return true;
     }
