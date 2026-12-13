@@ -1225,7 +1225,7 @@ public:
             rstd::size_t value_offset  = 0;
             if (m_len != usize()) {
                 auto const buffer_address = reinterpret_cast<uintptr_t>(data());
-                auto const value_address = reinterpret_cast<uintptr_t>(rstd::addressof(value));
+                auto const value_address  = reinterpret_cast<uintptr_t>(rstd::addressof(value));
                 if (value_address >= buffer_address) {
                     auto const offset_bytes = value_address - buffer_address;
                     if (offset_bytes % sizeof(T) == 0) {

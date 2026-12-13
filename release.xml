@@ -1,3 +1,21 @@
+<release version="0.1.19" date="2026-12-13">
+  <description>
+    <ul>
+      <li>Add fs::WalkDir for recursive directory traversal with depth limits, filtering, sorting, and symbolic link handling.</li>
+      <li>Use WalkCursor for borrowed entries or WalkIter for owned entries.</li>
+      <li>Add fs::Dir::entries, open_nofollow, and open_dir_nofollow.</li>
+      <li>Add nofollow and nonblock to fs::OpenOptions.</li>
+      <li>Add is_file_name for borrowed paths and PathBuf::truncate.</li>
+      <li>Add adaptive slab sizing to PoolAllocator and support PageMappingSelection::LongestFreeRange in PageAllocator.</li>
+      <li>Add SharedHeap::maintain for delayed page reclamation and report discarded free bytes in PageAllocator.</li>
+      <li>Add SmallVec::pop and simplify Vec indexing and push.</li>
+      <li>Construct Option values in place and simplify Choice access and replacement.</li>
+      <li>Track borrows of Vec elements and guard lifetimes across Mutex, RwLock, and Condvar operations.</li>
+      <li>Mark panic handlers as cold and add branch hints for bounds checks, unwrap failures, assertions, and Vec growth.</li>
+      <li>Add strlen to the WebAssembly runtime.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.18" date="2026-12-11">
   <description>
     <ul>

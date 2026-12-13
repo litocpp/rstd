@@ -263,7 +263,7 @@ TEST(SmallVec, MoveOnlyElementsKeepTheirLifetimeAcrossInlineMoveAndSpill) {
 
 TEST(SmallVec, PopMovesInlineAndSpilledElementsOnce) {
     AllocationCounts counts;
-    int live {}, drops {};
+    int              live {}, drops {};
     {
         auto values = TestVec<MoveOnlyValue>::make_in(SmallVecAllocator(counts));
         EXPECT_TRUE(values.pop().is_none());

@@ -31,8 +31,8 @@ static_assert(! MutableVecEndpoints<const Vec<int>>);
 TEST(Vec, EmplaceAndIndexShareInitializedStorage) {
     auto values = Vec<int>::with_capacity(1_usize);
     values.push(1);
-    int& last = values.emplace_back(2);
-    last      = 3;
+    int& last            = values.emplace_back(2);
+    last                 = 3;
     const auto& readonly = values;
     static_assert(rstd::mtp::same_as<decltype(readonly.at(0_usize)), const int&>);
     EXPECT_EQ(&last, &values.at(1_usize));
@@ -44,7 +44,7 @@ TEST(Vec, EmplaceAndIndexShareInitializedStorage) {
     bytes.push(u8(4));
     auto tail = bytes.emplace_back(u8(5));
     static_assert(rstd::mtp::same_as<decltype(tail), mut_ref<u8>>);
-    tail = u8(6);
+    tail             = u8(6);
     const auto& view = bytes;
     EXPECT_EQ(view.at(0_usize), u8(4));
     EXPECT_EQ(view.at(1_usize), u8(6));
