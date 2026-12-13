@@ -1,20 +1,8 @@
-#if defined(__cpp_exceptions)
-
-#if defined(__linux__)
-
-#include <exception>
-
-extern "C" unsigned int __cxa_uncaught_exceptions() noexcept;
-
-auto std::uncaught_exceptions() noexcept -> int {
-    return static_cast<int>(__cxa_uncaught_exceptions());
-}
-
-#elif defined(_WIN32) && defined(_MSC_VER)
+#if defined(__cpp_exceptions) && ! defined(__linux__)
+#if defined(_WIN32) && defined(_MSC_VER)
 // VCRuntime already supplies the exception ABI on Windows.
 #else
-#error \
-    "rstd-nostd C++ exceptions require standalone libc++abi and libunwind on Linux or VCRuntime on Windows"
+#error "rstd-nostd C++ exceptions require Linux or VCRuntime on Windows"
 #endif
 
 #else

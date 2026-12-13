@@ -3,9 +3,14 @@ name = "rstd-nostd-tests"
 
 [[test]]
 name = "rstd-nostd-tests"
-sources = ["main.cpp", "aligned_new.cpp"]
+sources = ["main.cpp", "aligned_new.cpp", "exceptions.cpp"]
 link-stdlib = false
 
+[[when]]
+condition = 'target.os == "linux"'
+[when.usage]
+threads = true
+
 [dependencies]
-rstd-nostd = { path = "../../src/nostd", usage = "link" }
+rstd-nostd = { path = "../../src/nostd", usage = "link", condition = "!build.link-stdlib" }
 rstd-std = { path = "../../src/std" }

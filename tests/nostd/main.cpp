@@ -3,6 +3,18 @@ import rstd;
 using namespace rstd::literals;
 
 int test_aligned_new();
+int test_exceptions();
+
+#if defined(__cpp_exceptions) && defined(__linux__)
+[[gnu::noinline]]
+void throw_across_units(int& destroyed) {
+    struct Guard {
+        int& destroyed;
+        ~Guard() { ++destroyed; }
+    } guard { destroyed };
+    throw 42;
+}
+#endif
 
 [[gnu::noinline]]
 auto initial_value() noexcept -> rstd::i32 {
@@ -23,5 +35,6 @@ int main() {
     values.insert(rstd::i32(7), rstd::i32(11));
     auto value = values.get(rstd::i32(7));
     if (value.is_none() || **value != rstd::i32(11)) return 3;
-    return test_aligned_new();
+    if (auto result = test_aligned_new()) return result;
+    return test_exceptions();
 }

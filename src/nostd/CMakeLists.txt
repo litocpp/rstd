@@ -4,13 +4,6 @@ if(NOT RSTD_USE_ASAN)
 endif()
 
 add_library(rstd.nostd STATIC cxa.cpp glibcxx.cpp ${RSTD_NOSTD_SOURCES})
-if(RSTD_ENABLE_EXCEPTIONS)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(rstd.nostd PUBLIC c++abi unwind)
-  elseif(NOT (WIN32 AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
-    set_target_properties(rstd.nostd PROPERTIES EXCLUDE_FROM_ALL TRUE)
-  endif()
-endif()
 
 target_compile_features(rstd.nostd PUBLIC cxx_std_20)
 target_link_options(rstd.nostd INTERFACE
