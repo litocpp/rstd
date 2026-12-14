@@ -1,0 +1,42 @@
+[package]
+name = "rstd-trait-macro-tests"
+
+[[test]]
+name = "rstd-trait-macro-tests"
+sources = ["traits.cppm", "main.cpp"]
+
+[dependencies]
+rstd-core = { path = "../../src/core" }
+rstd-macro = { path = "../../src/macro" }
+
+[compile-test]
+
+[[compile-test.cases]]
+name = "TraitMacro.Overload"
+source = "compile/overload.cpp"
+outcome = "failure"
+diagnostic-contains = ["overloaded method 'put'"]
+
+[[compile-test.cases]]
+name = "TraitMacro.Field"
+source = "compile/field.cpp"
+outcome = "failure"
+diagnostic-contains = ["expected a method signature"]
+
+[[compile-test.cases]]
+name = "TraitMacro.Body"
+source = "compile/body.cpp"
+outcome = "failure"
+diagnostic-contains = ["declare methods without bodies"]
+
+[[compile-test.cases]]
+name = "TraitMacro.GenericMethod"
+source = "compile/generic.cpp"
+outcome = "failure"
+diagnostic-contains = ["expected an ordinary member or static method"]
+
+[[compile-test.cases]]
+name = "TraitMacro.ReturnType"
+source = "compile/return.cpp"
+outcome = "failure"
+diagnostic-contains = ["auto requires an explicit trailing return type"]

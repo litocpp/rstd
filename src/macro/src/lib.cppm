@@ -5,6 +5,7 @@ import pmacro;
 import :derive;
 import :enum_;
 import :serde;
+import :trait;
 
 using rstd::macro::Output;
 using rstd::macro::Trait;
@@ -54,6 +55,14 @@ auto Enum(pmacro::FunctionInput input, pmacro::Context& context) noexcept -> Out
 auto EnumCheck(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
     return rstd::macro::enum_check(input, context);
 }
+
+namespace rstd::macro::traits
+{
+[[pmacro::define("rstd")]]
+auto Trait(pmacro::AttributeInput input, pmacro::Context& context) noexcept -> Output {
+    return declaration(input, context);
+}
+} // namespace rstd::macro::traits
 
 namespace rstd::macro::serde
 {

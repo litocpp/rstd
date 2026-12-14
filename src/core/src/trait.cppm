@@ -567,7 +567,8 @@ inline constexpr decltype(auto) trait_call(TApi* self, Args&&... args) {
     } else {
         constexpr const auto api { mtp::TraitApiHelper<Trait, TImpl>::template get<I>() };
 
-        TImpl const self_ { static_cast<mtp::follow_const_t<TApi, TClass>*>(self) };
+        using Receiver = mtp::follow_const_t<TApi, TClass>;
+        mtp::follow_const_t<TApi, TImpl> self_ { static_cast<Receiver*>(self) };
         return (self_.*api)(rstd::forward<Args>(args)...);
     }
 }

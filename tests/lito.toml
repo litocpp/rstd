@@ -8,6 +8,7 @@ members = [
   "compile",
   "derive",
   "enum-macro",
+  "trait-macro",
   "serde-derive",
   "nostd",
 ]
