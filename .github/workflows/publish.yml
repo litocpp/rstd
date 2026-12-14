@@ -27,11 +27,12 @@ jobs:
         uses: hypengw/lito-action@v0.1.4
         with:
           command: publish
+          lito-version: v0.8.18
           token: ${{ secrets.LITO_TOKEN }}
           packages: |
             rstd-basic
-            rstd-nostd
             rstd-runtime
+            rstd-nostd
             rstd-core
             rstd-alloc
             rstd-parse

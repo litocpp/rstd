@@ -1,3 +1,17 @@
+<release version="0.1.20" date="2026-12-15">
+  <description>
+    <ul>
+      <li>Implement C++ exception handling and type matching in rstd-nostd on Linux and macOS.</li>
+      <li>Use VCRuntime for static initialization, thread cleanup, and exceptions on Windows.</li>
+      <li>Support native WebAssembly exceptions on wasm32-unknown-unknown.</li>
+      <li>Add malloc, free, strcmp, and abort to the WebAssembly runtime.</li>
+      <li>Fix exception matching for nested pointers and pointers to incomplete types.</li>
+      <li>Add the rstd::Trait attribute macro for declaring traits.</li>
+      <li>Preserve receiver constness in trait_call.</li>
+      <li>Reject finite values outside the f32 range in serde::Deserialize.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.19" date="2026-12-13">
   <description>
     <ul>
