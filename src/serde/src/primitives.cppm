@@ -124,7 +124,13 @@ struct Impl<serde::Deserialize, T> {
         -> Result<T, typename Deserializer::error_type> {
         auto value = deserializer.deserialize_f64();
         if (value.is_err()) return Err(rstd::move(value).unwrap_err_unchecked());
-        return Ok(rstd::as_cast<T>(rstd::move(value).unwrap_unchecked()));
+        auto source = rstd::move(value).unwrap_unchecked();
+        if constexpr (mtp::same_as<T, f32>) {
+            constexpr auto limit = rstd::as_cast<f64>(f32::MAX);
+            if (source.is_finite() && (source < -limit || source > limit))
+                return Err(deserializer.invalid_value("floating point out of range"_str));
+        }
+        return Ok(rstd::as_cast<T>(source));
     }
 };
 
