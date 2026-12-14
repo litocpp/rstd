@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <malloc.h>
+#elif defined(__wasm32__) && __is_target_os(unknown)
+#include <rstd/runtime.h>
 #endif
 
 namespace
@@ -17,6 +19,8 @@ auto try_allocate_aligned(std::size_t size, std::align_val_t al) noexcept -> voi
     size = allocation_size(size);
 #ifdef _WIN32
     return _aligned_malloc(size, alignment);
+#elif defined(__wasm32__) && __is_target_os(unknown)
+    return __rstd_alloc(size, alignment);
 #else
     // POSIX requires pointer-sized alignment even for valid smaller C++ alignments.
     if (alignment < sizeof(void*)) alignment = sizeof(void*);

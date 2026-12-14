@@ -11,10 +11,17 @@ archive = "rstd.nostd"
 sources = ["cxa.cpp", "glibcxx.cpp", "new.cpp"]
 when = [
   { condition = 'target.os == "linux" || target.os == "macos"', source-groups = ["exception-abi"] },
+  { condition = 'target.triple == "wasm32-unknown-unknown"', source-groups = ["exception-abi", "wasm-unwind"] },
 ]
 
 [source-groups.exception-abi]
 sources = ["exception.cpp", "personality.cpp", "typeinfo.cpp"]
+
+[source-groups.wasm-unwind]
+sources = ["unwind_wasm.cpp"]
+
+[dependencies]
+rstd-runtime = { workspace = true, condition = 'target.triple == "wasm32-unknown-unknown"' }
 
 [[when]]
 condition = 'target.os == "linux"'

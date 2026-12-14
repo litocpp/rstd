@@ -9,6 +9,16 @@ __attribute__((optnone)) size_t strlen(const char* text) {
     return length;
 }
 
+__attribute__((optnone)) int strcmp(const char* left, const char* right) {
+    const unsigned char* a = (const unsigned char*)left;
+    const unsigned char* b = (const unsigned char*)right;
+    while (*a != 0 && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return (int)*a - (int)*b;
+}
+
 __attribute__((optnone)) void* memcpy(void* destination, const void* source, size_t size) {
     unsigned char*       output = destination;
     const unsigned char* input  = source;

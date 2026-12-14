@@ -55,7 +55,8 @@ struct Cursor {
         }
     }
 
-    auto address(uint8_t encoding, _Unwind_Context* context) noexcept -> uintptr_t {
+    auto address(uint8_t encoding, [[maybe_unused]] _Unwind_Context* context) noexcept
+        -> uintptr_t {
         uintptr_t start;
         [[unsafe]] { start = reinterpret_cast<uintptr_t>(pos); }
         auto value = scalar(encoding & 0x0f);
@@ -63,11 +64,13 @@ struct Cursor {
         switch (encoding & 0x70) {
         case 0x00: break;
         case 0x10: value += start; break;
+#if ! defined(__wasm__)
 #if ! defined(__APPLE__)
         case 0x20: value += _Unwind_GetTextRelBase(context); break;
         case 0x30: value += _Unwind_GetDataRelBase(context); break;
 #endif
         case 0x40: value += _Unwind_GetRegionStart(context); break;
+#endif
         default: abort();
         }
         if (encoding & 0x80) {
@@ -145,20 +148,20 @@ auto select_action(_Unwind_Context*   context,
     return {};
 }
 
-auto scan(_Unwind_Context*   context,
-          _Unwind_Exception* unwind,
-          Exception*         native,
-          _Unwind_Action     actions) noexcept -> LandingPad {
-    Cursor table;
-    [[unsafe]] {
-        table.pos = reinterpret_cast<const uint8_t*>(_Unwind_GetLanguageSpecificData(context));
-    }
-    if (! table.pos) return {};
+struct CallSites {
+    Cursor         entries;
+    const uint8_t* actions;
+    TypeTable      types;
+    uintptr_t      base;
+    uint8_t        format;
 
-    int       before   = 0;
-    auto      ip       = _Unwind_GetIPInfo(context, &before);
-    auto      region   = _Unwind_GetRegionStart(context);
-    auto      offset   = ip - region - (before ? 0 : 1);
+    auto action(uintptr_t index) const noexcept -> const uint8_t* {
+        [[unsafe]] { return index ? actions + (index - 1) : nullptr; }
+    }
+};
+
+auto read_call_sites(Cursor table, uintptr_t region, _Unwind_Context* context) noexcept
+    -> CallSites {
     auto      encoding = table.read<uint8_t>();
     auto      base     = encoding == omitted ? region : table.address(encoding, context);
     TypeTable types { table.read<uint8_t>(), nullptr };
@@ -170,20 +173,58 @@ auto scan(_Unwind_Context*   context,
     auto           length = table.leb();
     const uint8_t* action_table;
     [[unsafe]] { action_table = table.pos + length; }
-    while (table.pos < action_table) {
-        auto start = table.scalar(format);
-        auto size  = table.scalar(format);
-        auto pad   = table.scalar(format);
-        auto index = table.leb();
+    return { table, action_table, types, base, format };
+}
+
+#if defined(__wasm__)
+} // namespace
+
+auto rstd_nostd::wasm_selector(_Unwind_Exception* unwind,
+                               const uint8_t*     lsda,
+                               uintptr_t          index) noexcept -> int {
+    auto sites = read_call_sites({ lsda }, 0, nullptr);
+    // Wasm EH uses pairs of landing pad index and action offset, not native PC ranges.
+    while (sites.entries.pos < sites.actions) {
+        auto pad    = sites.entries.leb();
+        auto action = sites.entries.leb();
+        if (pad != index) continue;
+        [[unsafe]] {
+            auto* native =
+                unwind->exception_class == exception_class ? from_unwind(unwind) : nullptr;
+            auto result = select_action(
+                nullptr, unwind, native, _UA_SEARCH_PHASE, sites.types, pad, sites.action(action));
+            if (native && result.selector) native->adjusted = result.adjusted;
+            return result.selector;
+        }
+    }
+    __cxa_call_terminate(unwind);
+}
+#else
+auto scan(_Unwind_Context*   context,
+          _Unwind_Exception* unwind,
+          Exception*         native,
+          _Unwind_Action     actions) noexcept -> LandingPad {
+    Cursor table;
+    [[unsafe]] {
+        table.pos = reinterpret_cast<const uint8_t*>(_Unwind_GetLanguageSpecificData(context));
+    }
+    if (! table.pos) return {};
+
+    int  before = 0;
+    auto ip     = _Unwind_GetIPInfo(context, &before);
+    auto region = _Unwind_GetRegionStart(context);
+    auto offset = ip - region - (before ? 0 : 1);
+    auto sites  = read_call_sites(table, region, context);
+    while (sites.entries.pos < sites.actions) {
+        auto start = sites.entries.scalar(sites.format);
+        auto size  = sites.entries.scalar(sites.format);
+        auto pad   = sites.entries.scalar(sites.format);
+        auto index = sites.entries.leb();
         if (offset < start) break;
         if (offset - start >= size) continue;
         if (! pad) return {};
-
-        const uint8_t* first = nullptr;
-        if (index) {
-            [[unsafe]] { first = action_table + (index - 1); }
-        }
-        return select_action(context, unwind, native, actions, types, base + pad, first);
+        return select_action(
+            context, unwind, native, actions, sites.types, sites.base + pad, sites.action(index));
     }
     // A gap, unlike an explicit zero landing pad, denotes a non-throwing call.
     __cxa_call_terminate(unwind);
@@ -234,3 +275,4 @@ extern "C" auto __gxx_personality_v0(int                     version,
     _Unwind_SetIP(context, pad.ip);
     return _URC_INSTALL_CONTEXT;
 }
+#endif

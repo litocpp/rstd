@@ -8,8 +8,8 @@ namespace rstd_nostd
 {
 inline constexpr uint64_t exception_class = 0x52535444432b2b00ULL; // RSTDC++\0
 
-// The Apple arm64 ABI returns the object address from a destructor.
-#if defined(__APPLE__) && defined(__aarch64__)
+// The Apple arm64 and Wasm ABIs return the object address from a destructor.
+#if (defined(__APPLE__) && defined(__aarch64__)) || defined(__wasm__)
 using Destructor = void* (*)(void*);
 #else
 using Destructor = void (*)(void*);
@@ -19,10 +19,12 @@ struct Exception {
     const std::type_info* type;
     Destructor            destroy;
     void (*terminate)();
-    Exception*        next;
-    int               handlers;
-    int               selector;
-    void*             landing_pad;
+    Exception* next;
+    int        handlers;
+#if ! defined(__wasm__)
+    int   selector;
+    void* landing_pad;
+#endif
     void*             adjusted;
     _Unwind_Exception unwind;
 };
@@ -33,6 +35,10 @@ inline auto from_unwind(_Unwind_Exception* unwind) noexcept -> Exception* {
                                             __builtin_offsetof(Exception, unwind));
     }
 }
+
+#if defined(__wasm__)
+auto wasm_selector(_Unwind_Exception* unwind, const uint8_t* lsda, uintptr_t index) noexcept -> int;
+#endif
 
 auto matches(const std::type_info* caught,
              const std::type_info* thrown,

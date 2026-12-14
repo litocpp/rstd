@@ -6,6 +6,10 @@
 __attribute__((import_module("rstd"), import_name("panic"))) void
 rstd_host_panic(const uint8_t* data, size_t size);
 
+_Noreturn void abort(void) {
+    rstd_panic_abort();
+}
+
 static bool panic_write(void* context, const uint8_t* data, size_t size) {
     (void)context;
     rstd_host_panic(data, size);

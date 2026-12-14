@@ -66,6 +66,14 @@ void* __rstd_alloc(size_t size, size_t align) {
     return dlmemalign(align, size == 0 ? 1 : size);
 }
 
+void* malloc(size_t size) {
+    return __rstd_alloc(size, _Alignof(max_align_t));
+}
+
+void free(void* pointer) {
+    dlfree(pointer);
+}
+
 RSTD_RUNTIME_EXPORT("__rstd_dealloc")
 void __rstd_dealloc(void* pointer, size_t size, size_t align) {
     (void)size;

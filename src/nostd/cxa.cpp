@@ -1,12 +1,16 @@
 #if defined(_WIN32) && defined(_MSC_VER)
 // VCRuntime handles static initialization, thread exit and exceptions.
-#elif defined(__cpp_exceptions) && ! defined(__linux__) && ! __is_target_os(macos)
-#error "rstd-nostd C++ exceptions require Linux, macOS or Windows with the Microsoft ABI"
+#elif defined(__cpp_exceptions) && ! defined(__linux__) && ! __is_target_os(macos) && \
+    ! (defined(__wasm32__) && __is_target_os(unknown))
+#error \
+    "rstd-nostd C++ exceptions require Linux, macOS, bare wasm32 or Windows with the Microsoft ABI"
 #else
 
 #include <stdint.h>
 #include <stdlib.h>
 
+// Single-threaded Wasm uses inline byte guards and has no thread-exit callbacks.
+#if ! defined(__wasm__)
 namespace
 {
 
@@ -53,6 +57,8 @@ extern "C" void __cxa_guard_release(Guard* guard) noexcept {
 extern "C" void __cxa_guard_abort(Guard* guard) noexcept {
     __atomic_store_n(lock(guard), 0, __ATOMIC_RELEASE);
 }
+
+#endif
 
 extern "C" [[noreturn]]
 void __cxa_pure_virtual() {
