@@ -331,6 +331,14 @@ TEST(FloatFromStr, ParsesDecimalSpecialAndBoundaryValues) {
     EXPECT_EQ(rstd::from_str<rstd::f64>("5e-324"_str).unwrap().to_bits(), 1_u64);
 }
 
+TEST(FloatFromStr, ExactQuotientsAndHalfwayRounding) {
+    EXPECT_EQ(rstd::from_str<rstd::f64>("0.1e1"_str).unwrap(), 1.0_f64);
+    EXPECT_EQ(rstd::from_str<rstd::f64>("-10.125"_str).unwrap(), -10.125_f64);
+    EXPECT_EQ(rstd::from_str<rstd::f64>("9007199254740991"_str).unwrap(), 9007199254740991.0_f64);
+    EXPECT_EQ(rstd::from_str<rstd::f64>("9007199254740993"_str).unwrap(), 9007199254740992.0_f64);
+    EXPECT_EQ(rstd::from_str<rstd::f64>("9007199254740995"_str).unwrap(), 9007199254740996.0_f64);
+}
+
 TEST(FloatFromStr, ReportsEmptyInvalidAndOverflow) {
     auto empty = rstd::from_str<rstd::f32>(""_str);
     ASSERT_TRUE(empty.is_err());

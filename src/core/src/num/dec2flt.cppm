@@ -71,9 +71,11 @@ auto divide(DecimalBig numerator, DecimalBig const& denominator) -> Division {
         const rstd::size_t bit    = current - 1;
         DecimalBig         scaled = denominator;
         scaled.mul_pow2(bit);
-        if (numerator.compare(scaled) >= 0) {
-            numerator.sub(scaled);
+        const int order = numerator.compare(scaled);
+        if (order >= 0) {
             quotient |= rstd::uint64_t(1) << bit;
+            if (order == 0) return { quotient, {} };
+            numerator.sub(scaled);
         }
     }
     return { quotient, numerator };
