@@ -180,6 +180,12 @@ struct NonTrivialDropPayload {
     ~NonTrivialDropPayload() {}
 };
 
+class NonLiteralVariants {
+    RSTD_ENUM(NonLiteralVariants,
+              (First, (NonTrivialDropPayload value;)),
+              (Second, (NonTrivialDropPayload value;)))
+};
+
 enum class ChoiceTag : int
 {
     Empty  = -4,
@@ -331,6 +337,8 @@ TEST(Choice, PreservesReferenceCategoriesAndTriviality) {
 }
 
 TEST(Choice, PropagatesPayloadSpecialMemberCapabilities) {
+    EXPECT_TRUE(NonLiteralVariants::Second(NonTrivialDropPayload {}).is_Second());
+
     enum class Tag
     {
         Value,
@@ -382,6 +390,35 @@ TEST(Choice, SupportsConstexprConstructionAndSwitching) {
         return choice.as<ChoiceTag::Pair>().template get<0>();
     }();
     static_assert(result == 8);
+}
+
+TEST(Choice, SwitchesAlignedSecondPayloadAtCompileTime) {
+    struct alignas(64) Payload {
+        int  value;
+        int& drops;
+
+        constexpr Payload(int value, int& drops) noexcept: value(value), drops(drops) {}
+        Payload(Payload const&) = delete;
+        Payload(Payload&&)      = delete;
+        constexpr ~Payload() { ++drops; }
+    };
+    using Pair = rstd::Choice<rstd::choice_case<7, int>, rstd::choice_case<-3, Payload>>;
+    static_assert(alignof(Pair) == alignof(Payload));
+    static_assert(sizeof(Pair) == sizeof(Payload) + alignof(Payload));
+    constexpr auto switch_tags = [] {
+        int drops = 0;
+        {
+            auto pair = Pair::with<-3>(8, drops);
+            if (pair.index() != 1 || pair.as<-3>().value != 8) return false;
+            pair.set<7>(3);
+            if (drops != 1 || pair.as<7>() != 3) return false;
+            pair.set<-3>(4, drops);
+            if (pair.as<-3>().value != 4) return false;
+        }
+        return drops == 2;
+    };
+    static_assert(switch_tags());
+    EXPECT_TRUE(switch_tags());
 }
 
 TEST(Choice, ReplacesTrivialPayloadsAcrossTags) {

@@ -4,6 +4,7 @@ export module rstd.alloc:rc;
 export import rstd.core;
 export import :alloc;
 
+using rstd::alloc::AllocError;
 using rstd::alloc::Allocator;
 using rstd::alloc::Layout;
 using rstd::ptr_::non_null::NonNull;
@@ -358,14 +359,14 @@ auto rc_allocate_embedded_value_with(AllocatorType allocator, Args&&... args) ->
 
 template<typename T, bool DropConcrete = false, typename AllocatorType, typename F>
 auto rc_try_allocate_embedded_value_with(AllocatorType allocator, F initialize)
-    -> Result<RcHeader*, rstd::alloc::AllocError> {
+    -> Result<RcHeader*, AllocError> {
     static_assert(__is_nothrow_constructible(AllocatorType, AllocatorType&&),
                   "allocator moves must not throw");
     using Header = RcEmbeddedTraitAllocatorHeader<T, AllocatorType, DropConcrete>;
     auto layout  = Layout::make<Header>();
     auto result  = rstd::as<Allocator>(allocator).allocate(layout);
-    if (result.is_err()) return Err(rstd::alloc::AllocError {});
-    auto* header = result.unwrap_unchecked().template as_mut_ptr<Header>().as_raw_ptr();
+    if (result.is_err()) return Err<AllocError, RcHeader*>({});
+    auto* header = static_cast<Header*>(result.unwrap_unchecked().pointer);
     rstd::construct_at(header, rstd::move(allocator));
     struct Guard {
         Header* header;
@@ -375,31 +376,30 @@ auto rc_try_allocate_embedded_value_with(AllocatorType allocator, F initialize)
     } guard { header };
     initialize(static_cast<T*>(header->value));
     guard.header = nullptr;
-    return Ok(static_cast<RcHeader*>(header));
+    return Ok<RcHeader*, AllocError>(header);
 }
 
 template<typename T, typename AllocatorType, typename... Args>
 auto rc_try_allocate_embedded_value_in(AllocatorType allocator, Args&&... args)
-    -> Result<RcHeader*, rstd::alloc::AllocError> {
+    -> Result<RcHeader*, AllocError> {
     return rc_try_allocate_embedded_value_with<T>(rstd::move(allocator), [&](T* pointer) {
         rstd::construct_at(pointer, rstd::forward<Args>(args)...);
     });
 }
 
 template<typename T, typename A>
-auto rc_try_clone_slice_in(A allocator, slice<T> source)
-    -> Result<RcAllocation<T[]>, rstd::alloc::AllocError> {
+auto rc_try_clone_slice_in(A allocator, slice<T> source) -> Result<RcAllocation<T[]>, AllocError> {
     static_assert(__is_nothrow_constructible(A, A&&), "allocator moves must not throw");
     using Header  = RcSliceHeader<A>;
     using Storage = typename mut_ptr<T>::storage_type;
     auto elements = Layout::array<T>(source.len());
-    if (! elements) return Err(rstd::alloc::AllocError {});
+    if (! elements) return Err<AllocError, RcAllocation<T[]>>({});
     usize offset;
     auto  combined = Layout::make<Header>().extend(*elements, offset);
-    if (! combined) return Err(rstd::alloc::AllocError {});
+    if (! combined) return Err<AllocError, RcAllocation<T[]>>({});
     const auto layout     = combined->pad_to_align();
     auto       allocation = rstd::as<Allocator>(allocator).allocate(layout);
-    if (allocation.is_err()) return Err(rstd::alloc::AllocError {});
+    if (allocation.is_err()) return Err<AllocError, RcAllocation<T[]>>({});
     auto* base = static_cast<rstd::byte*>(allocation.unwrap_unchecked().pointer);
     auto* data = reinterpret_cast<Storage*>(base + offset.to_primitive());
     auto* header =
@@ -412,8 +412,8 @@ auto rc_try_clone_slice_in(A allocator, slice<T> source)
     } guard { header };
     [[unsafe]] { ::alloc::clone_slice_into(source, mut_ptr<T>::from_raw_parts(data)); }
     guard.header = nullptr;
-    return Ok(RcAllocation<T[]> { .header  = header,
-                                  .pointer = mut_ptr<T[]>::from_raw_parts(data, source.len()) });
+    return Ok<RcAllocation<T[]>, AllocError>(
+        { .header = header, .pointer = mut_ptr<T[]>::from_raw_parts(data, source.len()) });
 }
 
 template<typename T, alloc::rc::StoragePolicy Policy, typename AllocatorType, typename... Args>
@@ -651,29 +651,27 @@ public:
 
     /// Clones a borrowed value into a new reference-counted allocation.
     template<typename A>
-    static auto try_clone_from_ref_in(A allocator, const Pointee& source)
-        -> Result<Rc, rstd::alloc::AllocError>
+    static auto try_clone_from_ref_in(A allocator, const Pointee& source) -> Result<Rc, AllocError>
         requires Impled<A, Allocator> && Impled<Pointee, Sized, Clone>
     {
         auto result = rc_try_allocate_embedded_value_with<Pointee>(
             rstd::move(allocator), [&](Pointee* pointer) {
                 [[unsafe]] { ::alloc::clone_value_into(source, pointer); }
             });
-        if (result.is_err()) return Err(rstd::alloc::AllocError {});
-        return Ok(Rc(RcData<T> { .header = result.unwrap_unchecked() }));
+        if (result.is_err()) return Err<AllocError, Rc>({});
+        return Ok<Rc, AllocError>(Rc(RcData<T> { .header = result.unwrap_unchecked() }));
     }
 
     /// Clones a borrowed slice with its control block and elements in one allocation.
     template<typename A, typename U>
-    static auto try_clone_from_ref_in(A allocator, ref<U> source)
-        -> Result<Rc, rstd::alloc::AllocError>
+    static auto try_clone_from_ref_in(A allocator, ref<U> source) -> Result<Rc, AllocError>
         requires Impled<A, Allocator> && mtp::same_as<U, Pointee> && mtp::DSTArray<U> &&
                  Impled<mtp::rm_ext<U>, Clone>
     {
         auto result = rc_try_clone_slice_in(rstd::move(allocator), source);
-        if (result.is_err()) return Err(rstd::alloc::AllocError {});
+        if (result.is_err()) return Err<AllocError, Rc>({});
         auto allocation = result.unwrap_unchecked();
-        return Ok(Rc(rc_data<T>(allocation.header, allocation.pointer)));
+        return Ok<Rc, AllocError>(Rc(rc_data<T>(allocation.header, allocation.pointer)));
     }
 
     template<typename A, typename Source>
@@ -801,26 +799,25 @@ auto allocate_make_rc(AllocatorType const& allocator, Args&&... args) -> Rc<T> {
 
 export template<typename T, typename AllocatorType, typename... Args>
     requires Impled<T, Sized> && Impled<AllocatorType, Allocator>
-auto try_make_rc_in(AllocatorType allocator, Args&&... args)
-    -> Result<Rc<T>, rstd::alloc::AllocError> {
+auto try_make_rc_in(AllocatorType allocator, Args&&... args) -> Result<Rc<T>, AllocError> {
     auto result =
         rc_try_allocate_embedded_value_in<T>(rstd::move(allocator), rstd::forward<Args>(args)...);
-    if (result.is_err()) return Err(rstd::alloc::AllocError {});
-    return Ok(RcMakeHelper::make<T>({ .header = result.unwrap_unchecked() }));
+    if (result.is_err()) return Err<AllocError, Rc<T>>({});
+    return Ok<Rc<T>, AllocError>(RcMakeHelper::make<T>({ .header = result.unwrap_unchecked() }));
 }
 
 export template<typename T, typename AllocatorType, typename U>
     requires Impled<AllocatorType, Allocator> && mtp::DST<T> && (! mtp::DSTArray<T>) &&
              Impled<mtp::rm_cvf<U>, Sized> && mtp::dyn_traits<T>::template
 Impled<mtp::rm_cvf<U>> auto try_make_rc_in(AllocatorType allocator, U&& value)
-    -> Result<Rc<T>, rstd::alloc::AllocError> {
+    -> Result<Rc<T>, AllocError> {
     using Concrete = mtp::rm_cvf<U>;
     auto result =
         rc_try_allocate_embedded_value_in<Concrete>(rstd::move(allocator), rstd::forward<U>(value));
-    if (result.is_err()) return Err(rstd::alloc::AllocError {});
+    if (result.is_err()) return Err<AllocError, Rc<T>>({});
     auto* header  = result.unwrap_unchecked();
     auto  pointer = T::from_ptr(rc_pointer<Concrete>({ .header = header }).as_raw_ptr());
-    return Ok(RcMakeHelper::make<T>(rc_data<T>(header, pointer)));
+    return Ok<Rc<T>, AllocError>(RcMakeHelper::make<T>(rc_data<T>(header, pointer)));
 }
 
 /// Constructs a concrete object and gives Rc ownership through its public base.
@@ -828,16 +825,15 @@ export template<typename Base, typename Concrete, typename AllocatorType, typena
     requires Impled<Base, Sized> && (! mtp::is_const<Base>) && Impled<Concrete, Sized> &&
              Impled<AllocatorType, Allocator> && mtp::is_base_of<Base, Concrete> &&
              requires(Concrete* pointer) { static_cast<Base*>(pointer); }
-auto try_make_rc_as_in(AllocatorType allocator, Args&&... args)
-    -> Result<Rc<Base>, rstd::alloc::AllocError> {
+auto try_make_rc_as_in(AllocatorType allocator, Args&&... args) -> Result<Rc<Base>, AllocError> {
     auto result = rc_try_allocate_embedded_value_with<Concrete, true>(
         rstd::move(allocator), [&](Concrete* pointer) {
             rstd::construct_at(pointer, rstd::forward<Args>(args)...);
         });
-    if (result.is_err()) return Err(rstd::alloc::AllocError {});
+    if (result.is_err()) return Err<AllocError, Rc<Base>>({});
     auto* header  = result.unwrap_unchecked();
     header->value = static_cast<Base*>(static_cast<Concrete*>(header->value));
-    return Ok(RcMakeHelper::make<Base>({ .header = header }));
+    return Ok<Rc<Base>, AllocError>(RcMakeHelper::make<Base>({ .header = header }));
 }
 
 export template<typename Base, typename Concrete, typename AllocatorType, typename... Args>

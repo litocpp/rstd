@@ -23,19 +23,6 @@ struct in_place_index_t {
 template<rstd::size_t I>
 inline constexpr in_place_index_t<I> in_place_index {};
 
-template<rstd::size_t I, typename T, typename... Rest>
-struct type_at_impl {
-    using type = typename type_at_impl<I - 1, Rest...>::type;
-};
-
-template<typename T, typename... Rest>
-struct type_at_impl<0, T, Rest...> {
-    using type = T;
-};
-
-template<rstd::size_t I, typename... Ts>
-using type_at_t = typename type_at_impl<I, Ts...>::type;
-
 template<rstd::size_t Base, typename... Ts>
 union union_pack;
 
@@ -51,8 +38,14 @@ union union_pack<Base> {
 
 template<rstd::size_t Base, typename T, typename... Rest>
 union union_pack<Base, T, Rest...> {
-    T                             head;
-    union_pack<Base + 1, Rest...> tail;
+    static constexpr bool direct_tail = Base == 0 && sizeof...(Rest) == 1;
+    using tail_type                   = mtp::
+        cond<direct_tail, mtp::pack_element_t<0, Rest..., void>, union_pack<Base + 1, Rest...>>;
+
+    T         head;
+    tail_type tail;
+    // Keep constexpr enum factories valid even when neither payload is a literal type.
+    unsigned char empty;
 
     constexpr union_pack() noexcept {}
 
@@ -62,10 +55,17 @@ union union_pack<Base, T, Rest...> {
                                   Args&&... args) noexcept(mtp::noex_init_v<T, Args...>)
         : head(rstd::forward<Args>(args)...) {}
 
+    template<typename... Args>
+        requires direct_tail && mtp::init<tail_type, Args...>
+    explicit constexpr union_pack(in_place_index_t<Base + 1>,
+                                  Args&&... args) noexcept(mtp::noex_init_v<tail_type, Args...>)
+        : tail(rstd::forward<Args>(args)...) {}
+
     template<rstd::size_t I, typename... Args>
-        requires(I > Base) && mtp::init<type_at_t<I - Base, T, Rest...>, Args...>
+        requires(! direct_tail && I > Base) &&
+                mtp::init<mtp::pack_element_t<I - Base, T, Rest...>, Args...>
     explicit constexpr union_pack(in_place_index_t<I>, Args&&... args) noexcept(
-        mtp::noex_init_v<type_at_t<I - Base, T, Rest...>, Args...>)
+        mtp::noex_init_v<mtp::pack_element_t<I - Base, T, Rest...>, Args...>)
         : tail(in_place_index<I>, rstd::forward<Args>(args)...) {}
 
     constexpr union_pack(union_pack const&)
@@ -90,10 +90,12 @@ union union_pack<Base, T, Rest...> {
     {}
 
     template<rstd::size_t I, typename... Args>
-    constexpr void
-    construct(Args&&... args) noexcept(mtp::noex_init_v<type_at_t<I - Base, T, Rest...>, Args...>) {
+    constexpr void construct(Args&&... args) noexcept(
+        mtp::noex_init_v<mtp::pack_element_t<I - Base, T, Rest...>, Args...>) {
         if constexpr (I == Base) {
             rstd::construct_at(rstd::addressof(head), rstd::forward<Args>(args)...);
+        } else if constexpr (direct_tail) {
+            rstd::construct_at(rstd::addressof(tail), rstd::forward<Args>(args)...);
         } else {
             rstd::construct_at(rstd::addressof(tail));
             tail.template construct<I>(rstd::forward<Args>(args)...);
@@ -105,7 +107,7 @@ union union_pack<Base, T, Rest...> {
         if constexpr (I == Base) {
             rstd::destroy_at(rstd::addressof(head));
         } else {
-            tail.template destroy<I>();
+            if constexpr (! direct_tail) tail.template destroy<I>();
             rstd::destroy_at(rstd::addressof(tail));
         }
     }
@@ -115,6 +117,8 @@ union union_pack<Base, T, Rest...> {
     constexpr decltype(auto) get() & noexcept {
         if constexpr (I == Base)
             return (head);
+        else if constexpr (direct_tail)
+            return (tail);
         else
             return tail.template get<I>();
     }
@@ -124,6 +128,8 @@ union union_pack<Base, T, Rest...> {
     constexpr decltype(auto) get() const& noexcept {
         if constexpr (I == Base)
             return (head);
+        else if constexpr (direct_tail)
+            return (tail);
         else
             return tail.template get<I>();
     }
@@ -133,8 +139,10 @@ union union_pack<Base, T, Rest...> {
     constexpr decltype(auto) get() && noexcept {
         if constexpr (I == Base)
             return static_cast<T&&>(head);
+        else if constexpr (direct_tail)
+            return static_cast<tail_type&&>(tail);
         else
-            return static_cast<union_pack<Base + 1, Rest...>&&>(tail).template get<I>();
+            return static_cast<tail_type&&>(tail).template get<I>();
     }
 
     template<rstd::size_t I>
@@ -142,8 +150,10 @@ union union_pack<Base, T, Rest...> {
     constexpr decltype(auto) get() const&& noexcept {
         if constexpr (I == Base)
             return static_cast<T const&&>(head);
+        else if constexpr (direct_tail)
+            return static_cast<tail_type const&&>(tail);
         else
-            return static_cast<union_pack<Base + 1, Rest...> const&&>(tail).template get<I>();
+            return static_cast<tail_type const&&>(tail).template get<I>();
     }
 };
 
@@ -222,10 +232,10 @@ class storage {
     }
 
     template<rstd::size_t I, typename... Args>
-        requires(I < count) && mtp::init<type_at_t<I, Ts...>, Args...>
+        requires(I < count) && mtp::init<mtp::pack_element_t<I, Ts...>, Args...>
     constexpr void
     construct(in_place_index_t<I>,
-              Args&&... args) noexcept(mtp::noex_init_v<type_at_t<I, Ts...>, Args...>) {
+              Args&&... args) noexcept(mtp::noex_init_v<mtp::pack_element_t<I, Ts...>, Args...>) {
         data_.template construct<I>(rstd::forward<Args>(args)...);
         index_ = static_cast<index_type>(I);
     }
@@ -234,9 +244,9 @@ public:
     constexpr storage() noexcept: data_(), index_(invalid_index) {}
 
     template<rstd::size_t I, typename... Args>
-        requires(I < count) && mtp::init<type_at_t<I, Ts...>, Args...>
+        requires(I < count) && mtp::init<mtp::pack_element_t<I, Ts...>, Args...>
     explicit constexpr storage(in_place_index_t<I>, Args&&... args) noexcept(
-        mtp::noex_init_v<type_at_t<I, Ts...>, Args...>)
+        mtp::noex_init_v<mtp::pack_element_t<I, Ts...>, Args...>)
         : data_(in_place_index<I>, rstd::forward<Args>(args)...),
           index_(static_cast<index_type>(I)) {}
 
@@ -333,11 +343,11 @@ public:
     = delete;
 
     template<rstd::size_t I, typename... Args>
-        requires(I < count) && mtp::init<type_at_t<I, Ts...>, Args...>
+        requires(I < count) && mtp::init<mtp::pack_element_t<I, Ts...>, Args...>
     constexpr void
     replace(in_place_index_t<I>,
-            Args&&... args) noexcept(mtp::noex_init_v<type_at_t<I, Ts...>, Args...>) {
-        using next_type = type_at_t<I, Ts...>;
+            Args&&... args) noexcept(mtp::noex_init_v<mtp::pack_element_t<I, Ts...>, Args...>) {
+        using next_type = mtp::pack_element_t<I, Ts...>;
         if constexpr (! mtp::noex_init<next_type, Args...> && mtp::noex_move<next_type>) {
             next_type tmp(rstd::forward<Args>(args)...);
             destroy();
@@ -350,7 +360,14 @@ public:
 
     constexpr void destroy() noexcept {
         if constexpr (! (mtp::triv_drop<Ts> && ...)) {
-            if (index_ != invalid_index) destroy_impl<0>();
+            if constexpr (count == 2) {
+                if (index_ == 0)
+                    data_.template destroy<0>();
+                else if (index_ == 1)
+                    data_.template destroy<1>();
+            } else if (index_ != invalid_index) {
+                destroy_impl<0>();
+            }
         }
         index_ = invalid_index;
     }
@@ -473,31 +490,6 @@ template<typename... Cases>
 using storage_for_t =
     typename storage_for_impl<(mtp::same_as<case_payload_t<Cases>, void> && ...), Cases...>::type;
 
-template<rstd::size_t I, typename Case, typename... Rest>
-struct case_at_impl : case_at_impl<I - 1, Rest...> {};
-
-template<typename Case, typename... Rest>
-struct case_at_impl<0, Case, Rest...> {
-    using type = Case;
-};
-
-template<rstd::size_t I, typename... Cases>
-using case_at_t = typename case_at_impl<I, Cases...>::type;
-
-template<auto V, typename First, typename... Rest>
-consteval auto case_index() -> rstd::size_t {
-    static_assert((First::value == V) || ((Rest::value == V) || ...),
-                  "the requested tag is not present in rstd::Choice");
-    constexpr typename First::tag_type tags[] = { First::value, Rest::value... };
-    for (rstd::size_t i = 0; i < 1 + sizeof...(Rest); ++i) {
-        if (tags[i] == V) return i;
-    }
-    return 1 + sizeof...(Rest);
-}
-
-template<auto V, typename First, typename... Rest>
-using case_for_t = case_at_t<case_index<V, First, Rest...>(), First, Rest...>;
-
 struct access {
     // The caller has checked the active tag.
     template<auto V, typename Self>
@@ -612,20 +604,30 @@ private:
 
     template<Tag V>
     static consteval auto index_for() -> rstd::size_t {
-        return choice_detail::case_index<V, First, Rest...>();
+        static_assert((First::value == V) || ((Rest::value == V) || ...),
+                      "the requested tag is not present in rstd::Choice");
+        if constexpr (case_count == 2) {
+            return First::value == V ? 0 : 1;
+        } else {
+            constexpr Tag tags[] = { First::value, Rest::value... };
+            for (rstd::size_t i = 0; i < case_count; ++i) {
+                if (tags[i] == V) return i;
+            }
+            return case_count;
+        }
     }
 
+    template<rstd::size_t I>
+    using case_at = mtp::pack_element_t<I, First, Rest...>;
+
     template<Tag V>
-    using case_for = choice_detail::case_for_t<V, First, Rest...>;
+    using case_for = case_at<index_for<V>()>;
 
     template<Tag V>
     using stored_for = choice_detail::case_stored_t<case_for<V>>;
 
     template<rstd::size_t I>
-    using stored_at = choice_detail::case_stored_t<choice_detail::case_at_t<I, First, Rest...>>;
-
-    template<rstd::size_t I>
-    using case_at = choice_detail::case_at_t<I, First, Rest...>;
+    using stored_at = choice_detail::case_stored_t<case_at<I>>;
 
     template<rstd::size_t I, typename Self, typename Visitor>
     static consteval auto case_invocable() -> bool {

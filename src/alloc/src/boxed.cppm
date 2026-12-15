@@ -9,6 +9,7 @@ using rstd::mem::MaybeUninit;
 
 using alloc::handle_alloc_error;
 
+using rstd::alloc::AllocError;
 using rstd::alloc::Allocator;
 using rstd::alloc::Layout;
 using rstd::ptr_::non_null::NonNull;
@@ -161,18 +162,18 @@ public:
     /// \param args The arguments forwarded to the constructor of `T`.
     /// Returns `AllocError` on allocation failure; constructor exceptions are not converted.
     template<typename... Args>
-    static auto try_make_in(A allocator, Args&&... args) -> Result<Box, rstd::alloc::AllocError>
+    static auto try_make_in(A allocator, Args&&... args) -> Result<Box, AllocError>
         requires Impled<T, Sized>
     {
         auto res = as<Allocator>(allocator).allocate(Layout::make<T>());
-        if (res.is_err()) return Err(rstd::alloc::AllocError {});
+        if (res.is_err()) return Err<AllocError, Box>({});
         auto         p = res.unwrap_unchecked().template as_mut_ptr<T>();
         StorageGuard guard { allocator, p.as_raw_ptr(), Layout::make<T>() };
         [[unsafe]] {
             rstd::ptr_::construct(p, rstd::forward<Args>(args)...);
             auto result   = from_raw_in(p, rstd::move(allocator));
             guard.pointer = nullptr;
-            return Ok(rstd::move(result));
+            return Ok<Box, AllocError>(rstd::move(result));
         }
     }
 
@@ -190,14 +191,14 @@ public:
     /// \param in The value to box as a trait object.
     /// Returns `AllocError` on allocation failure without moving from the input.
     template<typename U>
-    static auto try_make_in(A allocator, U&& in) -> Result<Box, rstd::alloc::AllocError>
+    static auto try_make_in(A allocator, U&& in) -> Result<Box, AllocError>
         requires(! Impled<T, Sized>) && Impled<mtp::rm_cvf<U>, Sized> &&
                 mtp::dyn_traits<T>::template
     Impled<mtp::rm_cvf<U>> {
         using Concrete = mtp::rm_cvf<U>;
         auto layout    = Layout::make<Concrete>();
         auto res       = as<Allocator>(allocator).allocate(layout);
-        if (res.is_err()) return Err(rstd::alloc::AllocError {});
+        if (res.is_err()) return Err<AllocError, Box>({});
 
         auto         p = res.unwrap_unchecked().template as_mut_ptr<Concrete>();
         StorageGuard guard { allocator, p.as_raw_ptr(), layout };
@@ -205,7 +206,7 @@ public:
             new (p.as_raw_ptr()) Concrete(rstd::forward<U>(in));
             auto result   = from_raw_in(T::from_ptr(p), rstd::move(allocator));
             guard.pointer = nullptr;
-            return Ok(rstd::move(result));
+            return Ok<Box, AllocError>(rstd::move(result));
         }
     }
 
@@ -220,7 +221,7 @@ public:
     }
 
     template<typename... Args>
-    static auto try_make(Args&&... args) -> Result<Box, rstd::alloc::AllocError>
+    static auto try_make(Args&&... args) -> Result<Box, AllocError>
         requires mtp::same_as<A, ::alloc::Global> &&
                  requires { try_make_in(A {}, rstd::forward<Args>(args)...); }
     {
@@ -239,7 +240,7 @@ public:
     }
 
     template<typename B>
-    auto try_clone_in(B allocator) const -> Result<Box<T, B>, rstd::alloc::AllocError>
+    auto try_clone_in(B allocator) const -> Result<Box<T, B>, AllocError>
         requires Impled<T, Clone, Sized>
     {
         auto const& value = *as_ptr();
@@ -378,7 +379,7 @@ public:
     }
 
     template<typename B>
-    auto try_clone_in(B allocator) const -> Result<Box<T, B>, rstd::alloc::AllocError>
+    auto try_clone_in(B allocator) const -> Result<Box<T, B>, AllocError>
         requires mtp::is_array<T> && Impled<mtp::rm_ext<T>, Clone>
     {
         using V     = mtp::rm_ext<T>;
@@ -388,12 +389,12 @@ public:
         if (length == usize()) {
             auto raw = NonNull<V>::dangling().as_mut_ptr();
             [[unsafe]] {
-                return Ok(Box<T, B>::from_raw_in(
+                return Ok<Box<T, B>, AllocError>(Box<T, B>::from_raw_in(
                     mut_ptr<T>::from_raw_parts(raw.as_raw_ptr(), length), rstd::move(allocator)));
             }
         }
         auto res = as<Allocator>(allocator).allocate(layout);
-        if (res.is_err()) return Err(rstd::alloc::AllocError {});
+        if (res.is_err()) return Err<AllocError, Box<T, B>>({});
         auto raw = res.unwrap_unchecked().template as_mut_ptr<V>();
         struct Guard {
             B&         allocator;
@@ -418,7 +419,7 @@ public:
             auto result = Box<T, B>::from_raw_in(
                 mut_ptr<T>::from_raw_parts(raw.as_raw_ptr(), length), rstd::move(allocator));
             guard.active = false;
-            return Ok(rstd::move(result));
+            return Ok<Box<T, B>, AllocError>(rstd::move(result));
         }
     }
     template<typename B>
