@@ -68,16 +68,10 @@ using rstd::option::Option;
 namespace mtp = rstd::mtp;
 
 template<rstd::size_t I>
-struct option_in_place_t {};
+using option_in_place_t = rstd::choice_detail::in_place_index_t<I>;
 
 template<rstd::size_t I>
 inline constexpr option_in_place_t<I> option_in_place {};
-
-enum class option_state : rstd::uint8_t
-{
-    None,
-    Some,
-};
 
 template<typename T>
 struct option_adapter_l1 {};
@@ -113,65 +107,11 @@ struct option_traits<const Option<T>&&> : option_traits<Option<T>> {
 };
 
 template<typename T, typename NonePayload, typename SomePayload>
-struct option_storage {
-    using choice_type = rstd::Choice<rstd::choice_case<option_state::None, NonePayload>,
-                                     rstd::choice_case<option_state::Some, SomePayload>>;
+struct option_storage : rstd::choice_detail::storage<NonePayload, SomePayload> {
+    using base = rstd::choice_detail::storage<NonePayload, SomePayload>;
+    using base::base;
 
-    template<rstd::size_t I>
-    static constexpr auto state = I == 0 ? option_state::None : option_state::Some;
-
-    choice_type choice_;
-
-    constexpr option_storage() noexcept
-        : choice_(choice_type::template with<option_state::None>()) {}
-
-    template<rstd::size_t I, typename... Args>
-    explicit constexpr option_storage(option_in_place_t<I>, Args&&... args)
-        : choice_(choice_type::template with<state<I>>(rstd::forward<Args>(args)...)) {}
-
-    template<rstd::size_t I, typename... Args>
-    constexpr void replace(option_in_place_t<I>, Args&&... args) {
-        choice_.template set<state<I>>(rstd::forward<Args>(args)...);
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr auto is(option_in_place_t<I>) const noexcept -> bool {
-        return choice_.template is<state<I>>();
-    }
-
-    [[nodiscard]]
-    constexpr auto index() const noexcept -> rstd::size_t {
-        return choice_.index();
-    }
-    [[nodiscard]]
-    constexpr auto valid() const noexcept -> bool {
-        return true;
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr decltype(auto) get(option_in_place_t<I>) & noexcept {
-        return rstd::choice_detail::access::get_unchecked<state<I>>(choice_);
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr decltype(auto) get(option_in_place_t<I>) const& noexcept {
-        return rstd::choice_detail::access::get_unchecked<state<I>>(choice_);
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr decltype(auto) get(option_in_place_t<I>) && noexcept {
-        return rstd::choice_detail::access::get_unchecked<state<I>>(rstd::move(choice_));
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr decltype(auto) get(option_in_place_t<I>) const&& noexcept {
-        return rstd::choice_detail::access::get_unchecked<state<I>>(rstd::move(choice_));
-    }
+    constexpr option_storage() noexcept: base(option_in_place<0>) {}
 };
 
 template<typename T, typename NonePayload, typename SomePayload>

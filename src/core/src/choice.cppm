@@ -513,16 +513,6 @@ template<typename... Cases>
 using storage_for_t =
     typename storage_for_impl<(mtp::same_as<case_payload_t<Cases>, void> && ...), Cases...>::type;
 
-struct access {
-    // The caller has checked the active tag.
-    template<auto V, typename Self>
-    [[nodiscard, gnu::always_inline]]
-    static constexpr decltype(auto) get_unchecked(Self&& self) noexcept {
-        constexpr auto i = mtp::rm_cvf<Self>::template index_for<V>();
-        return rstd::forward<Self>(self).storage_.get(in_place_index<i>);
-    }
-};
-
 template<typename...>
 inline constexpr bool dependent_false = false;
 
@@ -555,6 +545,16 @@ constexpr decltype(auto) forward_like(T&& x) noexcept {
 
 } // namespace rstd::enum_detail
 
+namespace rstd::choice_detail
+{
+template<typename Storage, rstd::size_t I>
+[[nodiscard, gnu::always_inline]]
+constexpr decltype(auto) get_checked(Storage&& data, in_place_index_t<I> tag) noexcept {
+    if (! data.is(tag)) enum_detail::bad_enum_state();
+    return rstd::forward<Storage>(data).get(tag);
+}
+} // namespace rstd::choice_detail
+
 namespace rstd
 {
 
@@ -585,8 +585,6 @@ class Choice {
 
 export template<typename First, typename... Rest>
 class Choice<First, Rest...> final {
-    friend struct choice_detail::access;
-
     using first_case   = First;
     using storage_type = choice_detail::storage_for_t<First, Rest...>;
 
@@ -827,32 +825,30 @@ public:
         requires(! mtp::same_as<TypeForTag<V>, void>)
     [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() & noexcept {
-        if (! is<V>()) enum_detail::bad_enum_state();
-        return choice_detail::access::get_unchecked<V>(*this);
+        return choice_detail::get_checked(storage_, choice_detail::in_place_index<index_for<V>()>);
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
     [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() const& noexcept {
-        if (! is<V>()) enum_detail::bad_enum_state();
-        return choice_detail::access::get_unchecked<V>(*this);
+        return choice_detail::get_checked(storage_, choice_detail::in_place_index<index_for<V>()>);
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
     [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() && noexcept {
-        if (! is<V>()) enum_detail::bad_enum_state();
-        return choice_detail::access::get_unchecked<V>(rstd::move(*this));
+        return choice_detail::get_checked(rstd::move(storage_),
+                                          choice_detail::in_place_index<index_for<V>()>);
     }
 
     template<Tag V>
         requires(! mtp::same_as<TypeForTag<V>, void>)
     [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) as() const&& noexcept {
-        if (! is<V>()) enum_detail::bad_enum_state();
-        return choice_detail::access::get_unchecked<V>(rstd::move(*this));
+        return choice_detail::get_checked(rstd::move(storage_),
+                                          choice_detail::in_place_index<index_for<V>()>);
     }
 
     template<Tag V, typename... Args>

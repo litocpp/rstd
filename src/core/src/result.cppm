@@ -571,6 +571,9 @@ struct err_tag {};
 namespace rstd::result
 {
 
+inline constexpr auto ok_index  = choice_detail::in_place_index<0>;
+inline constexpr auto err_index = choice_detail::in_place_index<1>;
+
 /// A type that represents either success (`Ok`) or failure (`Err`).
 /// \tparam T The type of the success value.
 /// \tparam E The type of the error value.
@@ -584,44 +587,30 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result : public result
     using union_value_t = typename traits::union_value_t;
     using union_error_t = typename traits::union_error_t;
 
-    enum class Tag : rstd::uint8_t
-    {
-        Ok,
-        Err,
-    };
-
-    struct Ok_payload {
-        union_value_t value;
-    };
-    struct Err_payload {
-        union_error_t error;
-    };
-
-    using rstd_enum_storage_type =
-        Choice<choice_case<Tag::Ok, Ok_payload>, choice_case<Tag::Err, Err_payload>>;
-    rstd_enum_storage_type rstd_enum_storage_;
+    using storage_type = choice_detail::storage<union_value_t, union_error_t>;
+    storage_type storage_;
 
     template<typename V>
     [[nodiscard]]
-    static constexpr auto make_ok(V&& val) -> rstd_enum_storage_type {
+    static constexpr auto make_ok(V&& val) -> storage_type {
         if constexpr (mtp::is_ref<T>) {
-            return rstd_enum_storage_type::template with<Tag::Ok>(rstd::addressof(val));
+            return storage_type(ok_index, rstd::addressof(val));
         } else {
-            return rstd_enum_storage_type::template with<Tag::Ok>(rstd::forward<V>(val));
+            return storage_type(ok_index, rstd::forward<V>(val));
         }
     }
 
     template<typename V>
     [[nodiscard]]
-    static constexpr auto make_err(V&& err) -> rstd_enum_storage_type {
+    static constexpr auto make_err(V&& err) -> storage_type {
         if constexpr (mtp::is_ref<E>) {
-            return rstd_enum_storage_type::template with<Tag::Err>(rstd::addressof(err));
+            return storage_type(err_index, rstd::addressof(err));
         } else {
-            return rstd_enum_storage_type::template with<Tag::Err>(rstd::forward<V>(err));
+            return storage_type(err_index, rstd::forward<V>(err));
         }
     }
 
-    static constexpr auto move_storage(Result&& other) -> rstd_enum_storage_type {
+    static constexpr auto move_storage(Result&& other) -> storage_type {
         if (other.is_ok()) {
             return make_ok(Result::template _get<0>(rstd::move(other)));
         }
@@ -630,45 +619,45 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result : public result
 
     [[nodiscard]]
     constexpr auto _value_ptr() noexcept -> union_value_t* {
-        return rstd::addressof(rstd_enum_storage_.template as<Tag::Ok>().value);
+        return rstd::addressof(choice_detail::get_checked(storage_, ok_index));
     }
 
     [[nodiscard]]
     constexpr auto _value_ptr() const noexcept -> union_value_t const* {
-        return rstd::addressof(rstd_enum_storage_.template as<Tag::Ok>().value);
+        return rstd::addressof(choice_detail::get_checked(storage_, ok_index));
     }
 
     [[nodiscard]]
     constexpr auto _error_ptr() noexcept -> union_error_t* {
-        return rstd::addressof(rstd_enum_storage_.template as<Tag::Err>().error);
+        return rstd::addressof(choice_detail::get_checked(storage_, err_index));
     }
 
     [[nodiscard]]
     constexpr auto _error_ptr() const noexcept -> union_error_t const* {
-        return rstd::addressof(rstd_enum_storage_.template as<Tag::Err>().error);
+        return rstd::addressof(choice_detail::get_checked(storage_, err_index));
     }
 
     template<typename V>
     constexpr void _replace_ok(V&& val) {
         if constexpr (mtp::is_ref<T>) {
-            rstd_enum_storage_.template set<Tag::Ok>(rstd::addressof(val));
+            storage_.replace(ok_index, rstd::addressof(val));
         } else {
-            rstd_enum_storage_.template set<Tag::Ok>(rstd::forward<V>(val));
+            storage_.replace(ok_index, rstd::forward<V>(val));
         }
     }
 
     template<typename V>
     constexpr void _replace_err(V&& err) {
         if constexpr (mtp::is_ref<E>) {
-            rstd_enum_storage_.template set<Tag::Err>(rstd::addressof(err));
+            storage_.replace(err_index, rstd::addressof(err));
         } else {
-            rstd_enum_storage_.template set<Tag::Err>(rstd::forward<V>(err));
+            storage_.replace(err_index, rstd::forward<V>(err));
         }
     }
 
     [[nodiscard]]
     constexpr auto _is_ok() const noexcept -> bool {
-        return rstd_enum_storage_.template is<Tag::Ok>();
+        return storage_.is(ok_index);
     }
 
 public:
@@ -689,36 +678,36 @@ public:
 
     constexpr Result() noexcept(mtp::noex_init_v<T>)
         requires mtp::init<T>
-        : rstd_enum_storage_(rstd_enum_storage_type::template with<Tag::Ok>()) {}
+        : storage_(ok_index) {}
 
     // Ok ctor
     constexpr Result(T&& val, ok_tag) noexcept(mtp::noex_init_v<T, T>)
-        : rstd_enum_storage_(make_ok(rstd::forward<T>(val))) {}
+        : storage_(make_ok(rstd::forward<T>(val))) {}
 
     // Err ctor
     constexpr Result(E&& err, err_tag) noexcept(mtp::noex_init_v<E, E>)
-        : rstd_enum_storage_(make_err(rstd::forward<E>(err))) {}
+        : storage_(make_err(rstd::forward<E>(err))) {}
 
     // from Ok
     template<typename U>
     constexpr Result(U&& o) noexcept(mtp::noex_init_v<T, typename result_traits<U>::value_type>)
         requires mtp::init<UnknownErr, typename result_traits<U>::error_type> &&
                  mtp::init<T, typename result_traits<U>::value_type>
-        : rstd_enum_storage_(make_ok(mtp::rm_cvf<U>::template _get<0>(rstd::forward<U>(o)))) {}
+        : storage_(make_ok(mtp::rm_cvf<U>::template _get<0>(rstd::forward<U>(o)))) {}
 
     // from Err
     template<typename U>
     constexpr Result(U&& o) noexcept(mtp::noex_init_v<E, typename result_traits<U>::error_type>)
         requires mtp::init<UnknownOk, typename result_traits<U>::value_type> &&
                  mtp::init<E, typename result_traits<U>::error_type>
-        : rstd_enum_storage_(make_err(mtp::rm_cvf<U>::template _get<1>(rstd::forward<U>(o)))) {}
+        : storage_(make_err(mtp::rm_cvf<U>::template _get<1>(rstd::forward<U>(o)))) {}
 
     constexpr inline Result(const Result&) = default;
 
     constexpr inline Result(Result&& other) noexcept(mtp::noex_move_v<union_value_t> &&
                                                      mtp::noex_move_v<union_error_t>)
         requires mtp::move<union_value_t> && mtp::move<union_error_t>
-        : rstd_enum_storage_(move_storage(rstd::move(other))) {}
+        : storage_(move_storage(rstd::move(other))) {}
 
     constexpr inline ~Result()
         requires(mtp::triv_drop<union_value_t> && mtp::triv_drop<union_error_t>)

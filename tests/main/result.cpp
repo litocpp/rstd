@@ -45,6 +45,50 @@ static_assert(Impled<InClassOnlyClone, clone::Clone>);
 
 } // namespace
 
+TEST(Result, SameAlignedPayload) {
+    struct alignas(64) Payload {
+        int value;
+    };
+    using Both = Result<Payload, Payload>;
+    static_assert(alignof(Both) == alignof(Payload));
+    static_assert(sizeof(Both) == sizeof(Payload) + alignof(Payload));
+    auto round_trip = [](int value) constexpr {
+        Both result = Ok<Payload, Payload>(Payload { value });
+        result      = Err<Payload, Payload>(Payload { result.unwrap().value + 1 });
+        if (! result.is_err()) return false;
+        result = Ok<Payload, Payload>(Payload { result.unwrap_err().value + 1 });
+        return result.is_ok() && result.unwrap().value == value + 2;
+    };
+    static_assert(round_trip(3));
+    EXPECT_TRUE(round_trip(7));
+}
+
+TEST(Result, DefaultConstructsImmovableValue) {
+    struct Immovable {
+        int value { 42 };
+        constexpr Immovable()       = default;
+        Immovable(const Immovable&) = delete;
+        Immovable(Immovable&&)      = delete;
+    };
+    using Initial = Result<Immovable, int>;
+    static_assert(noexcept(Initial {}));
+    static_assert(mtp::triv_drop<Initial>);
+    constexpr Initial initial {};
+    static_assert(initial.is_ok());
+    EXPECT_EQ((*initial).value, 42);
+}
+
+TEST(Result, SameReferencePayload) {
+    int                value  = 1;
+    int                error  = 2;
+    Result<int&, int&> result = Ok<int&, int&>(value);
+    result.unwrap()           = 3;
+    result                    = Err<int&, int&>(error);
+    result.unwrap_err()       = 4;
+    EXPECT_EQ(value, 3);
+    EXPECT_EQ(error, 4);
+}
+
 TEST(Result, BasicOperations) {
     Result<int, float> x = Ok(3);
     EXPECT_TRUE(x.is_ok());
