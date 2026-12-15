@@ -9,6 +9,45 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#if defined(__wasm32__) && __is_target_os(unknown)
+namespace
+{
+using Finalizer = void (*)(void*);
+struct Registration {
+    Finalizer     destroy;
+    void*         object;
+    void*         dso;
+    Registration* next;
+};
+Registration* registrations {};
+} // namespace
+
+extern "C" int __cxa_atexit(Finalizer destroy, void* object, void* dso) noexcept {
+    [[unsafe]] {
+        auto* entry = static_cast<Registration*>(malloc(sizeof(Registration)));
+        if (! entry) return -1;
+        *entry = { destroy, object, dso, registrations };
+        registrations = entry;
+    }
+    return 0;
+}
+
+// A reactor may finalize a DSO explicitly. A destructor can register further callbacks.
+extern "C" void __cxa_finalize(void* dso) {
+    [[unsafe]] {
+        for (;;) {
+            auto** link = &registrations;
+            while (*link && dso && (*link)->dso != dso) link = &(*link)->next;
+            if (! *link) return;
+            const auto entry = **link;
+            free(*link);
+            *link = entry.next;
+            entry.destroy(entry.object);
+        }
+    }
+}
+#endif
+
 // Single-threaded Wasm uses inline byte guards and has no thread-exit callbacks.
 #if ! defined(__wasm__)
 namespace

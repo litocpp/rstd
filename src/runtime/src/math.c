@@ -41,6 +41,22 @@ double round(double value) {
     return base + __builtin_copysign(1.0, value);
 }
 
+double fmod(double x, double y) {
+    if (!__builtin_isfinite(x) || __builtin_isnan(y) || y == 0.0) return __builtin_nan("");
+    double remainder = __builtin_fabs(x);
+    const double divisor = __builtin_fabs(y);
+    if (remainder < divisor) return x;
+    // Scale by powers of two so each subtraction is exact, including for subnormals.
+    double step = divisor;
+    while (step <= remainder - step) step *= 2.0;
+    for (;;) {
+        if (remainder >= step) remainder -= step;
+        if (step == divisor || remainder == 0.0) break;
+        step *= 0.5;
+    }
+    return __builtin_copysign(remainder, x);
+}
+
 double fmax(double a, double b) {
     if (__builtin_isnan(a)) return b;
     if (__builtin_isnan(b)) return a;
