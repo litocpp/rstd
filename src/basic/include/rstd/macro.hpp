@@ -41,6 +41,10 @@
 #define RSTD_OS_UNKNOWN 1
 #endif
 
+#if RSTD_ARCH_WASM32 && RSTD_OS_UNKNOWN && !defined(__wasm_atomics__)
+#define RSTD_WASM_SINGLE_THREAD 1
+#endif
+
 #if defined(_MSC_VER)
 #define RSTD_ATTR_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
 #else

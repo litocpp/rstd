@@ -35,6 +35,18 @@ RSTD_LDEXP(ldexp, double, uint64_t, 52, 1023)
 
 #undef RSTD_LDEXP
 
+double round(double value) {
+    const double base = __builtin_trunc(value);
+    if (__builtin_fabs(value - base) < 0.5) return base;
+    return base + __builtin_copysign(1.0, value);
+}
+
+double fmax(double a, double b) {
+    if (__builtin_isnan(a)) return b;
+    if (__builtin_isnan(b)) return a;
+    return __builtin_wasm_max_f64(a, b);
+}
+
 #endif
 
 #if defined(_WIN32)

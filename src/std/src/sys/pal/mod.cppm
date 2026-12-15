@@ -22,10 +22,16 @@ export namespace rstd::sys::pal::unknown
 struct Instant {
     rstd::time::Duration value {};
 
-    static auto now() noexcept -> Instant { rstd::panic { "monotonic time is unsupported" }; }
-    auto        elapsed() const noexcept -> rstd::time::Duration {
+#if RSTD_WASM_SINGLE_THREAD
+    inline static auto (*clock)() noexcept -> rstd::time::Duration {};
+#endif
+    static auto now() noexcept -> Instant {
+#if RSTD_WASM_SINGLE_THREAD
+        if (clock) return { clock() };
+#endif
         rstd::panic { "monotonic time is unsupported" };
     }
+    auto elapsed() const noexcept -> rstd::time::Duration { return now().duration_since(*this); }
     auto duration_since(Instant other) const noexcept -> rstd::time::Duration {
         if (value < other.value) return rstd::time::Duration {};
         return value - other.value;

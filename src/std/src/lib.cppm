@@ -15,7 +15,13 @@ export import :path;
 export import :panicking;
 export import :fs;
 export import :fs.walk;
-#if ! RSTD_OS_UNKNOWN
+#if RSTD_WASM_SINGLE_THREAD
+export import :sync;
+export import :alloc.shared_pool;
+export import :alloc.shared_tracking;
+export import :alloc.budget;
+export import rstd.thread.thread;
+#elif ! RSTD_OS_UNKNOWN
 export import :sync;
 export import :thread;
 export import :async;

@@ -15,6 +15,12 @@ namespace rstd::time
 /// A span of time, with nanosecond precision.
 export using rstd::time::Duration;
 
+#if RSTD_WASM_SINGLE_THREAD
+export inline void set_monotonic_clock(Duration (*clock)() noexcept) {
+    sys::pal::Instant::clock = clock;
+}
+#endif
+
 /// A measurement of a monotonically nondecreasing clock.
 export struct Instant {
     sys::pal::Instant inner;

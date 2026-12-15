@@ -150,6 +150,9 @@ struct PoolThreadCaches {
 };
 
 auto pool_caches_for_allocation() noexcept -> PoolThreadCaches* {
+#if RSTD_WASM_SINGLE_THREAD
+    return nullptr;
+#else
     if (pool_cache_unavailable) return nullptr;
     if (! pool_thread_caches) {
         pool_cache_unavailable = true;
@@ -158,6 +161,7 @@ auto pool_caches_for_allocation() noexcept -> PoolThreadCaches* {
         pool_cache_unavailable = false;
     }
     return pool_thread_caches;
+#endif
 }
 
 export class SharedPoolAllocator {

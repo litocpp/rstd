@@ -1,4 +1,16 @@
+module;
+#include <rstd/macro.hpp>
 module rstd.thread.thread;
+
+#if RSTD_WASM_SINGLE_THREAD
+namespace rstd::thread
+{
+auto current_id() -> ThreadId {
+    static const auto id = ThreadId::make();
+    return id;
+}
+}
+#else
 import rstd.sys.thread;
 
 using namespace rstd::literals;
@@ -83,3 +95,4 @@ void ThreadInit::init() const {
     }
 }
 } // namespace rstd::thread
+#endif

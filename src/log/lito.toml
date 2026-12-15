@@ -14,8 +14,11 @@ sources = [
   "record.cppm",
   "logger.cppm",
   "macros.cppm",
-  "env_logger.cppm",
 ]
+when = [{ condition = 'target.triple != "wasm32-unknown-unknown"', source-groups = ["environment"] }]
+
+[source-groups.environment]
+sources = ["env_logger.cppm"]
 
 [dependencies]
 rstd-core = { workspace = true, pub = true }

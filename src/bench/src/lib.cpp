@@ -1,5 +1,6 @@
 module rstd.bench;
 
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using namespace rstd::bench;
@@ -378,3 +379,4 @@ auto TextReporter::report(const RunResult& result) -> Result<empty, String> {
         return Err(rstd::format("cannot write benchmark report: {}", written.unwrap_err()));
     return Ok(empty {});
 }
+#endif
