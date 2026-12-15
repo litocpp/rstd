@@ -358,7 +358,7 @@ auto rc_allocate_embedded_value_with(AllocatorType allocator, Args&&... args) ->
 
 template<typename T, bool DropConcrete = false, typename AllocatorType, typename F>
 auto rc_try_allocate_embedded_value_with(AllocatorType allocator, F initialize)
-    -> Result<RcAllocation<T>, rstd::alloc::AllocError> {
+    -> Result<RcHeader*, rstd::alloc::AllocError> {
     static_assert(__is_nothrow_constructible(AllocatorType, AllocatorType&&),
                   "allocator moves must not throw");
     using Header = RcEmbeddedTraitAllocatorHeader<T, AllocatorType, DropConcrete>;
@@ -374,15 +374,13 @@ auto rc_try_allocate_embedded_value_with(AllocatorType allocator, F initialize)
         }
     } guard { header };
     initialize(static_cast<T*>(header->value));
-    using Storage = typename mut_ptr<T>::storage_type;
-    auto pointer  = mut_ptr<T>::from_raw_parts(static_cast<Storage*>(header->value));
-    guard.header  = nullptr;
-    return Ok(RcAllocation<T> { .header = header, .pointer = pointer });
+    guard.header = nullptr;
+    return Ok(static_cast<RcHeader*>(header));
 }
 
 template<typename T, typename AllocatorType, typename... Args>
 auto rc_try_allocate_embedded_value_in(AllocatorType allocator, Args&&... args)
-    -> Result<RcAllocation<T>, rstd::alloc::AllocError> {
+    -> Result<RcHeader*, rstd::alloc::AllocError> {
     return rc_try_allocate_embedded_value_with<T>(rstd::move(allocator), [&](T* pointer) {
         rstd::construct_at(pointer, rstd::forward<Args>(args)...);
     });
@@ -662,8 +660,7 @@ public:
                 [[unsafe]] { ::alloc::clone_value_into(source, pointer); }
             });
         if (result.is_err()) return Err(rstd::alloc::AllocError {});
-        auto allocation = result.unwrap_unchecked();
-        return Ok(Rc(rc_data<T>(allocation.header, allocation.pointer)));
+        return Ok(Rc(RcData<T> { .header = result.unwrap_unchecked() }));
     }
 
     /// Clones a borrowed slice with its control block and elements in one allocation.
@@ -809,8 +806,7 @@ auto try_make_rc_in(AllocatorType allocator, Args&&... args)
     auto result =
         rc_try_allocate_embedded_value_in<T>(rstd::move(allocator), rstd::forward<Args>(args)...);
     if (result.is_err()) return Err(rstd::alloc::AllocError {});
-    auto allocation = result.unwrap_unchecked();
-    return Ok(RcMakeHelper::make<T>(rc_data<T>(allocation.header, allocation.pointer)));
+    return Ok(RcMakeHelper::make<T>({ .header = result.unwrap_unchecked() }));
 }
 
 export template<typename T, typename AllocatorType, typename U>
@@ -822,9 +818,9 @@ Impled<mtp::rm_cvf<U>> auto try_make_rc_in(AllocatorType allocator, U&& value)
     auto result =
         rc_try_allocate_embedded_value_in<Concrete>(rstd::move(allocator), rstd::forward<U>(value));
     if (result.is_err()) return Err(rstd::alloc::AllocError {});
-    auto allocation = result.unwrap_unchecked();
-    return Ok(RcMakeHelper::make<T>(
-        rc_data<T>(allocation.header, T::from_ptr(allocation.pointer.as_raw_ptr()))));
+    auto* header  = result.unwrap_unchecked();
+    auto  pointer = T::from_ptr(rc_pointer<Concrete>({ .header = header }).as_raw_ptr());
+    return Ok(RcMakeHelper::make<T>(rc_data<T>(header, pointer)));
 }
 
 /// Constructs a concrete object and gives Rc ownership through its public base.
@@ -839,11 +835,9 @@ auto try_make_rc_as_in(AllocatorType allocator, Args&&... args)
             rstd::construct_at(pointer, rstd::forward<Args>(args)...);
         });
     if (result.is_err()) return Err(rstd::alloc::AllocError {});
-    auto  allocation         = result.unwrap_unchecked();
-    auto* base               = static_cast<Base*>(allocation.pointer.as_raw_ptr());
-    allocation.header->value = base;
-    return Ok(RcMakeHelper::make<Base>(
-        rc_data<Base>(allocation.header, mut_ptr<Base>::from_raw_parts(base))));
+    auto* header  = result.unwrap_unchecked();
+    header->value = static_cast<Base*>(static_cast<Concrete*>(header->value));
+    return Ok(RcMakeHelper::make<Base>({ .header = header }));
 }
 
 export template<typename Base, typename Concrete, typename AllocatorType, typename... Args>
