@@ -24,23 +24,93 @@ template<rstd::size_t I>
 inline constexpr in_place_index_t<I> in_place_index {};
 
 template<rstd::size_t Base, typename... Ts>
-union union_pack;
+union union_pack {
+    // Limit both the access depth and the number of payload types repeated at each level.
+    static constexpr rstd::size_t half = sizeof...(Ts) / 2;
 
-template<rstd::size_t Base>
-union union_pack<Base> {
+    template<rstd::size_t Offset, rstd::size_t... Is>
+    static auto group(mtp::index_sequence<Is...>)
+        -> union_pack<Base + Offset, mtp::pack_element_t<Offset + Is, Ts...>...>;
+
+    using lower_type = decltype(group<0>(mtp::make_index_sequence<half> {}));
+    using upper_type = decltype(group<half>(mtp::make_index_sequence<sizeof...(Ts) - half> {}));
+
+    lower_type lower;
+    upper_type upper;
+
     constexpr union_pack() noexcept {}
-    constexpr union_pack(union_pack const&) noexcept                    = default;
-    constexpr union_pack(union_pack&&) noexcept                         = default;
-    constexpr auto operator=(union_pack const&) noexcept -> union_pack& = default;
-    constexpr auto operator=(union_pack&&) noexcept -> union_pack&      = default;
-    constexpr ~union_pack() noexcept                                    = default;
+
+    template<rstd::size_t I, typename... Args>
+        requires(I < Base + half)
+    explicit constexpr union_pack(in_place_index_t<I>, Args&&... args) noexcept(
+        mtp::noex_init_v<mtp::pack_element_t<I - Base, Ts...>, Args...>)
+        : lower(in_place_index<I>, rstd::forward<Args>(args)...) {}
+
+    template<rstd::size_t I, typename... Args>
+        requires(I >= Base + half)
+    explicit constexpr union_pack(in_place_index_t<I>, Args&&... args) noexcept(
+        mtp::noex_init_v<mtp::pack_element_t<I - Base, Ts...>, Args...>)
+        : upper(in_place_index<I>, rstd::forward<Args>(args)...) {}
+
+    constexpr union_pack(union_pack const&)                    = default;
+    constexpr union_pack(union_pack&&)                         = default;
+    constexpr auto operator=(union_pack const&) -> union_pack& = default;
+    constexpr auto operator=(union_pack&&) -> union_pack&      = default;
+
+    constexpr ~union_pack() noexcept
+        requires(mtp::triv_drop<Ts> && ...)
+    = default;
+
+    constexpr ~union_pack() noexcept
+        requires(! (mtp::triv_drop<Ts> && ...))
+    {}
+
+    template<rstd::size_t I, typename... Args>
+    constexpr void construct(Args&&... args) noexcept(
+        mtp::noex_init_v<mtp::pack_element_t<I - Base, Ts...>, Args...>) {
+        if constexpr (I < Base + half) {
+            rstd::construct_at(
+                rstd::addressof(lower), in_place_index<I>, rstd::forward<Args>(args)...);
+        } else {
+            rstd::construct_at(
+                rstd::addressof(upper), in_place_index<I>, rstd::forward<Args>(args)...);
+        }
+    }
+
+    template<rstd::size_t I>
+    constexpr void destroy() noexcept {
+        if constexpr (I < Base + half) {
+            lower.template destroy<I>();
+            rstd::destroy_at(rstd::addressof(lower));
+        } else {
+            upper.template destroy<I>();
+            rstd::destroy_at(rstd::addressof(upper));
+        }
+    }
+
+    template<rstd::size_t I>
+    [[nodiscard, gnu::always_inline]]
+    constexpr decltype(auto) get() & noexcept {
+        if constexpr (I < Base + half)
+            return lower.template get<I>();
+        else
+            return upper.template get<I>();
+    }
+
+    template<rstd::size_t I>
+    [[nodiscard, gnu::always_inline]]
+    constexpr decltype(auto) get() const& noexcept {
+        if constexpr (I < Base + half)
+            return lower.template get<I>();
+        else
+            return upper.template get<I>();
+    }
 };
 
 template<rstd::size_t Base, typename T, typename... Rest>
+    requires(sizeof...(Rest) <= 1)
 union union_pack<Base, T, Rest...> {
-    static constexpr bool direct_tail = Base == 0 && sizeof...(Rest) == 1;
-    using tail_type                   = mtp::
-        cond<direct_tail, mtp::pack_element_t<0, Rest..., void>, union_pack<Base + 1, Rest...>>;
+    using tail_type = mtp::pack_element_t<0, Rest..., unsigned char>;
 
     T         head;
     tail_type tail;
@@ -49,37 +119,22 @@ union union_pack<Base, T, Rest...> {
 
     constexpr union_pack() noexcept {}
 
-    template<rstd::size_t I, typename... Args>
-        requires(I == Base) && mtp::init<T, Args...>
-    explicit constexpr union_pack(in_place_index_t<I>,
+    template<typename... Args>
+        requires mtp::init<T, Args...>
+    explicit constexpr union_pack(in_place_index_t<Base>,
                                   Args&&... args) noexcept(mtp::noex_init_v<T, Args...>)
         : head(rstd::forward<Args>(args)...) {}
 
     template<typename... Args>
-        requires direct_tail && mtp::init<tail_type, Args...>
+        requires(sizeof...(Rest) == 1) && mtp::init<tail_type, Args...>
     explicit constexpr union_pack(in_place_index_t<Base + 1>,
                                   Args&&... args) noexcept(mtp::noex_init_v<tail_type, Args...>)
         : tail(rstd::forward<Args>(args)...) {}
 
-    template<rstd::size_t I, typename... Args>
-        requires(! direct_tail && I > Base) &&
-                mtp::init<mtp::pack_element_t<I - Base, T, Rest...>, Args...>
-    explicit constexpr union_pack(in_place_index_t<I>, Args&&... args) noexcept(
-        mtp::noex_init_v<mtp::pack_element_t<I - Base, T, Rest...>, Args...>)
-        : tail(in_place_index<I>, rstd::forward<Args>(args)...) {}
-
-    constexpr union_pack(union_pack const&)
-        requires(mtp::triv_copy<T> && (mtp::triv_copy<Rest> && ...))
-    = default;
-    constexpr union_pack(union_pack&&)
-        requires(mtp::triv_move<T> && (mtp::triv_move<Rest> && ...))
-    = default;
-    constexpr auto operator=(union_pack const&) -> union_pack&
-        requires(mtp::triv_assign_copy<T> && (mtp::triv_assign_copy<Rest> && ...))
-    = default;
-    constexpr auto operator=(union_pack&&) -> union_pack&
-        requires(mtp::triv_assign_move<T> && (mtp::triv_assign_move<Rest> && ...))
-    = default;
+    constexpr union_pack(union_pack const&)                    = default;
+    constexpr union_pack(union_pack&&)                         = default;
+    constexpr auto operator=(union_pack const&) -> union_pack& = default;
+    constexpr auto operator=(union_pack&&) -> union_pack&      = default;
 
     constexpr ~union_pack() noexcept
         requires(mtp::triv_drop<T> && (mtp::triv_drop<Rest> && ...))
@@ -92,24 +147,18 @@ union union_pack<Base, T, Rest...> {
     template<rstd::size_t I, typename... Args>
     constexpr void construct(Args&&... args) noexcept(
         mtp::noex_init_v<mtp::pack_element_t<I - Base, T, Rest...>, Args...>) {
-        if constexpr (I == Base) {
+        if constexpr (I == Base)
             rstd::construct_at(rstd::addressof(head), rstd::forward<Args>(args)...);
-        } else if constexpr (direct_tail) {
+        else
             rstd::construct_at(rstd::addressof(tail), rstd::forward<Args>(args)...);
-        } else {
-            rstd::construct_at(rstd::addressof(tail));
-            tail.template construct<I>(rstd::forward<Args>(args)...);
-        }
     }
 
     template<rstd::size_t I>
     constexpr void destroy() noexcept {
-        if constexpr (I == Base) {
+        if constexpr (I == Base)
             rstd::destroy_at(rstd::addressof(head));
-        } else {
-            if constexpr (! direct_tail) tail.template destroy<I>();
+        else
             rstd::destroy_at(rstd::addressof(tail));
-        }
     }
 
     template<rstd::size_t I>
@@ -117,10 +166,8 @@ union union_pack<Base, T, Rest...> {
     constexpr decltype(auto) get() & noexcept {
         if constexpr (I == Base)
             return (head);
-        else if constexpr (direct_tail)
-            return (tail);
         else
-            return tail.template get<I>();
+            return (tail);
     }
 
     template<rstd::size_t I>
@@ -128,32 +175,8 @@ union union_pack<Base, T, Rest...> {
     constexpr decltype(auto) get() const& noexcept {
         if constexpr (I == Base)
             return (head);
-        else if constexpr (direct_tail)
+        else
             return (tail);
-        else
-            return tail.template get<I>();
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr decltype(auto) get() && noexcept {
-        if constexpr (I == Base)
-            return static_cast<T&&>(head);
-        else if constexpr (direct_tail)
-            return static_cast<tail_type&&>(tail);
-        else
-            return static_cast<tail_type&&>(tail).template get<I>();
-    }
-
-    template<rstd::size_t I>
-    [[nodiscard, gnu::always_inline]]
-    constexpr decltype(auto) get() const&& noexcept {
-        if constexpr (I == Base)
-            return static_cast<T const&&>(head);
-        else if constexpr (direct_tail)
-            return static_cast<tail_type const&&>(tail);
-        else
-            return static_cast<tail_type const&&>(tail).template get<I>();
     }
 };
 
@@ -194,7 +217,7 @@ class storage {
     constexpr void move_impl(storage&& other) noexcept((mtp::noex_move_v<Ts> && ...)) {
         if constexpr (I < count) {
             if (other.index_ == static_cast<index_type>(I)) {
-                construct(in_place_index<I>, rstd::move(other.data_).template get<I>());
+                construct(in_place_index<I>, rstd::move(other.data_.template get<I>()));
             } else {
                 move_impl<I + 1>(rstd::move(other));
             }
@@ -222,7 +245,7 @@ class storage {
                                                                ...)) {
         if constexpr (I < count) {
             if (index_ == static_cast<index_type>(I)) {
-                data_.template get<I>() = rstd::move(other.data_).template get<I>();
+                data_.template get<I>() = rstd::move(other.data_.template get<I>());
             } else {
                 move_assign_impl<I + 1>(rstd::move(other));
             }
@@ -398,13 +421,13 @@ public:
     template<rstd::size_t I>
     [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(in_place_index_t<I>) && noexcept {
-        return rstd::move(data_).template get<I>();
+        return rstd::move(data_.template get<I>());
     }
 
     template<rstd::size_t I>
     [[nodiscard, gnu::always_inline]]
     constexpr decltype(auto) get(in_place_index_t<I>) const&& noexcept {
-        return static_cast<union_pack<0, Ts...> const&&>(data_).template get<I>();
+        return rstd::move(data_.template get<I>());
     }
 };
 

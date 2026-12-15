@@ -421,6 +421,97 @@ TEST(Choice, SwitchesAlignedSecondPayloadAtCompileTime) {
     EXPECT_TRUE(switch_tags());
 }
 
+TEST(Choice, SwitchesSparseTagsAcrossLargeGroups) {
+    using Wide = decltype([]<std::size_t... I>(std::index_sequence<I...>) {
+        using Cases = rstd::Choice<rstd::choice_case<10 + 3 * static_cast<int>(I), int>...>;
+        return Cases::template with<10>(0);
+    }(std::make_index_sequence<86> {}));
+    static_assert(std::is_trivially_copyable_v<Wide>);
+    static_assert(std::same_as<decltype(std::declval<Wide const&&>().as<265>()), int const&&>);
+    static_assert(std::same_as<decltype(std::declval<Wide&&>().as<136>()), int&&>);
+    constexpr auto exercise = [] {
+        auto value = Wide::with<265>(5);
+        if (value.index() != 85 || value.as<265>() != 5) return false;
+        value.set<136>(6);
+        auto copy = value;
+        if (copy.index() != 42 || copy.as<136>() != 6) return false;
+        value.set<139>(7);
+        if (value.index() != 43 || value.which() != 139 || value.as<139>() != 7) return false;
+        value.set<10>(8);
+        return value.index() == 0 && value.as<10>() == 8 && copy.is<136>();
+    };
+    static_assert(exercise());
+    EXPECT_TRUE(exercise());
+}
+
+TEST(Choice, CopiesMovesAndAssignsAcrossUnevenGroups) {
+    using Cases = rstd::Choice<rstd::choice_case<9, TrackedPayload>,
+                               rstd::choice_case<4, void>,
+                               rstd::choice_case<11, int>,
+                               rstd::choice_case<-5, TrackedPayload>,
+                               rstd::choice_case<22, void>,
+                               rstd::choice_case<13, int>,
+                               rstd::choice_case<15, TrackedPayload>>;
+    EXPECT_EQ(TrackedPayload::live, 0);
+    {
+        auto first = Cases::with<9>(1);
+        auto last  = Cases::with<15>(2);
+        auto copy  = last;
+        first      = copy;
+        EXPECT_EQ(first.as<15>().value, 2);
+        copy.set<-5>(3);
+        auto moved = std::move(copy);
+        last       = std::move(moved);
+        EXPECT_EQ(last.as<-5>().value, 3);
+        first                = last;
+        first.as<-5>().value = 4;
+        last                 = std::move(first);
+        EXPECT_EQ(std::as_const(last).as<-5>().value, 4);
+        last.set<4>();
+        EXPECT_TRUE(last.is<4>());
+        EXPECT_EQ(TrackedPayload::live, 3);
+    }
+    EXPECT_EQ(TrackedPayload::live, 0);
+}
+
+#if defined(__cpp_exceptions)
+TEST(Choice, ReusesStorageAfterFailedGroupedConstruction) {
+    struct alignas(64) Payload {
+        int& drops;
+        explicit Payload(int& drops, bool fail): drops(drops) {
+            if (fail) throw 17;
+        }
+        Payload(const Payload&) = delete;
+        Payload(Payload&&)      = delete;
+        ~Payload() { ++drops; }
+    };
+    using Cases = rstd::Choice<rstd::choice_case<1, Payload>,
+                               rstd::choice_case<2, void>,
+                               rstd::choice_case<3, int>,
+                               rstd::choice_case<4, int>,
+                               rstd::choice_case<5, Payload>>;
+    static_assert(alignof(Cases) == alignof(Payload));
+    static_assert(sizeof(Cases) == sizeof(Payload) + alignof(Payload));
+    static_assert(! std::is_move_constructible_v<Cases>);
+    int drops = 0;
+    {
+        auto value  = Cases::with<1>(drops, false);
+        bool caught = false;
+        try {
+            value.set<5>(drops, true);
+        } catch (int error) {
+            caught = error == 17;
+        }
+        EXPECT_TRUE(caught);
+        EXPECT_EQ(drops, 1);
+        value.set<5>(drops, false);
+        EXPECT_TRUE(value.is<5>());
+        EXPECT_EQ(drops, 1);
+    }
+    EXPECT_EQ(drops, 2);
+}
+#endif
+
 TEST(Choice, ReplacesTrivialPayloadsAcrossTags) {
     enum class Tag
     {
