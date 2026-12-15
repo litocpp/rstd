@@ -1,3 +1,13 @@
+<release version="0.1.21" date="2026-12-15">
+  <description>
+    <ul>
+      <li>Flatten storage for two-case Choice types and use a balanced tree of unions for larger ones.</li>
+      <li>Access stored values directly by index in Result and Option.</li>
+      <li>Construct allocation results directly in Box, Rc, and Arc.</li>
+      <li>Stop division as soon as the remainder reaches zero during decimal floating-point parsing.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.20" date="2026-12-15">
   <description>
     <ul>
