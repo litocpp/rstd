@@ -45,6 +45,33 @@ static_assert(Impled<InClassOnlyClone, clone::Clone>);
 
 } // namespace
 
+static_assert(Impled<Result<int, int>, cmp::Eq, cmp::Ord>);
+static_assert(! Impled<Result<int, f64>, cmp::Eq>);
+static_assert(! Impled<Result<f64, int>, cmp::Ord>);
+static_assert(cmp::compare(Ok<int, int>(99), Err<int, int>(-1)) < 0);
+static_assert(Ok<int, int>(1) == Ok<long, long>(1L));
+static_assert(Err<int, int>(1) == Err<long, long>(1L));
+static_assert(Err<int, int>(1) < Err<long, long>(2L));
+static_assert(Ok<int, int>(1) == Ok(1));
+static_assert(Ok(1) == Ok<int, int>(1));
+static_assert(Err<int, int>(1) == Err(1));
+static_assert(Err(1) == Err<int, int>(1));
+
+TEST(Result, Comparisons) {
+    struct Throwing {
+        bool operator==(const Throwing&) const { return true; }
+    };
+    using MayThrow = Result<Throwing, int>;
+    static_assert(! Impled<MayThrow, cmp::PartialEq<MayThrow>>);
+    static_assert(! noexcept(mtp::declval<const MayThrow&>() == mtp::declval<const MayThrow&>()));
+    EXPECT_TRUE(MayThrow {} == MayThrow {});
+
+    auto nan = Err<f64, int>(f64(f64::NAN_));
+    EXPECT_FALSE(nan == nan);
+    EXPECT_TRUE((nan <=> nan) == partial_ordering::unordered);
+    EXPECT_TRUE((Ok<int, f64>(99) < nan));
+}
+
 TEST(Result, SameAlignedPayload) {
     struct alignas(64) Payload {
         int value;

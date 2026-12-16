@@ -67,6 +67,11 @@ auto string_literal(std::string_view spelling, bool escapes = false)
 
 enum class Trait
 {
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
     Clone,
     Debug,
     Display,
@@ -87,6 +92,11 @@ enum class Target
 
 auto owner(Trait trait) -> std::string_view {
     switch (trait) {
+    case Trait::PartialEq: return "rstd::PartialEq";
+    case Trait::Eq: return "rstd::Eq";
+    case Trait::PartialOrd: return "rstd::PartialOrd";
+    case Trait::Ord: return "rstd::Ord";
+    case Trait::Hash: return "rstd::Hash";
     case Trait::Clone: return "rstd::Clone";
     case Trait::Debug: return "rstd::Debug";
     case Trait::Display: return "rstd::Display";
@@ -96,6 +106,81 @@ auto owner(Trait trait) -> std::string_view {
     case Trait::TryFrom: return "rstd::TryFrom";
     }
     std::unreachable();
+}
+
+inline constexpr Trait comparisons[] { Trait::PartialEq,
+                                       Trait::Eq,
+                                       Trait::PartialOrd,
+                                       Trait::Ord,
+                                       Trait::Hash };
+
+auto comparison(Trait trait) -> bool {
+    return std::ranges::contains(comparisons, trait);
+}
+
+auto comparison(std::string_view name) -> bool {
+    return std::ranges::contains(comparisons, name, owner);
+}
+
+auto matches_helper(Trait trait, std::string_view name) -> bool {
+    return owner(trait) == name || (comparison(trait) && comparison(name));
+}
+
+auto comparison_trait(Trait trait, std::string_view type) -> std::string {
+    switch (trait) {
+    case Trait::PartialEq: return std::format("::rstd::cmp::PartialEq<{}>", type);
+    case Trait::Eq: return "::rstd::cmp::Eq";
+    case Trait::PartialOrd: return std::format("::rstd::cmp::PartialOrd<{}>", type);
+    case Trait::Ord: return "::rstd::cmp::Ord";
+    case Trait::Hash: return "::rstd::hash::Hash";
+    default: std::unreachable();
+    }
+}
+
+auto comparison_output(Trait            trait,
+                       std::string_view type,
+                       std::string_view definition,
+                       std::string_view parameters,
+                       bool             operators) -> std::string {
+    const auto trait_type = comparison_trait(trait, type);
+    auto       result     = std::format("{}constexpr auto rstd_comparison_definition({}*,{}*)"
+                                        "{{using rstd_definition={};",
+                                        parameters,
+                                        type,
+                                        trait_type,
+                                        definition);
+    if (parameters.empty()) {
+        result += std::format("static_assert(rstd_definition::supported(),"
+                              "\"{} requires every selected field to support the trait\");",
+                              owner(trait));
+    }
+    result += "return rstd_definition{};}";
+    if (! operators) return result;
+    const auto constrained =
+        parameters.empty()
+            ? std::string {}
+            : std::format("{}requires ::rstd::Impled<{},{}> ", parameters, type, trait_type);
+    if (trait == Trait::PartialEq)
+        result += std::format(
+            "{0}constexpr bool operator==(const {1}& rstd_left,const {1}& rstd_right) noexcept"
+            "{{return ::rstd::as<::rstd::cmp::PartialEq<{1}>>(rstd_left).eq(rstd_right);}}",
+            constrained,
+            type);
+    if (trait == Trait::PartialOrd) {
+        // Resolve Ord only after all derives on this declaration are visible.
+        if (parameters.empty())
+            result += std::format("template<class rstd_cmp_self={0}> requires "
+                                  "::rstd::mtp::same_as<rstd_cmp_self,{0}> ",
+                                  type);
+        else
+            result += constrained;
+        result += std::format(
+            "constexpr auto operator<=>(const {0}& rstd_left,const {0}& rstd_right) noexcept"
+            "{{return ::rstd::cmp::compare_three_way<{1}>(rstd_left,rstd_right);}}",
+            type,
+            parameters.empty() ? "rstd_cmp_self" : type);
+    }
+    return result;
 }
 
 auto target_name(Target target) -> std::string_view {
@@ -111,6 +196,13 @@ auto target_name(Target target) -> std::string_view {
 
 auto allowed(Trait trait, Target target, std::string_view option) -> bool {
     switch (trait) {
+    case Trait::PartialEq:
+    case Trait::Eq:
+    case Trait::PartialOrd:
+    case Trait::Ord:
+    case Trait::Hash:
+        return (target == Target::Record && option == "variants") ||
+               (target == Target::Field && option == "skip");
     case Trait::Clone: return target == Target::Record && option == "variants";
     case Trait::Debug:
         return ((target == Target::Record || target == Target::Enum || target == Target::Field ||
@@ -250,7 +342,7 @@ auto options(pmacro::Context&                       context,
              Target                                 target) -> Checked<Options> {
     std::vector<HelperTokens> inputs;
     for (const auto& helper : helpers) {
-        if (helper.owner != owner(trait)) continue;
+        if (! matches_helper(trait, helper.owner)) continue;
         if (! helper.arguments)
             return std::unexpected(Error {
                 helper.source, std::string(owner(trait)) + ": helper arguments are unavailable" });
@@ -377,6 +469,11 @@ auto record_description(pmacro::Context&           context,
         return fail(declaration.source, "unions are not supported");
     if (record.dependent) return fail(declaration.source, "dependent records are not supported");
     if (record.has_bases) return fail(declaration.source, "records with bases are not supported");
+    if (comparison(trait) && config.variants)
+        return Description { std::format("::rstd::derive::ComparisonVariants<{},{}>",
+                                         qualified,
+                                         comparison_trait(trait, qualified)),
+                             {} };
     if (trait == Trait::Clone && config.variants)
         return Description { "::rstd::derive::CloneVariants<" + qualified + '>', {} };
     if (config.variants) {
@@ -445,7 +542,11 @@ auto record_description(pmacro::Context&           context,
         if (! description) return fail(declaration.source, description.error());
         return *description;
     }
-    if (trait == Trait::Clone) {
+    if (comparison(trait)) {
+        result.definition = std::format("::rstd::derive::ComparisonRecord<{},{}",
+                                        qualified,
+                                        comparison_trait(trait, qualified));
+    } else if (trait == Trait::Clone) {
         result.definition =
             std::format("::rstd::derive::CloneRecord<{0},[](auto&&... fields)->{0}{{return "
                         "{0}{{::rstd::forward<decltype(fields)>(fields)...}};}}",
@@ -508,6 +609,13 @@ auto enum_description(pmacro::Context&           context,
             Error { declaration.source,
                     std::string(owner(trait)) + ": dependent enums are not supported" });
     Description result;
+    if (comparison(trait)) {
+        for (const auto& item : enumeration.enumerators) {
+            auto settings = options(context, item.helpers, trait, Target::Enumerator);
+            if (! settings) return std::unexpected(settings.error());
+        }
+        return Description { "::rstd::derive::ComparisonEnum<" + qualified + '>', {} };
+    }
     if (trait == Trait::Clone)
         return Description { "::rstd::derive::CloneEnum<" + qualified + '>', {} };
     const auto values = trait == Trait::EnumIter || trait == Trait::TryFrom;
@@ -592,6 +700,13 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context, Trait trait) ->
                                                  *config,
                                                  qualified);
     if (! description) return failure(context, input.item_span, description.error());
+    std::string source;
+    if (declaration.after_item_export == pmacro::AfterItemExport::Required) source += "export ";
+    if (comparison(trait)) {
+        source += "extern \"C++\" { ";
+        source += comparison_output(trait, qualified, description->definition, {}, record);
+        return context.parse(source + " }");
+    }
     const auto function = [&] {
         switch (trait) {
         case Trait::Clone: return "rstd_clone_definition";
@@ -601,11 +716,9 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context, Trait trait) ->
         case Trait::FromStr: return "rstd_from_str_definition";
         case Trait::EnumIter: return "rstd_enum_iter_definition";
         case Trait::TryFrom: return "rstd_enum_try_from_definition";
+        default: std::unreachable();
         }
-        std::unreachable();
     }();
-    std::string source;
-    if (declaration.after_item_export == pmacro::AfterItemExport::Required) source += "export ";
     // Clone definitions must share the enclosing module with their friend declarations.
     if (trait != Trait::Clone) source += "extern \"C++\" { ";
     source += std::format("constexpr auto {}({}*) {{{}return {}{{}}; }}",

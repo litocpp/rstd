@@ -415,6 +415,20 @@ TEST(ArcUnique, ConcurrentWeakUpgradeKeepsAnOwner) {
     EXPECT_TRUE(a.get_mut().is_some());
 }
 
+static_assert(rstd::Impled<Arc<int>, rstd::cmp::Eq>);
+static_assert(! rstd::Impled<Arc<rstd::f64>, rstd::cmp::Eq>);
+
+TEST(ArcPtrEq, ValueEqualityPreservesNaNAndEmptyOwners) {
+    auto nan    = Arc<rstd::f64>::make(rstd::f64::NAN_);
+    auto shared = nan.clone();
+    EXPECT_TRUE(Arc<rstd::f64>::ptr_eq(nan, shared));
+    EXPECT_TRUE(nan != shared);
+    nan.reset();
+    EXPECT_TRUE(nan != shared);
+    shared.reset();
+    EXPECT_TRUE(nan == shared);
+}
+
 TEST(ArcPtrEq, ClonesShareAllocation) {
     auto a = Arc<int>::make(5);
     auto b = a.clone();
@@ -423,8 +437,9 @@ TEST(ArcPtrEq, ClonesShareAllocation) {
     EXPECT_TRUE(Arc<int>::ptr_eq(a, b));
     EXPECT_FALSE(Arc<int>::ptr_eq(a, c));
 
-    // EXPECT_EQ(a.as_ptr().as_ptr(), b.as_ptr().as_ptr());
-    // EXPECT_NE(a.as_ptr().as_ptr(), c.as_ptr().as_ptr());
+    EXPECT_TRUE(a == b);
+    EXPECT_TRUE(a == c);
+    EXPECT_TRUE(a != Arc<int>::make(6));
 }
 
 TEST(WeakBasic, EmptyWeakIsExpired) {

@@ -9,6 +9,7 @@ sources = [
   "enum.cpp",
   "record.cpp",
   "clone.cpp",
+  "comparison.cpp",
   "payload.cpp",
   "errors.cpp",
   "error_fixture.cppm",
@@ -27,6 +28,18 @@ rstd-test = { path = "../../src/test" }
 rstd-macro = { path = "../../src/macro" }
 
 [compile-test]
+
+[[compile-test.cases]]
+name = "Derive.ComparisonEqRejectsFloat"
+source = "compile/eq_float.cpp"
+outcome = "failure"
+diagnostic-contains = ["every selected field to support the trait"]
+
+[[compile-test.cases]]
+name = "Derive.ComparisonSkipRequiresField"
+source = "compile/cmp_options.cpp"
+outcome = "failure"
+diagnostic-contains = ["unknown or invalid option 'skip' on record types"]
 
 [[compile-test.cases]]
 name = "Derive.ErrorInvalidOptions"

@@ -46,7 +46,10 @@ using rstd::Fn;
 using rstd::FnMut;
 using rstd::FnOnce;
 
+using rstd::cmp::Eq;
+using rstd::cmp::Ord;
 using rstd::cmp::PartialEq;
+using rstd::cmp::PartialOrd;
 using rstd::convert::AsMut;
 using rstd::convert::AsRef;
 using rstd::convert::From;

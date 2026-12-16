@@ -310,10 +310,12 @@ TEST(DeriveDebug, BTreeMapFormatsEveryFieldInKeyOrderWithoutConsumingValues) {
               "{\n    \"key\": Leaf {\n        message: \"nested\",\n    },\n}"_str);
     rstd::size_t remaining = 10;
     auto         limited   = [](void* state, const rstd::uint8_t*, rstd::size_t length) -> bool {
-        auto& budget = *static_cast<rstd::size_t*>(state);
-        if (length > budget) return false;
-        budget -= length;
-        return true;
+        [[unsafe]] {
+            auto& budget = *static_cast<rstd::size_t*>(state);
+            if (length > budget) return false;
+            budget -= length;
+            return true;
+        }
     };
     rstd::fmt::Formatter formatter(&remaining, limited);
     EXPECT_FALSE(rstd::as<rstd::fmt::Debug>(settings.values).fmt(formatter));

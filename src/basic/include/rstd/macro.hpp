@@ -36,12 +36,12 @@
 #define RSTD_OS_UNIX 1
 #endif
 
-#if !defined(RSTD_OS_WINDOWS) && !defined(RSTD_OS_LINUX) && !defined(RSTD_OS_MACOS) && \
-    !defined(RSTD_OS_WASI) && !defined(RSTD_OS_EMSCRIPTEN) && !defined(RSTD_OS_UNIX)
+#if ! defined(RSTD_OS_WINDOWS) && ! defined(RSTD_OS_LINUX) && ! defined(RSTD_OS_MACOS) && \
+    ! defined(RSTD_OS_WASI) && ! defined(RSTD_OS_EMSCRIPTEN) && ! defined(RSTD_OS_UNIX)
 #define RSTD_OS_UNKNOWN 1
 #endif
 
-#if RSTD_ARCH_WASM32 && RSTD_OS_UNKNOWN && !defined(__wasm_atomics__)
+#if RSTD_ARCH_WASM32 && RSTD_OS_UNKNOWN && ! defined(__wasm_atomics__)
 #define RSTD_WASM_SINGLE_THREAD 1
 #endif
 
@@ -51,11 +51,19 @@
 #define RSTD_ATTR_NO_UNIQUE_ADDRESS [[no_unique_address]]
 #endif
 
-#define RSTD_DETAIL_PARTIAL_EQ_OPERATORS()                                  \
-    template<typename _USE_TRAIT_T>                                         \
-        requires rstd::Impled<Self, rstd::cmp::PartialEq<_USE_TRAIT_T>>     \
-    friend bool operator==(const Self& a, const _USE_TRAIT_T& b) noexcept { \
-        return as<rstd::cmp::PartialEq<_USE_TRAIT_T>>(a).eq(b);             \
+// Opt in separately so USE_TRAIT does not suppress implicit equality for a defaulted <=>.
+#define RSTD_PARTIAL_EQ()                                                        \
+    template<typename RstdRhs>                                                   \
+        requires ::rstd::Impled<Self, ::rstd::cmp::PartialEq<RstdRhs>>           \
+    friend constexpr bool operator==(const Self& a, const RstdRhs& b) noexcept { \
+        return ::rstd::as<::rstd::cmp::PartialEq<RstdRhs>>(a).eq(b);             \
+    }
+
+#define RSTD_PARTIAL_ORD()                                                        \
+    template<typename RstdRhs>                                                    \
+        requires ::rstd::Impled<Self, ::rstd::cmp::PartialOrd<RstdRhs>>           \
+    friend constexpr auto operator<=>(const Self& a, const RstdRhs& b) noexcept { \
+        return ::rstd::cmp::compare_three_way(a, b);                              \
     }
 
 #define RSTD_DETAIL_DEREF_OPERATORS()                                              \
@@ -80,11 +88,10 @@
         return rstd::ops::deref_arrow(static_cast<_USE_TRAIT_SELF&>(*this));       \
     }
 
-#define USE_TRAIT(Class)               \
-    using Self = Class;                \
-    template<typename, typename>       \
-    friend struct rstd::Impl;          \
-    RSTD_DETAIL_PARTIAL_EQ_OPERATORS() \
+#define USE_TRAIT(Class)         \
+    using Self = Class;          \
+    template<typename, typename> \
+    friend struct rstd::Impl;    \
     RSTD_DETAIL_DEREF_OPERATORS()
 
 #define RSTD_STR(a, ...)   #a
@@ -110,28 +117,28 @@
 
 #include <rstd/for_each.hpp>
 
-#define RSTD_DETAIL_TRY_BODY_1(EXPR, RETURN)                                    \
-    __extension__({                                                             \
-        auto&& rstd_try_result_ = (EXPR);                                       \
-        static_assert(::rstd::try_::TrySource<decltype(rstd_try_result_)>,      \
+#define RSTD_DETAIL_TRY_BODY_1(EXPR, RETURN)                                                      \
+    __extension__({                                                                               \
+        auto&& rstd_try_result_ = (EXPR);                                                         \
+        static_assert(::rstd::try_::TrySource<decltype(rstd_try_result_)>,                        \
                       "rstd_try requires rstd::Result, rstd::Option, or rstd::ops::ControlFlow"); \
-        if (! ::rstd::try_::is_success(rstd_try_result_)) {                     \
-            RETURN ::rstd::try_::take_residual(::rstd::move(rstd_try_result_)); \
-        }                                                                       \
-        ::rstd::try_::take_output(::rstd::move(rstd_try_result_));              \
+        if (! ::rstd::try_::is_success(rstd_try_result_)) {                                       \
+            RETURN ::rstd::try_::take_residual(::rstd::move(rstd_try_result_));                   \
+        }                                                                                         \
+        ::rstd::try_::take_output(::rstd::move(rstd_try_result_));                                \
     })
 
-#define RSTD_DETAIL_TRY_BODY_2(EXPR, FALLBACK, RETURN)                                          \
-    __extension__({                                                                             \
-        auto&& rstd_try_result_ = (EXPR);                                                       \
-        static_assert(::rstd::try_::TrySource<decltype(rstd_try_result_)>,                      \
+#define RSTD_DETAIL_TRY_BODY_2(EXPR, FALLBACK, RETURN)                                            \
+    __extension__({                                                                               \
+        auto&& rstd_try_result_ = (EXPR);                                                         \
+        static_assert(::rstd::try_::TrySource<decltype(rstd_try_result_)>,                        \
                       "rstd_try requires rstd::Result, rstd::Option, or rstd::ops::ControlFlow"); \
-        if (! ::rstd::try_::is_success(rstd_try_result_)) {                                     \
-            auto&& _e = ::rstd::try_::take_failure(::rstd::move(rstd_try_result_));             \
-            RETURN ::rstd::try_::into_residual(                                                 \
-                ::rstd::try_::resolve_fallback((FALLBACK), ::rstd::forward<decltype(_e)>(_e))); \
-        }                                                                                       \
-        ::rstd::try_::take_output(::rstd::move(rstd_try_result_));                              \
+        if (! ::rstd::try_::is_success(rstd_try_result_)) {                                       \
+            auto&& _e = ::rstd::try_::take_failure(::rstd::move(rstd_try_result_));               \
+            RETURN ::rstd::try_::into_residual(                                                   \
+                ::rstd::try_::resolve_fallback((FALLBACK), ::rstd::forward<decltype(_e)>(_e)));   \
+        }                                                                                         \
+        ::rstd::try_::take_output(::rstd::move(rstd_try_result_));                                \
     })
 
 #define RSTD_DETAIL_TRY_1(EXPR) ::rstd::try_::finish(RSTD_DETAIL_TRY_BODY_1(EXPR, return))
@@ -152,12 +159,14 @@
 #define debug_assert_eq(...) ((void)0)
 #else
 #define debug_assert(EXP, ...) \
-    if (! (EXP)) [[unlikely]] rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
+    if (! (EXP)) [[unlikely]]  \
+    rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
 #define debug_assert_eq(A, B) debug_assert((A) == (B))
 #endif
 
 #define rstd_assert(EXP, ...) \
-    if (! (EXP)) [[unlikely]] rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
+    if (! (EXP)) [[unlikely]] \
+    rstd::panic(#EXP RSTD_STR(__VA_ARGS__) RSTD_REST_ARGS(__VA_ARGS__))
 #define rstd_assert_eq(A, B) rstd_assert((A) == (B))
 
 #define rstd_error(...)                                                                \

@@ -21,6 +21,7 @@ target_sources(
          src/range_ring.cppm
          src/range_arena.cppm
          src/page_allocator.cppm
+         src/shared_cmp.cppm
          src/rc.cppm
          src/string.cppm
          src/small_string.cppm

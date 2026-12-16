@@ -582,7 +582,10 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result : public result
     friend struct ::result_base<T, E>;
     template<typename, typename>
     friend struct rstd::Impl;
+    template<typename, typename>
+    friend class Result;
 
+    using Self          = Result;
     using traits        = result_traits<Result<T, E>>;
     using union_value_t = typename traits::union_value_t;
     using union_error_t = typename traits::union_error_t;
@@ -796,18 +799,22 @@ public:
         }
     }
 
-    template<typename U, typename E2>
-        requires(! mtp::is_void<U>) && requires(const T& t, const U& u, const E& e, const E2& e2) {
-            { t == u } -> mtp::convertible_to<bool>;
-            { e == e2 } -> mtp::convertible_to<bool>;
-        }
-    friend constexpr bool operator==(const Result& x, const Result<U, E2>& y) noexcept(
-        noexcept(bool(x.template _get<0>() == y.template _get<0>())) &&
-        noexcept(bool(x.template _get<1>() == y.template _get<1>()))) {
-        if (x.is_ok())
-            return y.is_ok() && bool(x.template _get<0>() == y.template _get<0>());
-        else
-            return ! y.is_ok() && bool(x.template _get<1>() == y.template _get<1>());
+    template<typename U, typename F>
+        requires(! mtp::is_void<U>) && cmp::EqualityComparable<T, U> &&
+                cmp::EqualityComparable<E, F>
+    friend constexpr auto operator==(const Result& left, const Result<U, F>& right) noexcept(
+        noexcept(cmp::eq(mtp::declval<const T&>(), mtp::declval<const U&>())) &&
+        noexcept(cmp::eq(mtp::declval<const E&>(), mtp::declval<const F&>()))) -> bool {
+        if (left.is_ok()) return right.is_ok() && cmp::eq(*left, *right);
+        return right.is_err() && left.equal_error(right);
+    }
+
+    RSTD_PARTIAL_ORD()
+
+private:
+    template<typename U, typename F>
+    constexpr auto equal_error(const Result<U, F>& other) const -> bool {
+        return cmp::eq(this->template _get<1>(), other.template _get<1>());
     }
 };
 
@@ -833,6 +840,43 @@ constexpr auto Err(TErr&& val) -> Result<T, TErr> {
     return { rstd::forward<TErr>(val), err_tag {} };
 }
 } // namespace rstd::result
+
+namespace rstd
+{
+
+template<typename T, typename E, typename U, typename F>
+    requires cmp::NothrowEqualityComparable<T, U> && cmp::NothrowEqualityComparable<E, F>
+struct Impl<cmp::PartialEq<Result<U, F>>, Result<T, E>>
+    : cmp::PartialEqFromOperator<Result<T, E>, Result<U, F>> {};
+
+template<typename T, typename E>
+    requires Impled<T, cmp::Eq> && Impled<E, cmp::Eq>
+struct Impl<cmp::Eq, Result<T, E>> {};
+
+template<typename T, typename E, typename U, typename F>
+    requires cmp::NothrowPartiallyOrdered<T, U> && cmp::NothrowPartiallyOrdered<E, F>
+struct Impl<cmp::PartialOrd<Result<U, F>>, Result<T, E>>
+    : DefaultInImpl<cmp::PartialOrd<Result<U, F>>, Result<T, E>> {
+    constexpr auto partial_cmp(const Result<U, F>& other) const noexcept -> partial_ordering {
+        auto& self = this->self();
+        if (self.is_ok() != other.is_ok()) return self.is_err() <=> other.is_err();
+        if (self.is_ok()) return cmp::partial_cmp(*self, *other);
+        return cmp::partial_cmp(self.template _get<1>(), other.template _get<1>());
+    }
+};
+
+template<typename T, typename E>
+    requires Impled<T, cmp::Ord> && Impled<E, cmp::Ord>
+struct Impl<cmp::Ord, Result<T, E>> : ImplBase<Result<T, E>> {
+    constexpr auto cmp(const Result<T, E>& other) const noexcept -> strong_ordering {
+        auto& self = this->self();
+        if (self.is_ok() != other.is_ok()) return self.is_err() <=> other.is_err();
+        if (self.is_ok()) return cmp::compare(*self, *other);
+        return cmp::compare(self.template _get<1>(), other.template _get<1>());
+    }
+};
+
+} // namespace rstd
 
 template<typename T, typename E>
 struct option_adapter_l1<rstd::result::Result<T, E>> {

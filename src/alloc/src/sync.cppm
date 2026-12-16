@@ -3,6 +3,7 @@ module;
 export module rstd.alloc:sync;
 export import rstd.core;
 export import :alloc;
+export import :shared_cmp;
 
 using rstd::alloc::AllocError;
 using rstd::alloc::Allocator;
@@ -469,6 +470,7 @@ class [[safety::owner]] Arc : public DefaultInClass<Arc<T>, Clone> {
 
 public:
     USE_TRAIT(Arc)
+    RSTD_PARTIAL_EQ()
 
     using element_type = T;
 
@@ -926,6 +928,15 @@ struct Impl<error::Error, ::alloc::sync::Arc<T>>
         return as<error::Error>(value).source();
     }
 };
+
+template<typename T>
+    requires SharedValueComparable<T>
+struct Impl<cmp::PartialEq<::alloc::sync::Arc<T>>, ::alloc::sync::Arc<T>>
+    : SharedOwnerPartialEq<::alloc::sync::Arc<T>, T> {};
+
+template<typename T>
+    requires Impled<SharedValue<T>, cmp::Eq>
+struct Impl<cmp::Eq, ::alloc::sync::Arc<T>> {};
 
 template<typename T>
 struct Impl<ops::Deref, ::alloc::sync::Arc<T>> : ImplBase<::alloc::sync::Arc<T>> {

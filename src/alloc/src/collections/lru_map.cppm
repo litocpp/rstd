@@ -44,7 +44,7 @@ class [[safety::owner]] LruMap {
     usize                      free_ { none_ };
 
     auto find_slot(const K& key) const -> Option<usize>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         const auto hash  = rstd::hash::hash_one(hasher_, key);
         auto       found = index_.find(hash, [&](usize slot) {
@@ -125,7 +125,7 @@ public:
     auto is_empty() const noexcept -> bool { return index_.is_empty(); }
 
     auto peek(const K& key) const [[clang::lifetimebound]] -> Option<rstd::ref<V>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto slot = find_slot(key);
         if (slot.is_none()) return None();
@@ -134,7 +134,7 @@ public:
 
     /// Borrows a value mutably without changing its position in the access order.
     auto peek_mut(const K& key) [[clang::lifetimebound]] -> Option<rstd::mut_ref<V>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto slot = find_slot(key);
         if (slot.is_none()) return None();
@@ -142,7 +142,7 @@ public:
     }
 
     auto get(const K& key) [[clang::lifetimebound]] -> Option<rstd::ref<V>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto slot = find_slot(key);
         if (slot.is_none()) return None();
@@ -151,7 +151,7 @@ public:
     }
 
     auto touch(const K& key) -> bool
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto slot = find_slot(key);
         if (slot.is_none()) return false;
@@ -160,7 +160,7 @@ public:
     }
 
     auto insert(K key, V value) -> Option<V>
-        requires rstd::hash::HashableBy<K, S> && rstd::alloc::CloneableAllocator<A>
+        requires HashKeyFor<K, S, Eq> && rstd::alloc::CloneableAllocator<A>
     {
         static_assert(rstd::mtp::noex_move_v<A>, "LruMap requires a nothrow movable allocator");
         const auto hash    = rstd::hash::hash_one(hasher_, key);
@@ -209,7 +209,7 @@ public:
     }
 
     auto remove(const K& key) -> Option<V>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto slot = find_slot(key);
         if (slot.is_none()) return None();

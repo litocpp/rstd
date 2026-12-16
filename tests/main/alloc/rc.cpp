@@ -142,6 +142,57 @@ TEST(RcCloneFromRef, CopiesUtf8IntoOneAllocation) {
     EXPECT_EQ(tracker.snapshot().live_bytes, u64());
 }
 
+struct RcCompareProbe {
+    int* calls;
+    int  value;
+
+    friend bool operator==(const RcCompareProbe& left, const RcCompareProbe& right) noexcept {
+        ++*left.calls;
+        return left.value == right.value;
+    }
+};
+
+template<>
+struct rstd::Impl<rstd::cmp::PartialEq<RcCompareProbe>, RcCompareProbe>
+    : rstd::cmp::PartialEqFromOperator<RcCompareProbe> {};
+
+template<>
+struct rstd::Impl<rstd::cmp::Eq, RcCompareProbe> {};
+
+static_assert(! Impled<Rc<ArrayTestStruct>, cmp::PartialEq<Rc<ArrayTestStruct>>>);
+static_assert(Impled<Rc<RcCompareProbe>, cmp::Eq>);
+static_assert(Impled<Rc<f64>, cmp::PartialEq<Rc<f64>>>);
+static_assert(! Impled<Rc<f64>, cmp::Eq>);
+
+TEST(Rc, ValueEqualityShortcutsOnlyReflexiveContents) {
+    int  calls  = 0;
+    auto left   = make_rc<RcCompareProbe>(RcCompareProbe { &calls, 7 });
+    auto shared = left.clone();
+    auto other  = make_rc<RcCompareProbe>(RcCompareProbe { &calls, 7 });
+    EXPECT_TRUE(left == shared);
+    EXPECT_EQ(calls, 0);
+    EXPECT_TRUE(left == other);
+    EXPECT_EQ(calls, 1);
+
+    auto nan  = make_rc<f64>(f64::NAN_);
+    auto copy = nan.clone();
+    EXPECT_TRUE(nan != copy);
+    nan.reset();
+    EXPECT_TRUE(nan != copy);
+    copy.reset();
+    EXPECT_TRUE(nan == copy);
+}
+
+TEST(Rc, ComparesWholeSlices) {
+    using namespace rstd::literals;
+    using Bytes    = Rc<const u8[]>;
+    auto left      = Bytes::clone_from_ref_in(::alloc::Global {}, "ab"_str.as_bytes());
+    auto same      = Bytes::clone_from_ref_in(::alloc::Global {}, "ab"_str.as_bytes());
+    auto different = Bytes::clone_from_ref_in(::alloc::Global {}, "ac"_str.as_bytes());
+    EXPECT_TRUE(left == same);
+    EXPECT_TRUE(left != different);
+}
+
 TEST(Rc, BasicConstruction) {
     Rc<int> empty;
     EXPECT_EQ(empty.get(), nullptr);

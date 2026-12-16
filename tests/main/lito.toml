@@ -10,6 +10,7 @@ sources = [
   "signal/windows.cpp",
   "test_macro.cpp",
   "trait.cpp",
+  "cmp.cpp",
   "func_traits.cpp",
   "any.cpp",
   "error.cpp",

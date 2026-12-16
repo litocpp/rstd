@@ -162,7 +162,7 @@ struct NonNull {
         [[unsafe]] { return NonNull::make_unchecked(pointer.byte_sub(bytes)); }
     }
 
-    friend constexpr bool operator<=>(NonNull a, NonNull b) noexcept {
+    friend constexpr auto operator<=>(NonNull a, NonNull b) noexcept {
         return a.pointer <=> b.pointer;
     }
     friend constexpr bool operator==(NonNull a, NonNull b) noexcept {

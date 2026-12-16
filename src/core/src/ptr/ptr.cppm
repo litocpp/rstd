@@ -754,15 +754,30 @@ public:
         }
     }
 
-    constexpr auto operator==(ref const& other) const
-        noexcept(noexcept(element_at(usize()) == other.element_at(usize()))) -> bool
-        requires requires { element_at(usize()) == other.element_at(usize()); }
-    {
-        if (length != other.length) return false;
+    template<typename U>
+        requires cmp::EqualityComparable<element_type, U>
+    constexpr auto operator==(const ref<U[]>& other) const
+        noexcept(noexcept(cmp::eq(element_at(usize()), other.element_at(usize())))) -> bool {
+        if (length != other.len()) return false;
         for (rstd::size_t index = 0; index < length.to_primitive(); ++index) {
-            if (! (element_at(usize(index)) == other.element_at(usize(index)))) return false;
+            if (! cmp::eq(element_at(usize(index)), other.element_at(usize(index)))) return false;
         }
         return true;
+    }
+
+    template<typename U>
+        requires cmp::PartiallyOrdered<element_type, U>
+    constexpr auto operator<=>(const ref<U[]>& other) const
+        noexcept(noexcept(cmp::compare_three_way(element_at(usize()), other.element_at(usize())))) {
+        auto common = cmp::min(length, other.len());
+        for (rstd::size_t index = 0; index < common.to_primitive(); ++index) {
+            auto result =
+                cmp::compare_three_way(element_at(usize(index)), other.element_at(usize(index)));
+            if (result != 0) return result;
+        }
+        using Ordering =
+            decltype(cmp::compare_three_way(element_at(usize()), other.element_at(usize())));
+        return Ordering(length <=> other.len());
     }
 
     constexpr auto deref() const noexcept -> ref<T> { return *this; }
@@ -1033,6 +1048,23 @@ struct mut_ptr<T> : ptr_base<mut_ptr<T>, T, true> {
 /// \tparam T The element type.
 export template<typename T>
 using slice = ref<T[]>;
+
+template<typename T, typename U>
+    requires cmp::NothrowEqualityComparable<T, U>
+struct Impl<cmp::PartialEq<slice<U>>, slice<T>> : cmp::PartialEqFromOperator<slice<T>, slice<U>> {};
+
+template<typename T>
+    requires Impled<T, cmp::Eq>
+struct Impl<cmp::Eq, slice<T>> {};
+
+template<typename T, typename U>
+    requires cmp::NothrowPartiallyOrdered<T, U>
+struct Impl<cmp::PartialOrd<slice<U>>, slice<T>> : cmp::PartialOrdFromOperator<slice<T>, slice<U>> {
+};
+
+template<typename T>
+    requires Impled<T, cmp::Ord>
+struct Impl<cmp::Ord, slice<T>> : cmp::OrdFromOperator<slice<T>> {};
 
 template<typename T>
 struct Impl<Copy, ptr<T>> {};

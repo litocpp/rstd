@@ -33,6 +33,29 @@ static_assert(sizeof(rstd::array<int, 4>) == sizeof(int) * 4);
 static_assert(rstd::Impled<rstd::array<int, 3>, rstd::clone::Clone>);
 static_assert(rstd::Impled<rstd::array<int, 3>, rstd::iter::IntoIterator>);
 static_assert(rstd::Impled<rstd::array<int, 3>, rstd::cmp::PartialEq<rstd::array<int, 3>>>);
+static_assert(rstd::Impled<rstd::array<int, 3>, rstd::cmp::Eq, rstd::cmp::Ord>);
+static_assert(rstd::Impled<rstd::slice<int>, rstd::cmp::Eq, rstd::cmp::Ord>);
+static_assert(! rstd::Impled<rstd::array<f64, 3>, rstd::cmp::Ord>);
+static_assert(! rstd::cmp::EqualityComparable<rstd::array<CloneOnly, 1>>);
+static_assert(! rstd::cmp::PartiallyOrdered<rstd::slice<CloneOnly>>);
+static_assert([] {
+    auto first = rstd::array<int, 2> { 1, 2 };
+    auto same  = rstd::array<int, 2> { 1, 2 };
+    auto other = rstd::array<long, 2> { 1L, 3L };
+    return first == same && first < other && first.as_slice() < other.as_slice() &&
+           rstd::cmp::compare(first.as_slice(), same.as_slice()) == 0 &&
+           rstd::cmp::compare(rstd::array<int, 0> {}, rstd::array<int, 0> {}) == 0;
+}());
+
+TEST(Array, Comparisons) {
+    auto first = rstd::array<f64, 2> { f64(1), f64(f64::NAN_) };
+    auto other = rstd::array<f64, 2> { f64(2), f64(0) };
+    EXPECT_TRUE(first < other);
+    EXPECT_FALSE(first == first);
+    EXPECT_TRUE((first <=> first) == rstd::partial_ordering::unordered);
+    EXPECT_TRUE((first.as_slice() <=> first.as_slice()) == rstd::partial_ordering::unordered);
+}
+
 static_assert(rstd::Impled<rstd::array<int, 3>, rstd::convert::AsRef<int[]>>);
 static_assert(rstd::Impled<rstd::array<int, 3>, rstd::convert::AsMut<int[]>>);
 static_assert(rstd::Impled<rstd::array<int, 3>, rstd::ops::Deref>);

@@ -70,6 +70,17 @@ struct TrackedHashValue {
     ~TrackedHashValue() { --live; }
 };
 
+template<bool Reflexive>
+struct TraitHashKey {
+    i32 id;
+};
+
+struct ExplicitKeyEqual {
+    auto operator()(TraitHashKey<false> left, TraitHashKey<false> right) const noexcept -> bool {
+        return left.id == right.id;
+    }
+};
+
 struct HashKey {
     i32 id;
     i32 identity;
@@ -90,6 +101,26 @@ struct HashKey {
 namespace rstd
 {
 
+template<bool Reflexive>
+struct Impl<cmp::PartialEq<TraitHashKey<Reflexive>>, TraitHashKey<Reflexive>>
+    : DefaultInImpl<cmp::PartialEq<TraitHashKey<Reflexive>>, TraitHashKey<Reflexive>> {
+    auto eq(const TraitHashKey<Reflexive>& other) const noexcept -> bool {
+        return (Reflexive || other.id != i32()) && this->self().id == other.id;
+    }
+};
+
+template<>
+struct Impl<cmp::Eq, TraitHashKey<true>> {};
+
+template<bool Reflexive>
+struct Impl<hash::Hash, TraitHashKey<Reflexive>> : ImplBase<TraitHashKey<Reflexive>> {
+    template<typename H>
+        requires Impled<H, hash::Hasher>
+    void hash(H& state) const noexcept {
+        hash::write_value(state, this->self().id);
+    }
+};
+
 template<>
 struct Impl<hash::Hash, HashKey> : ImplBase<HashKey> {
     template<typename H>
@@ -107,6 +138,31 @@ struct Impl<hash::BuildHasher, ExplicitBuilder> : ImplBase<ExplicitBuilder> {
 };
 
 } // namespace rstd
+
+template<typename K>
+concept CanInsertHashKey =
+    requires(HashMap<K, i32>& map, K key) { map.insert(rstd::move(key), i32()); };
+
+template<typename K>
+concept CanInsertHashSetKey =
+    requires(rstd::collections::HashSet<K>& set, K key) { set.insert(rstd::move(key)); };
+
+static_assert(CanInsertHashKey<HashKey>);
+static_assert(CanInsertHashKey<TraitHashKey<true>>);
+static_assert(! CanInsertHashKey<TraitHashKey<false>>);
+static_assert(CanInsertHashSetKey<TraitHashKey<true>>);
+static_assert(! CanInsertHashSetKey<TraitHashKey<false>>);
+
+TEST(HashMap, TraitEqualityAndExplicitKeyPolicy) {
+    auto map = HashMap<TraitHashKey<true>, i32>::make();
+    map.insert({ 4_i32 }, 1_i32);
+    EXPECT_EQ(map.insert({ 4_i32 }, 2_i32), Some(1_i32));
+    EXPECT_EQ(**map.get(TraitHashKey<true> { 4_i32 }), 2_i32);
+
+    auto custom = HashMap<TraitHashKey<false>, i32, SeededBuilder, ExplicitKeyEqual>::make();
+    custom.insert({ 0_i32 }, 7_i32);
+    EXPECT_TRUE(custom.contains_key(TraitHashKey<false> { 0_i32 }));
+}
 
 TEST(HashMap, ExtendUsesMapDuplicateSemantics) {
     auto map = HashMap<i32, i32>::make();

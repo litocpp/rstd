@@ -303,18 +303,30 @@ auto operator==(const T& left, const String& right) noexcept -> bool {
 export template<typename L, typename R>
     requires small_string_value<L> && small_string_value<R>
 auto operator<=>(const L& left, const R& right) noexcept {
-    auto lhs = left.as_str();
-    auto rhs = right.as_str();
-    [[unsafe]] {
-        return rstd::lexicographical_compare_three_way(
-            lhs.begin(), lhs.end(), rhs.begin(), rhs.end());
-    }
+    return left.as_str() <=> right.as_str();
 }
 
 } // namespace alloc::string
 
 namespace rstd
 {
+
+template<typename T, typename U>
+    requires ::alloc::string::small_string_value<T> &&
+             (::alloc::string::small_string_value<U> || mtp::any<U, ref<str>, String>)
+struct Impl<cmp::PartialEq<U>, T> : cmp::PartialEqFromOperator<T, U> {};
+
+template<typename T>
+    requires ::alloc::string::small_string_value<T>
+struct Impl<cmp::Eq, T> {};
+
+template<typename T, typename U>
+    requires ::alloc::string::small_string_value<T> && ::alloc::string::small_string_value<U>
+struct Impl<cmp::PartialOrd<U>, T> : cmp::PartialOrdFromOperator<T, U> {};
+
+template<typename T>
+    requires ::alloc::string::small_string_value<T>
+struct Impl<cmp::Ord, T> : cmp::OrdFromOperator<T> {};
 
 template<typename T>
     requires ::alloc::string::small_string_value<T> && requires(ref<str> value) { T::make(value); }

@@ -775,6 +775,20 @@ public:
         [[unsafe]] { return slice<T>::from_raw_parts(m_buf.ptr_at().as_raw_ptr(), m_len); }
     }
 
+    template<typename U, typename B>
+        requires rstd::cmp::EqualityComparable<T, U>
+    constexpr auto operator==(const Vec<U, B>& other) const
+        noexcept(noexcept(as_slice() == other.as_slice())) -> bool {
+        return as_slice() == other.as_slice();
+    }
+
+    template<typename U, typename B>
+        requires rstd::cmp::PartiallyOrdered<T, U>
+    constexpr auto operator<=>(const Vec<U, B>& other) const
+        noexcept(noexcept(as_slice() <=> other.as_slice())) {
+        return as_slice() <=> other.as_slice();
+    }
+
     /// Returns a mutable slice containing the entire vector.
     /// \return A mutable pointer to a slice over all elements.
     [[clang::exclude_from_explicit_instantiation]]
@@ -1754,16 +1768,23 @@ struct Impl<ops::DerefMut, ::alloc::vec::Vec<E, A>> : ImplBase<::alloc::vec::Vec
     }
 };
 
-template<typename U, typename A, mtp::same_as<cmp::PartialEq<::alloc::vec::Vec<U, A>>> T>
-struct Impl<T, ::alloc::vec::Vec<U, A>> : DefaultInImpl<T, ::alloc::vec::Vec<U, A>> {
-    auto eq(const ::alloc::vec::Vec<U, A>& other) const noexcept -> bool {
-        if (this->self().len() != other.len()) return false;
-        for (rstd::size_t index = 0; index < this->self().len().to_primitive(); ++index) {
-            if (! (this->self()[usize(index)] == other[usize(index)])) return false;
-        }
-        return true;
-    }
-};
+template<typename T, typename A, typename U, typename B>
+    requires cmp::NothrowEqualityComparable<T, U>
+struct Impl<cmp::PartialEq<::alloc::vec::Vec<U, B>>, ::alloc::vec::Vec<T, A>>
+    : cmp::PartialEqFromOperator<::alloc::vec::Vec<T, A>, ::alloc::vec::Vec<U, B>> {};
+
+template<typename T, typename A>
+    requires Impled<T, cmp::Eq>
+struct Impl<cmp::Eq, ::alloc::vec::Vec<T, A>> {};
+
+template<typename T, typename A, typename U, typename B>
+    requires cmp::NothrowPartiallyOrdered<T, U>
+struct Impl<cmp::PartialOrd<::alloc::vec::Vec<U, B>>, ::alloc::vec::Vec<T, A>>
+    : cmp::PartialOrdFromOperator<::alloc::vec::Vec<T, A>, ::alloc::vec::Vec<U, B>> {};
+
+template<typename T, typename A>
+    requires Impled<T, cmp::Ord>
+struct Impl<cmp::Ord, ::alloc::vec::Vec<T, A>> : cmp::OrdFromOperator<::alloc::vec::Vec<T, A>> {};
 
 template<typename E, typename A, mtp::same_as<From<::alloc::boxed::Box<E[], A>>> T>
 struct Impl<T, ::alloc::vec::Vec<E, A>> : ImplBase<::alloc::vec::Vec<E, A>> {

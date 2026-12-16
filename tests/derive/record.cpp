@@ -126,10 +126,12 @@ TEST(DeriveDebug, WriterFailurePropagatesInsideNestedFields) {
     const auto   value       = Branch { Leaf { rstd::i32(5), "name"_str }, Empty {} };
     rstd::size_t remaining   = 25;
     auto reject_after_prefix = [](void* state, const rstd::uint8_t*, rstd::size_t size) -> bool {
-        auto& budget = *static_cast<rstd::size_t*>(state);
-        if (size > budget) return false;
-        budget -= size;
-        return true;
+        [[unsafe]] {
+            auto& budget = *static_cast<rstd::size_t*>(state);
+            if (size > budget) return false;
+            budget -= size;
+            return true;
+        }
     };
     rstd::fmt::Formatter formatter(&remaining, reject_after_prefix);
     EXPECT_FALSE(rstd::as<rstd::fmt::Debug>(value).fmt(formatter));

@@ -506,6 +506,16 @@ constexpr auto double_ended_position(I& iterator, Pred& predicate) -> Option<usi
     return None();
 }
 
+template<typename I, typename U>
+concept EqualityComparableItems =
+    (! mtp::is_ref<U>) && into_iterable<U> &&
+    cmp::EqualityComparable<typename I::Item, typename into_iter_t<U>::Item>;
+
+template<typename I, typename U>
+concept PartiallyOrderedItems =
+    (! mtp::is_ref<U>) && into_iterable<U> &&
+    cmp::PartiallyOrdered<typename I::Item, typename into_iter_t<U>::Item>;
+
 } // namespace rstd::iter
 
 namespace rstd
@@ -717,7 +727,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
         auto best = this->self().next();
         if (best.is_none()) return best;
         for (auto x = this->self().next(); x.is_some(); x = this->self().next())
-            if (*x < *best) best = rstd::move(x);
+            if (rstd::cmp::less(*x, *best)) best = rstd::move(x);
         return best;
     }
 
@@ -725,7 +735,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
         auto best = this->self().next();
         if (best.is_none()) return best;
         for (auto x = this->self().next(); x.is_some(); x = this->self().next())
-            if (! (*x < *best)) best = rstd::move(x);
+            if (! rstd::cmp::less(*x, *best)) best = rstd::move(x);
         return best;
     }
 
@@ -855,7 +865,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
         auto bestk = f(*best);
         for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
             auto k = f(*x);
-            if (k < bestk) {
+            if (rstd::cmp::less(k, bestk)) {
                 bestk = rstd::move(k);
                 best  = rstd::move(x);
             }
@@ -870,7 +880,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
         auto bestk = f(*best);
         for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
             auto k = f(*x);
-            if (! (k < bestk)) {
+            if (! rstd::cmp::less(k, bestk)) {
                 bestk = rstd::move(k);
                 best  = rstd::move(x);
             }
@@ -880,11 +890,11 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     // Lexicographic equality against another IntoIterator source.
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::EqualityComparableItems<Self, U>
     constexpr auto eq(U&& source) && -> bool {
         return static_cast<Impl&&>(*this).eq_by(rstd::forward<U>(source),
                                                 [](const auto& a, const auto& b) {
-                                                    return a == b;
+                                                    return rstd::cmp::eq(a, b);
                                                 });
     }
 
@@ -909,7 +919,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::EqualityComparableItems<Self, U>
     constexpr auto ne(U&& other) && -> bool {
         return ! static_cast<Impl&&>(*this).eq(rstd::forward<U>(other));
     }
@@ -918,12 +928,12 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename U, class S = Self>
         requires(! mtp::is_ref<U>) && iter::into_iterable<U> &&
                 requires(const typename S::Item& a, const typename iter::into_iter_t<U>::Item& b) {
-                    { a <=> b } -> mtp::same_as<rstd::strong_ordering>;
+                    { rstd::cmp::compare_three_way(a, b) } -> mtp::same_as<rstd::strong_ordering>;
                 }
     constexpr auto cmp(U&& source) && -> rstd::strong_ordering {
         return static_cast<Impl&&>(*this).cmp_by(
             rstd::forward<U>(source), [](const auto& a, const auto& b) -> rstd::strong_ordering {
-                return a <=> b;
+                return rstd::cmp::compare_three_way(a, b);
             });
     }
 
@@ -945,11 +955,11 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto partial_cmp(U&& source) && -> rstd::partial_ordering {
         return static_cast<Impl&&>(*this).partial_cmp_by(
             rstd::forward<U>(source), [](const auto& a, const auto& b) -> rstd::partial_ordering {
-                return a <=> b;
+                return rstd::cmp::partial_cmp(a, b);
             });
     }
 
@@ -971,22 +981,22 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto lt(U&& other) && -> bool {
         return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) < 0;
     }
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto le(U&& other) && -> bool {
         return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) <= 0;
     }
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto gt(U&& other) && -> bool {
         return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) > 0;
     }
     template<typename U>
-        requires(! mtp::is_ref<U>) && iter::into_iterable<U>
+        requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto ge(U&& other) && -> bool {
         return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) >= 0;
     }
@@ -1100,7 +1110,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     constexpr auto is_sorted() && -> bool {
         return static_cast<Impl&&>(*this).is_sorted_by([](const auto& a, const auto& b) {
-            return a <= b;
+            return rstd::cmp::less_equal(a, b);
         });
     }
 
@@ -1123,7 +1133,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
         auto prev = key(*first);
         for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
             auto k = key(*x);
-            if (k < prev) return false;
+            if (! rstd::cmp::less_equal(prev, k)) return false;
             prev = rstd::move(k);
         }
         return true;

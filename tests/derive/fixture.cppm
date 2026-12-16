@@ -6,6 +6,16 @@ import rstd.alloc;
 namespace derive_fixture
 {
 
+export struct [[pmacro::derive("rstd::PartialEq",
+                               "rstd::Eq",
+                               "rstd::PartialOrd",
+                               "rstd::Ord",
+                               "rstd::Hash")]] ExportedKey {
+    rstd::i32 id;
+    [[pmacro::helper("rstd::PartialEq", skip)]]
+    rstd::f64 cache;
+};
+
 export class [[pmacro::derive("rstd::Clone", "rstd::Debug", "rstd::Display", "rstd::FromStr")]]
 [[pmacro::helper("rstd::Display", transparent)]] [[pmacro::helper("rstd::FromStr", transparent)]]
 ExportedNumber {

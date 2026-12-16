@@ -3,6 +3,7 @@ module;
 #include <rstd/macro.hpp>
 export module rstd.core:str.str;
 import :num.types;
+import :cmp;
 import :intrinsics;
 import :convert.base;
 export import :slice;
@@ -301,6 +302,23 @@ constexpr bool operator==(ref<str> a, ref<str> b) noexcept {
     }
     return true;
 }
+
+export constexpr auto operator<=>(ref<str> a, ref<str> b) noexcept -> strong_ordering {
+    const auto common = cmp::min(a.len(), b.len());
+    for (usize i {}; i < common; ++i) {
+        if (auto order = a[i] <=> b[i]; order != 0) return order;
+    }
+    return a.len() <=> b.len();
+}
+
+template<>
+struct Impl<cmp::PartialEq<ref<str>>, ref<str>> : cmp::PartialEqFromOperator<ref<str>> {};
+template<>
+struct Impl<cmp::Eq, ref<str>> {};
+template<>
+struct Impl<cmp::PartialOrd<ref<str>>, ref<str>> : cmp::PartialOrdFromOperator<ref<str>> {};
+template<>
+struct Impl<cmp::Ord, ref<str>> : cmp::OrdFromOperator<ref<str>> {};
 
 template<>
 struct ptr<str_::Str> : ptr_base<ptr<str_::Str>, byte[], false> {

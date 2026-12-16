@@ -171,6 +171,20 @@ public:
     constexpr auto len() const noexcept -> usize { return usize(N); }
     constexpr auto is_empty() const noexcept -> bool { return N == 0; }
 
+    template<typename U>
+        requires cmp::EqualityComparable<T, U>
+    constexpr auto operator==(const array<U, N>& other) const
+        noexcept(noexcept(as_slice() == other.as_slice())) -> bool {
+        return as_slice() == other.as_slice();
+    }
+
+    template<typename U>
+        requires cmp::PartiallyOrdered<T, U>
+    constexpr auto operator<=>(const array<U, N>& other) const
+        noexcept(noexcept(as_slice() <=> other.as_slice())) {
+        return as_slice() <=> other.as_slice();
+    }
+
     constexpr auto data() noexcept [[clang::lifetimebound]] -> typename mut_ptr<T>::value_type* {
         if constexpr (N == 0) {
             return nullptr;
@@ -494,16 +508,22 @@ struct Impl<iter::IntoIterator, mut_ref<array<T, N>>> : ImplBase<mut_ref<array<T
 };
 
 template<typename T, typename U, rstd::size_t N>
-    requires mtp::equalable<T, U>
+    requires cmp::NothrowEqualityComparable<T, U>
 struct Impl<cmp::PartialEq<array<U, N>>, array<T, N>>
-    : DefaultInImpl<cmp::PartialEq<array<U, N>>, array<T, N>> {
-    auto eq(const array<U, N>& other) const noexcept -> bool {
-        for (rstd::size_t i = 0; i < N; ++i) {
-            if (! (this->self()[usize(i)] == other[usize(i)])) return false;
-        }
-        return true;
-    }
-};
+    : cmp::PartialEqFromOperator<array<T, N>, array<U, N>> {};
+
+template<typename T, rstd::size_t N>
+    requires Impled<T, cmp::Eq>
+struct Impl<cmp::Eq, array<T, N>> {};
+
+template<typename T, typename U, rstd::size_t N>
+    requires cmp::NothrowPartiallyOrdered<T, U>
+struct Impl<cmp::PartialOrd<array<U, N>>, array<T, N>>
+    : cmp::PartialOrdFromOperator<array<T, N>, array<U, N>> {};
+
+template<typename T, rstd::size_t N>
+    requires Impled<T, cmp::Ord>
+struct Impl<cmp::Ord, array<T, N>> : cmp::OrdFromOperator<array<T, N>> {};
 
 template<typename T, rstd::size_t N>
 struct Impl<convert::AsRef<T[]>, array<T, N>> : ImplBase<array<T, N>> {

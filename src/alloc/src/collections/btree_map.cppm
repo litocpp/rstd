@@ -21,6 +21,30 @@ namespace alloc::collections
 
 struct BTreeMapTestAccess;
 
+template<typename K, typename Q>
+concept NativePartialOrder = requires(const K& left, const Q& right) {
+    { left <=> right } -> rstd::mtp::same_as<rstd::partial_ordering>;
+};
+
+template<typename K, typename Q>
+concept NativeTreeOrder = (! NativePartialOrder<K, Q>) && (! NativePartialOrder<Q, K>) &&
+                          requires(const K& left, const Q& right) {
+                              { left < right } -> rstd::mtp::convertible_to<bool>;
+                              { right < left } -> rstd::mtp::convertible_to<bool>;
+                          };
+
+template<typename K, typename V>
+inline constexpr bool tree_eq_noexcept =
+    rstd::cmp::NothrowEqualityComparable<K> && rstd::cmp::NothrowEqualityComparable<V>;
+
+template<typename K>
+concept TreeKey = rstd::Impled<K, rstd::cmp::Ord> ||
+                  (! rstd::Impled<K, rstd::cmp::PartialOrd<K>> && NativeTreeOrder<K, K>);
+
+template<typename K, typename Q>
+concept TreeQuery = TreeKey<K> && (rstd::mtp::same_as<K, Q> ||
+                                   (NativeTreeOrder<K, Q> && ! NativePartialOrder<Q, Q>));
+
 export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMap;
 export template<typename K, typename V, typename A = ::alloc::Global>
@@ -349,15 +373,28 @@ class [[safety::owner]] BTreeMap {
     A allocator_;
 
     template<typename Q>
-    static bool equivalent(const K& left, const Q& right) {
-        return ! (left < right) && ! (right < left);
+    static auto compare_keys(const K& stored, const Q& key) -> rstd::weak_ordering {
+        if constexpr (rstd::mtp::same_as<K, Q> && rstd::Impled<K, rstd::cmp::Ord>) {
+            return rstd::cmp::compare(stored, key);
+        } else {
+            if (stored < key) return rstd::weak_ordering::less;
+            if (key < stored) return rstd::weak_ordering::greater;
+            return rstd::weak_ordering::equivalent;
+        }
     }
 
+    struct Position {
+        usize index;
+        bool  found;
+    };
+
     template<typename Q>
-    static auto lower_bound(const TreeNode& node, const Q& key) -> usize {
-        usize index {};
-        while (index < node.len && node.key(index) < key) ++index;
-        return index;
+    static auto lower_bound(const TreeNode& node, const Q& key) -> Position {
+        for (usize index {}; index < node.len; ++index) {
+            auto order = compare_keys(node.key(index), key);
+            if (order >= 0) return { index, order == 0 };
+        }
+        return { node.len, false };
     }
 
     auto root_node() noexcept -> TreeNode* { return root.is_some() ? root->get() : nullptr; }
@@ -409,8 +446,8 @@ class [[safety::owner]] BTreeMap {
         -> Result<Option<V>, rstd::alloc::AllocError> {
         TreeNode* node = rstd::addressof(start);
         for (;;) {
-            usize index = lower_bound(*node, key);
-            if (index < node->len && equivalent(node->key(index), key)) {
+            auto [index, found] = lower_bound(*node, key);
+            if (found) {
                 auto stored = node->take_entry(index);
                 V    old    = rstd::move(stored.template get<1>());
                 node->write_entry(index, rstd::move(stored.template get<0>()), rstd::move(value));
@@ -429,14 +466,15 @@ class [[safety::owner]] BTreeMap {
                     rstd::alloc::clone_allocator(allocator_), child->leaf);
                 if (sibling.is_err()) return Err(sibling.unwrap_err());
                 split_child(*node, index, sibling.unwrap_unchecked());
-                if (equivalent(node->key(index), key)) {
+                auto order = compare_keys(node->key(index), key);
+                if (order == 0) {
                     auto stored = node->take_entry(index);
                     V    old    = rstd::move(stored.template get<1>());
                     node->write_entry(
                         index, rstd::move(stored.template get<0>()), rstd::move(value));
                     return Ok(Some(rstd::move(old)));
                 }
-                if (node->key(index) < key) ++index;
+                if (order < 0) ++index;
             }
             node = node->child(index);
         }
@@ -569,8 +607,8 @@ class [[safety::owner]] BTreeMap {
 
     template<typename Q>
     static auto remove_from_node(TreeNode& node, const Q& key) -> Option<Entry> {
-        usize index = lower_bound(node, key);
-        if (index < node.len && equivalent(node.key(index), key)) {
+        auto [index, found] = lower_bound(node, key);
+        if (found) {
             if (node.leaf) return Some(node.remove_entry(index));
             return remove_from_internal(node, index, key);
         }
@@ -646,7 +684,8 @@ public:
     auto is_empty() const noexcept -> bool { return length == usize(); }
 
     auto clone() const -> BTreeMap
-        requires rstd::Impled<K, rstd::clone::Clone> && rstd::Impled<V, rstd::clone::Clone>
+        requires TreeKey<K> && rstd::Impled<K, rstd::clone::Clone> &&
+                 rstd::Impled<V, rstd::clone::Clone>
     {
         auto result = make_in(rstd::alloc::clone_allocator(allocator_));
         auto source = iter();
@@ -658,7 +697,8 @@ public:
     }
 
     void clone_from(const BTreeMap& source)
-        requires rstd::Impled<K, rstd::clone::Clone> && rstd::Impled<V, rstd::clone::Clone>
+        requires TreeKey<K> && rstd::Impled<K, rstd::clone::Clone> &&
+                 rstd::Impled<V, rstd::clone::Clone>
     {
         *this = source.clone();
     }
@@ -668,7 +708,9 @@ public:
         length = usize();
     }
 
-    auto try_insert(K key, V value) -> Result<Option<V>, rstd::alloc::AllocError> {
+    auto try_insert(K key, V value) -> Result<Option<V>, rstd::alloc::AllocError>
+        requires TreeKey<K>
+    {
         if (root.is_none()) {
             auto first =
                 Box<TreeNode, A>::try_make_in(rstd::alloc::clone_allocator(allocator_), true);
@@ -691,7 +733,9 @@ public:
         return insert_non_full(*root_node(), rstd::move(key), rstd::move(value));
     }
 
-    auto insert(K key, V value) -> Option<V> {
+    auto insert(K key, V value) -> Option<V>
+        requires TreeKey<K>
+    {
         auto result = try_insert(rstd::move(key), rstd::move(value));
         if (result.is_err()) rstd::panic { "BTreeMap allocation failed" };
         return result.unwrap_unchecked();
@@ -699,15 +743,12 @@ public:
 
     template<typename Q>
     auto get(const Q& key) const [[clang::lifetimebound]] -> Option<rstd::ref<V>>
-        requires requires(const K& stored, const Q& borrowed) {
-            stored < borrowed;
-            borrowed < stored;
-        }
+        requires TreeQuery<K, Q>
     {
         auto* node = root_node();
         while (node != nullptr) {
-            usize index = lower_bound(*node, key);
-            if (index < node->len && equivalent(node->key(index), key)) {
+            auto [index, found] = lower_bound(*node, key);
+            if (found) {
                 return Some(rstd::ref<V>::from_ref(node->value(index)));
             }
             if (node->leaf) break;
@@ -718,15 +759,12 @@ public:
 
     template<typename Q>
     auto get_mut(const Q& key) [[clang::lifetimebound]] -> Option<rstd::mut_ref<V>>
-        requires requires(const K& stored, const Q& borrowed) {
-            stored < borrowed;
-            borrowed < stored;
-        }
+        requires TreeQuery<K, Q>
     {
         auto* node = root_node();
         while (node != nullptr) {
-            usize index = lower_bound(*node, key);
-            if (index < node->len && equivalent(node->key(index), key)) {
+            auto [index, found] = lower_bound(*node, key);
+            if (found) {
                 return Some(rstd::mut_ref<V>::from_ref(node->value(index)));
             }
             if (node->leaf) break;
@@ -738,15 +776,12 @@ public:
     template<typename Q>
     auto get_key_value(const Q& key) const [[clang::lifetimebound]]
     -> Option<rstd::tuple<rstd::ref<K>, rstd::ref<V>>>
-        requires requires(const K& stored, const Q& borrowed) {
-            stored < borrowed;
-            borrowed < stored;
-        }
+        requires TreeQuery<K, Q>
     {
         auto* node = root_node();
         while (node != nullptr) {
-            usize index = lower_bound(*node, key);
-            if (index < node->len && equivalent(node->key(index), key)) {
+            auto [index, found] = lower_bound(*node, key);
+            if (found) {
                 return Some(rstd::tuple<rstd::ref<K>, rstd::ref<V>>(
                     rstd::ref<K>::from_ref(node->key(index)),
                     rstd::ref<V>::from_ref(node->value(index))));
@@ -759,20 +794,14 @@ public:
 
     template<typename Q>
     auto contains_key(const Q& key) const -> bool
-        requires requires(const K& stored, const Q& borrowed) {
-            stored < borrowed;
-            borrowed < stored;
-        }
+        requires TreeQuery<K, Q>
     {
         return get(key).is_some();
     }
 
     template<typename Q>
     auto remove_entry(const Q& key) -> Option<Entry>
-        requires requires(const K& stored, const Q& borrowed) {
-            stored < borrowed;
-            borrowed < stored;
-        }
+        requires TreeQuery<K, Q>
     {
         if (root.is_none()) return None();
         auto removed = remove_from_node(*root_node(), key);
@@ -783,10 +812,7 @@ public:
 
     template<typename Q>
     auto remove(const Q& key) -> Option<V>
-        requires requires(const K& stored, const Q& borrowed) {
-            stored < borrowed;
-            borrowed < stored;
-        }
+        requires TreeQuery<K, Q>
     {
         auto entry = remove_entry(key);
         if (entry.is_none()) return None();
@@ -845,6 +871,22 @@ public:
         return BTreeMapValuesMut<K, V, A>(iter_mut());
     }
 
+    auto operator==(const BTreeMap& other) const noexcept(tree_eq_noexcept<K, V>) -> bool
+        requires rstd::cmp::EqualityComparable<K> && rstd::cmp::EqualityComparable<V>
+    {
+        if (len() != other.len()) return false;
+        auto left  = iter();
+        auto right = other.iter();
+        for (auto lhs = left.next(), rhs = right.next(); lhs.is_some();
+             lhs = left.next(), rhs = right.next()) {
+            if (! rstd::cmp::eq(*lhs->template get<0>(), *rhs->template get<0>()) ||
+                ! rstd::cmp::eq(*lhs->template get<1>(), *rhs->template get<1>())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     using IntoIter = BTreeMapIntoIter<K, V, A>;
     auto into_iter() && -> IntoIter {
         auto entries =
@@ -874,35 +916,17 @@ struct Impl<fmt::Debug, ::alloc::collections::BTreeMap<K, V, A>>
 };
 
 template<typename K, typename V, typename A>
-    requires requires(const K& left_key,
-                      const K& right_key,
-                      const V& left_value,
-                      const V& right_value) {
-        left_key == right_key;
-        left_value == right_value;
-    }
+    requires ::alloc::collections::tree_eq_noexcept<K, V>
 struct Impl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V, A>>,
             ::alloc::collections::BTreeMap<K, V, A>>
-    : DefaultInImpl<cmp::PartialEq<::alloc::collections::BTreeMap<K, V, A>>,
-                    ::alloc::collections::BTreeMap<K, V, A>> {
-    auto eq(const ::alloc::collections::BTreeMap<K, V, A>& other) const noexcept -> bool {
-        auto& self = this->self();
-        if (self.len() != other.len()) return false;
-
-        auto left  = self.iter();
-        auto right = other.iter();
-        for (auto lhs = left.next(), rhs = right.next(); lhs.is_some();
-             lhs = left.next(), rhs = right.next()) {
-            if (*lhs->template get<0>() != *rhs->template get<0>() ||
-                *lhs->template get<1>() != *rhs->template get<1>()) {
-                return false;
-            }
-        }
-        return true;
-    }
-};
+    : cmp::PartialEqFromOperator<::alloc::collections::BTreeMap<K, V, A>> {};
 
 template<typename K, typename V, typename A>
+    requires Impled<K, cmp::Eq> && Impled<V, cmp::Eq>
+struct Impl<cmp::Eq, ::alloc::collections::BTreeMap<K, V, A>> {};
+
+template<typename K, typename V, typename A>
+    requires ::alloc::collections::TreeKey<K>
 struct Impl<iter::FromIterator<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V, A>>
     : ImplBase<::alloc::collections::BTreeMap<K, V, A>> {
     template<typename It>
@@ -915,6 +939,7 @@ struct Impl<iter::FromIterator<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V
 };
 
 template<typename K, typename V, typename A>
+    requires ::alloc::collections::TreeKey<K>
 struct Impl<iter::Extend<tuple<K, V>>, ::alloc::collections::BTreeMap<K, V, A>>
     : ImplBase<::alloc::collections::BTreeMap<K, V, A>> {
     template<iter::has_next It>

@@ -33,13 +33,32 @@ struct MapEntry {
     }
 };
 
+template<typename T>
+concept DefaultHashKey =
+    rstd::Impled<T, rstd::cmp::Eq> ||
+    (! rstd::Impled<T, rstd::cmp::PartialEq<T>> && rstd::cmp::EqualityComparable<T>);
+
 export template<typename K>
 struct DefaultHashEqual {
     template<typename Left, typename Right>
-    auto operator()(const Left& left, const Right& right) const noexcept -> bool {
-        return left == right;
+        requires DefaultHashKey<Left> && DefaultHashKey<Right> &&
+                 rstd::cmp::EqualityComparable<Left, Right>
+    auto operator()(const Left& left, const Right& right) const
+        noexcept(noexcept(rstd::cmp::eq(left, right))) -> bool {
+        return rstd::cmp::eq(left, right);
     }
 };
+
+template<typename K, typename S, typename Equal>
+concept HashKeyFor =
+    rstd::hash::HashableBy<K, S> && requires(const Equal& equal, const K& left, const K& right) {
+        { equal(left, right) } -> rstd::mtp::convertible_to<bool>;
+    };
+
+template<typename K, typename Q, typename S, typename Equal>
+concept BorrowedHashKeyFor =
+    (! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
+    HashKeyFor<K, S, Equal> && HashKeyFor<ref<Q>, S, Equal>;
 
 export template<typename K,
                 typename V,
@@ -194,13 +213,13 @@ class [[safety::owner]] HashMap {
     Eq                   equal;
 
     auto hash_key(const K& key) const noexcept -> u64
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         return rstd::hash::hash_one(hash_builder, key);
     }
 
     auto find_index(const K& key) const -> Option<ref<Stored>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         u64 hash = hash_key(key);
         return table.find(hash, [&](const Stored& stored) {
@@ -210,10 +229,7 @@ class [[safety::owner]] HashMap {
 
     template<typename Q>
     auto find_borrowed_index(ref<Q> key) const -> Option<ref<Stored>>
-        requires rstd::Impled<K, rstd::borrow::Borrow<Q>> && rstd::hash::HashableBy<ref<Q>, S> &&
-                 requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                     { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                 }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         u64 hash = rstd::hash::hash_one(hash_builder, key);
         return table.find(hash, [&](const Stored& stored) {
@@ -326,8 +342,9 @@ public:
 
     template<typename B>
     auto clone_in(B allocator) const -> HashMap<K, V, S, Eq, B>
-        requires rstd::Impled<K, rstd::clone::Clone> && rstd::Impled<V, rstd::clone::Clone> &&
-                 rstd::Impled<S, rstd::clone::Clone> && rstd::Impled<Eq, rstd::clone::Clone>
+        requires HashKeyFor<K, S, Eq> && rstd::Impled<K, rstd::clone::Clone> &&
+                 rstd::Impled<V, rstd::clone::Clone> && rstd::Impled<S, rstd::clone::Clone> &&
+                 rstd::Impled<Eq, rstd::clone::Clone>
     {
         auto result = HashMap<K, V, S, Eq, B>(table.len(),
                                               rstd::as<rstd::clone::Clone>(hash_builder).clone(),
@@ -369,7 +386,7 @@ public:
     void clear() noexcept { table.clear(); }
 
     auto insert(K key, V value) -> Option<V>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         u64  hash  = hash_key(key);
         auto entry = table.entry(
@@ -396,7 +413,7 @@ public:
     }
 
     auto get(const K& key) const [[clang::lifetimebound]] -> Option<rstd::ref<V>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto found = find_index(key);
         if (found.is_none()) return None();
@@ -405,11 +422,7 @@ public:
 
     template<typename Q>
     auto get(ref<Q> key) const [[clang::lifetimebound]] -> Option<rstd::ref<V>>
-        requires(! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
-                rstd::hash::HashableBy<ref<Q>, S> &&
-                requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                    { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         auto found = find_borrowed_index(key);
         if (found.is_none()) return None();
@@ -417,7 +430,7 @@ public:
     }
 
     auto get_mut(const K& key) [[clang::lifetimebound]] -> Option<rstd::mut_ref<V>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto found = find_index(key);
         if (found.is_none()) return None();
@@ -426,11 +439,7 @@ public:
 
     template<typename Q>
     auto get_mut(ref<Q> key) [[clang::lifetimebound]] -> Option<rstd::mut_ref<V>>
-        requires(! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
-                rstd::hash::HashableBy<ref<Q>, S> &&
-                requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                    { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         auto found = find_borrowed_index(key);
         if (found.is_none()) return None();
@@ -439,7 +448,7 @@ public:
 
     auto get_key_value(const K& key) const [[clang::lifetimebound]]
     -> Option<rstd::tuple<rstd::ref<K>, rstd::ref<V>>>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto found = find_index(key);
         if (found.is_none()) return None();
@@ -451,11 +460,7 @@ public:
     template<typename Q>
     auto get_key_value(ref<Q> key) const [[clang::lifetimebound]]
     -> Option<rstd::tuple<rstd::ref<K>, rstd::ref<V>>>
-        requires(! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
-                rstd::hash::HashableBy<ref<Q>, S> &&
-                requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                    { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         auto found = find_borrowed_index(key);
         if (found.is_none()) return None();
@@ -465,24 +470,20 @@ public:
     }
 
     auto contains_key(const K& key) const -> bool
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         return find_index(key).is_some();
     }
 
     template<typename Q>
     auto contains_key(ref<Q> key) const -> bool
-        requires(! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
-                rstd::hash::HashableBy<ref<Q>, S> &&
-                requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                    { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         return find_borrowed_index(key).is_some();
     }
 
     auto remove_entry(const K& key) -> Option<Entry>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto found = find_index(key);
         if (found.is_none()) return None();
@@ -494,11 +495,7 @@ public:
 
     template<typename Q>
     auto remove_entry(ref<Q> key) -> Option<Entry>
-        requires(! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
-                rstd::hash::HashableBy<ref<Q>, S> &&
-                requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                    { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         auto found = find_borrowed_index(key);
         if (found.is_none()) return None();
@@ -509,7 +506,7 @@ public:
     }
 
     auto remove(const K& key) -> Option<V>
-        requires rstd::hash::HashableBy<K, S>
+        requires HashKeyFor<K, S, Eq>
     {
         auto entry = remove_entry(key);
         return entry.is_some() ? Some(rstd::move(entry->template get<1>())) : None();
@@ -517,11 +514,7 @@ public:
 
     template<typename Q>
     auto remove(ref<Q> key) -> Option<V>
-        requires(! rstd::mtp::same_as<K, ref<Q>>) && rstd::Impled<K, rstd::borrow::Borrow<Q>> &&
-                rstd::hash::HashableBy<ref<Q>, S> &&
-                requires(const Eq& equality, ref<Q> left, ref<Q> right) {
-                    { equality(left, right) } -> rstd::mtp::same_as<bool>;
-                }
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
     {
         auto entry = remove_entry(key);
         return entry.is_some() ? Some(rstd::move(entry->template get<1>())) : None();
@@ -558,7 +551,7 @@ namespace rstd
 {
 
 template<typename K, typename V, typename S, typename Eq>
-    requires hash::HashableBy<K, S> && mtp::init<S> && mtp::init<Eq>
+    requires ::alloc::collections::HashKeyFor<K, S, Eq> && mtp::init<S> && mtp::init<Eq>
 struct Impl<iter::FromIterator<tuple<K, V>>, ::alloc::collections::HashMap<K, V, S, Eq>>
     : ImplBase<::alloc::collections::HashMap<K, V, S, Eq>> {
     template<typename It>
@@ -571,7 +564,7 @@ struct Impl<iter::FromIterator<tuple<K, V>>, ::alloc::collections::HashMap<K, V,
 };
 
 template<typename K, typename V, typename S, typename Eq, typename A>
-    requires hash::HashableBy<K, S> && mtp::init<S> && mtp::init<Eq>
+    requires ::alloc::collections::HashKeyFor<K, S, Eq> && mtp::init<S> && mtp::init<Eq>
 struct Impl<iter::Extend<tuple<K, V>>, ::alloc::collections::HashMap<K, V, S, Eq, A>>
     : ImplBase<::alloc::collections::HashMap<K, V, S, Eq, A>> {
     template<iter::has_next It>

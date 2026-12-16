@@ -432,8 +432,18 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
 
 public:
     USE_TRAIT(Option)
+    RSTD_PARTIAL_ORD()
 
     using value_type = T;
+
+    template<typename U>
+        requires cmp::EqualityComparable<T, U>
+    friend constexpr auto
+    operator==(const Option&    left,
+               const Option<U>& right) noexcept(noexcept(cmp::eq(*left, *right))) -> bool {
+        if (left.is_some()) return right.is_some() && cmp::eq(*left, *right);
+        return right.is_none();
+    }
 
     constexpr Option() noexcept: rstd_enum_storage_(option_in_place<0>) {}
 
@@ -735,16 +745,33 @@ struct option_adapter_l1<Option<T>> {
 namespace rstd
 {
 
-template<typename U, typename A>
-    requires mtp::equalable<U, A>
-struct Impl<cmp::PartialEq<option::Option<U>>, Option<A>>
-    : DefaultInImpl<cmp::PartialEq<option::Option<U>>, Option<A>> {
-    auto eq(const Option<U>& other) const noexcept -> bool {
+template<typename T, typename U>
+    requires cmp::NothrowEqualityComparable<T, U>
+struct Impl<cmp::PartialEq<Option<U>>, Option<T>>
+    : cmp::PartialEqFromOperator<Option<T>, Option<U>> {};
+
+template<typename T>
+    requires Impled<T, cmp::Eq>
+struct Impl<cmp::Eq, Option<T>> {};
+
+template<typename T, typename U>
+    requires cmp::NothrowPartiallyOrdered<T, U>
+struct Impl<cmp::PartialOrd<Option<U>>, Option<T>>
+    : DefaultInImpl<cmp::PartialOrd<Option<U>>, Option<T>> {
+    constexpr auto partial_cmp(const Option<U>& other) const noexcept -> partial_ordering {
         auto& self = this->self();
-        if (self.is_some())
-            return other.is_some() && (*self == *other);
-        else
-            return ! other.is_some();
+        if (self.is_some() && other.is_some()) return cmp::partial_cmp(*self, *other);
+        return self.is_some() <=> other.is_some();
+    }
+};
+
+template<typename T>
+    requires Impled<T, cmp::Ord>
+struct Impl<cmp::Ord, Option<T>> : ImplBase<Option<T>> {
+    constexpr auto cmp(const Option<T>& other) const noexcept -> strong_ordering {
+        auto& self = this->self();
+        if (self.is_some() && other.is_some()) return cmp::compare(*self, *other);
+        return self.is_some() <=> other.is_some();
     }
 };
 

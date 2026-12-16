@@ -3,6 +3,7 @@ module;
 export module rstd.alloc:rc;
 export import rstd.core;
 export import :alloc;
+export import :shared_cmp;
 
 using rstd::alloc::AllocError;
 using rstd::alloc::Allocator;
@@ -597,6 +598,7 @@ class [[safety::owner]] Rc final : public DefaultInClass<Rc<T>, Clone> {
 
 public:
     USE_TRAIT(Rc)
+    RSTD_PARTIAL_EQ()
 
     using Pointee       = RcTarget<T>;
     using value_t       = mtp::rm_ext<Pointee>;
@@ -889,6 +891,15 @@ void swap(Rc<T>& left, Rc<T>& right) noexcept {
 
 namespace rstd
 {
+
+template<typename T>
+    requires SharedValueComparable<RcTarget<T>>
+struct Impl<cmp::PartialEq<::alloc::rc::Rc<T>>, ::alloc::rc::Rc<T>>
+    : SharedOwnerPartialEq<::alloc::rc::Rc<T>, RcTarget<T>> {};
+
+template<typename T>
+    requires Impled<SharedValue<RcTarget<T>>, cmp::Eq>
+struct Impl<cmp::Eq, ::alloc::rc::Rc<T>> {};
 
 template<typename T>
 struct Impl<ops::Deref, ::alloc::rc::Rc<T>> : ImplBase<::alloc::rc::Rc<T>> {

@@ -1,5 +1,6 @@
 export module rstd.core:char_.types;
 import :num.types;
+import :cmp;
 import :unicode;
 import :option;
 import :clone;
@@ -154,6 +155,15 @@ constexpr auto decode_char_utf8(const byte* ptr, usize len) noexcept -> rstd::tu
 
 namespace rstd
 {
+template<>
+struct Impl<cmp::PartialEq<Char>, Char> : cmp::PartialEqFromOperator<Char> {};
+template<>
+struct Impl<cmp::Eq, Char> {};
+template<>
+struct Impl<cmp::PartialOrd<Char>, Char> : cmp::PartialOrdFromOperator<Char> {};
+template<>
+struct Impl<cmp::Ord, Char> : cmp::OrdFromOperator<Char> {};
+
 template<>
 struct Impl<hash::Hash, Char> : ImplBase<Char> {
     template<typename H>

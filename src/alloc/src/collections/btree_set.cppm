@@ -75,32 +75,42 @@ public:
         map = source.map.clone();
     }
 
-    auto insert(K value) -> bool { return map.insert(rstd::move(value), rstd::empty {}).is_none(); }
+    auto insert(K value) -> bool
+        requires TreeKey<K>
+    {
+        return map.insert(rstd::move(value), rstd::empty {}).is_none();
+    }
 
     template<typename Q>
+        requires TreeQuery<K, Q>
     auto get(const Q& value) const [[clang::lifetimebound]] -> Option<rstd::ref<K>> {
         auto entry = map.get_key_value(value);
         return entry.is_some() ? Some(entry->template get<0>()) : None();
     }
 
     template<typename Q>
+        requires TreeQuery<K, Q>
     auto contains(const Q& value) const -> bool {
         return map.contains_key(value);
     }
 
     template<typename Q>
+        requires TreeQuery<K, Q>
     auto remove(const Q& value) -> bool {
         return map.remove(value).is_some();
     }
 
     template<typename Q>
+        requires TreeQuery<K, Q>
     auto take(const Q& value) -> Option<K> {
         auto entry = map.remove_entry(value);
         return entry.is_some() ? Some(rstd::move(entry->template get<0>())) : None();
     }
 
     template<typename F>
-    void retain(F predicate) {
+    void retain(F predicate)
+        requires TreeKey<K>
+    {
         auto source = rstd::move(map).into_iter();
         map         = BTreeMap<K, rstd::empty>::make();
         for (auto item = source.next(); item.is_some(); item = source.next()) {
@@ -141,6 +151,7 @@ namespace rstd
 {
 
 template<typename K>
+    requires ::alloc::collections::TreeKey<K>
 struct Impl<iter::FromIterator<K>, ::alloc::collections::BTreeSet<K>>
     : ImplBase<::alloc::collections::BTreeSet<K>> {
     template<typename It>
@@ -152,6 +163,7 @@ struct Impl<iter::FromIterator<K>, ::alloc::collections::BTreeSet<K>>
 };
 
 template<typename K>
+    requires ::alloc::collections::TreeKey<K>
 struct Impl<iter::Extend<K>, ::alloc::collections::BTreeSet<K>>
     : ImplBase<::alloc::collections::BTreeSet<K>> {
     template<iter::has_next It>

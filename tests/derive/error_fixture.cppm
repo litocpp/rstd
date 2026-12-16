@@ -63,9 +63,9 @@ inline Recursive::Recursive(Cause cause): Recursive(Leaf(RecursiveLeaf { rstd::m
 }
 
 inline auto Recursive::root() const& -> const Recursive& {
-    auto* error = this;
-    while (error->is_WithContext()) error = rstd::addressof(*error->as_WithContext().error);
-    return *error;
+    auto error = rstd::ref<Recursive>::from_ref(*this);
+    while (error->is_WithContext()) error = error->as_WithContext().error.deref();
+    return error.get();
 }
 
 inline auto Recursive::with_context(rstd::ref<rstd::str> context) && -> Recursive {

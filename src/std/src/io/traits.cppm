@@ -346,20 +346,10 @@ auto write_all_at(const W& w, slice<u8> buf, u64 offset) -> Result<empty> {
 
 } // namespace rstd::io
 
-namespace rstd::io
-{
-template<typename Tag>
-inline constexpr bool read_default_tag = false;
-template<typename T>
-inline constexpr bool read_default_tag<default_tag<T>> = true;
-template<typename T>
-inline constexpr bool read_default_tag<in_class_default_tag<T>> = true;
-} // namespace rstd::io
-
 namespace rstd
 {
 template<typename Tag>
-    requires io::read_default_tag<Tag>
+    requires mtp::trait_default_tag<Tag>
 struct Impl<io::Read, Tag> : ImplBase<Tag> {
     auto read(mut_ref<u8[]> bytes) -> io::Result<usize> {
         auto&& reader = as_impl<io::Read>(this->self());

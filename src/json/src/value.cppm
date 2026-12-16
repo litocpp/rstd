@@ -384,6 +384,9 @@ namespace rstd
 {
 
 template<>
+struct Impl<cmp::Eq, json::Value> {};
+
+template<>
 struct Impl<cmp::PartialEq<json::Value>, json::Value>
     : DefaultInImpl<cmp::PartialEq<json::Value>, json::Value> {
     auto eq(const json::Value& other) const noexcept -> bool {

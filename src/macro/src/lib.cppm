@@ -12,6 +12,31 @@ using rstd::macro::Trait;
 using rstd::macro::derive;
 
 [[pmacro::define("rstd")]]
+auto PartialEq(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
+    return derive(input, context, Trait::PartialEq);
+}
+
+[[pmacro::define("rstd")]]
+auto Eq(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
+    return derive(input, context, Trait::Eq);
+}
+
+[[pmacro::define("rstd")]]
+auto PartialOrd(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
+    return derive(input, context, Trait::PartialOrd);
+}
+
+[[pmacro::define("rstd")]]
+auto Ord(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
+    return derive(input, context, Trait::Ord);
+}
+
+[[pmacro::define("rstd")]]
+auto Hash(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
+    return derive(input, context, Trait::Hash);
+}
+
+[[pmacro::define("rstd")]]
 auto Clone(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
     return derive(input, context, Trait::Clone);
 }

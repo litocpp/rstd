@@ -101,7 +101,7 @@ auto enum_owner_options(const std::vector<EnumAttribute>& attributes,
     if (! helpers) return std::unexpected(helpers.error());
     std::vector<HelperTokens> inputs;
     for (const auto& helper : *helpers)
-        if (helper.owner == owner(trait))
+        if (matches_helper(trait, helper.owner))
             inputs.push_back({ helper.arguments, enum_source(helper.span) });
     for (const auto& attribute : attributes) {
         std::string code;
@@ -130,6 +130,10 @@ auto enum_owner_options(const std::vector<EnumAttribute>& attributes,
             if (! attribute.arguments.valid())
                 return enum_fail(attribute.span, "debug requires options");
             inputs.push_back({ attribute.arguments, enum_source(attribute.span) });
+        } else if (comparison(trait) && attribute.name == "cmp") {
+            if (! attribute.arguments.valid())
+                return enum_fail(attribute.span, "cmp requires options");
+            inputs.push_back({ attribute.arguments, enum_source(attribute.span) });
         }
         if (code.empty()) continue;
         auto parsed = context.parse(code);
@@ -153,6 +157,11 @@ auto enum_validate_attributes(const EnumDeclaration&            declaration,
             if (! enum_has_derive(declaration, helper->owner))
                 return enum_fail(attribute.span,
                                  "helper owner '" + helper->owner + "' is not derived");
+            if (comparison(helper->owner)) {
+                if (scope != "field")
+                    return enum_fail(attribute.span, "comparison options require a field");
+                continue;
+            }
             if (helper->owner.starts_with("rstd::") &&
                 (scope == "type" || helper->owner == "rstd::Clone" ||
                  (scope == "field" && helper->owner != "rstd::Debug" &&
@@ -183,6 +192,11 @@ auto enum_validate_attributes(const EnumDeclaration&            declaration,
             continue;
         }
         if (scope != "type" && debug && attribute.name == "debug") continue;
+        if (scope == "field" && attribute.name == "cmp" &&
+            std::ranges::any_of(declaration.derives, [](const auto& name) {
+                return comparison(name);
+            }))
+            continue;
         return enum_fail(attribute.span,
                          "unknown or invalid " + std::string(scope) + " attribute '" +
                              attribute.name + "'");
@@ -512,11 +526,14 @@ auto enum_adl(const EnumDeclaration& declaration,
 }
 auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& context)
     -> Checked<std::string> {
-    std::string result;
-    const bool  debug   = enum_has_derive(declaration, "rstd::Debug");
-    const bool  clone   = enum_has_derive(declaration, "rstd::Clone");
-    const bool  error   = enum_has_derive(declaration, "rstd::Error");
-    const bool  display = enum_has_derive(declaration, "rstd::Display");
+    std::string        result;
+    const bool         debug   = enum_has_derive(declaration, "rstd::Debug");
+    const bool         clone   = enum_has_derive(declaration, "rstd::Clone");
+    const bool         error   = enum_has_derive(declaration, "rstd::Error");
+    const bool         display = enum_has_derive(declaration, "rstd::Display");
+    std::vector<Trait> compared;
+    for (auto trait : comparisons)
+        if (enum_has_derive(declaration, owner(trait))) compared.push_back(trait);
     if (error && display) return enum_fail(declaration.span, "Error already derives Display");
     std::string units;
     std::string debug_names;
@@ -566,6 +583,24 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
             continue;
         }
         const auto payload = enum_payload_type(declaration, variant);
+        if (! compared.empty()) {
+            auto        fields = enum_fields_definition(declaration, variant);
+            std::string selected;
+            for (std::size_t i = 0; i < fields.size(); ++i) {
+                auto options = enum_owner_options(
+                    variant.fields[i].attributes, compared.front(), Target::Field, context);
+                if (! options) return std::unexpected(options.error());
+                if (! options->skip) selected += ',' + fields[i].definition;
+            }
+            for (auto trait : compared) {
+                auto definition = std::format("::rstd::derive::ComparisonRecord<{},{}{}>",
+                                              payload,
+                                              comparison_trait(trait, payload),
+                                              selected);
+                result += comparison_output(
+                    trait, payload, definition, enum_template(declaration), false);
+            }
+        }
         if (debug) {
             auto config =
                 enum_owner_options(variant.attributes, Trait::Debug, Target::Record, context);
@@ -657,6 +692,11 @@ auto enum_emit_derives(const EnumDeclaration& declaration, pmacro::Context& cont
         }
     }
     const auto type = enum_type(declaration);
+    for (auto trait : compared) {
+        auto definition = std::format(
+            "::rstd::derive::ComparisonVariants<{},{}>", type, comparison_trait(trait, type));
+        result += comparison_output(trait, type, definition, enum_template(declaration), true);
+    }
     if (debug)
         result += enum_adl(declaration,
                            type,
@@ -680,7 +720,7 @@ auto enum_declaration(pmacro::FunctionInput input, pmacro::Context& context) -> 
     if (! declaration) return failure(context, input.invocation_span, declaration.error());
     for (const auto& trait : declaration->derives)
         if (trait.starts_with("rstd::") && trait != "rstd::Debug" && trait != "rstd::Clone" &&
-            trait != "rstd::Error" && trait != "rstd::Display")
+            trait != "rstd::Error" && trait != "rstd::Display" && ! comparison(trait))
             return failure(context,
                            input.invocation_span,
                            Error { enum_source(declaration->span),

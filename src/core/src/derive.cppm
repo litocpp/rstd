@@ -5,6 +5,8 @@ import :error;
 import :fmt.integer;
 export import :enum_;
 export import :clone;
+export import :cmp;
+export import :hash;
 import :array;
 import :num.convert;
 import :convert.base;
@@ -24,6 +26,121 @@ struct Field {
     static constexpr auto get(const T& value) -> decltype(auto) {
         return Getter(value);
     }
+};
+
+template<typename T, typename Trait>
+struct Comparison {
+    template<typename U>
+    static consteval auto supported() -> bool {
+        if constexpr (mtp::same_as<Trait, cmp::PartialEq<T>>)
+            return cmp::NothrowEqualityComparable<U>;
+        else if constexpr (mtp::same_as<Trait, cmp::Eq>)
+            return Impled<U, cmp::Eq>;
+        else if constexpr (mtp::same_as<Trait, cmp::PartialOrd<T>>)
+            return cmp::NothrowPartiallyOrdered<U>;
+        else if constexpr (mtp::same_as<Trait, cmp::Ord>)
+            return Impled<U, cmp::Ord>;
+        else
+            return Impled<U, hash::Hash>;
+    }
+
+    template<typename U>
+    static constexpr auto compare(const U& left, const U& right) noexcept {
+        if constexpr (mtp::same_as<Trait, cmp::PartialEq<T>>)
+            return cmp::eq(left, right);
+        else if constexpr (mtp::same_as<Trait, cmp::PartialOrd<T>>)
+            return cmp::partial_cmp(left, right);
+        else
+            return cmp::compare(left, right);
+    }
+
+    static constexpr auto equal() noexcept {
+        if constexpr (mtp::same_as<Trait, cmp::PartialEq<T>>)
+            return true;
+        else if constexpr (mtp::same_as<Trait, cmp::PartialOrd<T>>)
+            return partial_ordering::equivalent;
+        else
+            return strong_ordering::equal;
+    }
+};
+
+template<typename T, typename Trait, typename... Fields>
+struct ComparisonRecord {
+    using type      = T;
+    using Operation = Comparison<T, Trait>;
+    static consteval auto supported() -> bool {
+        return (Operation::template supported<
+                    mtp::rm_cvf<decltype(Fields::get(declval<const T&>()))>>() &&
+                ...);
+    }
+
+    static constexpr auto compare(const T& left, const T& right) noexcept {
+        auto result = Operation::equal();
+        (void)(((result = Operation::compare(Fields::get(left), Fields::get(right))) ==
+                Operation::equal()) &&
+               ...);
+        return result;
+    }
+
+    template<typename H>
+    static void hash_into(const T& value, H& state) noexcept {
+        (hash::hash_into(Fields::get(value), state), ...);
+    }
+};
+
+template<typename T, typename Trait>
+struct ComparisonVariants {
+    using type      = T;
+    using Operation = Comparison<T, Trait>;
+    static_assert(Impled<T, VariantDescription>, "comparison derives require variant metadata");
+    static consteval auto supported() -> bool {
+        bool result = true;
+        Impl<VariantDescription, T>::variants([&]<typename Entry>() {
+            using Payload = typename Entry::payload_type;
+            if constexpr (! mtp::is_void<Payload>)
+                result = result && Operation::template supported<Payload>();
+        });
+        return result;
+    }
+    static constexpr auto compare(const T& left, const T& right) noexcept {
+        if (left.index() != right.index()) return Operation::compare(left.index(), right.index());
+        auto result = Operation::equal();
+        Impl<VariantDescription, T>::variants([&]<typename Entry>() {
+            if constexpr (! mtp::is_void<typename Entry::payload_type>)
+                if (Entry::matches(left))
+                    result = Operation::compare(Entry::get(left), Entry::get(right));
+        });
+        return result;
+    }
+
+    template<typename H>
+    static void hash_into(const T& value, H& state) noexcept {
+        hash::hash_into(value.index(), state);
+        Impl<VariantDescription, T>::variants([&]<typename Entry>() {
+            if constexpr (! mtp::is_void<typename Entry::payload_type>)
+                if (Entry::matches(value)) hash::hash_into(Entry::get(value), state);
+        });
+    }
+};
+
+template<typename T>
+struct ComparisonEnum {
+    using type = T;
+    static consteval auto supported() -> bool { return mtp::is_enum<T>; }
+    template<typename H>
+    static void hash_into(T value, H& state) noexcept {
+        hash::hash_into(static_cast<uint64_t>(value), state);
+    }
+};
+
+template<typename T, typename Trait>
+using ComparisonDefinition =
+    decltype(rstd_comparison_definition(static_cast<T*>(nullptr), static_cast<Trait*>(nullptr)));
+
+template<typename T, typename Trait>
+concept DerivedComparison = (! mtp::trait_default_tag<T>) && requires {
+    requires mtp::same_as<typename ComparisonDefinition<T, Trait>::type, T>;
+    requires ComparisonDefinition<T, Trait>::supported();
 };
 
 template<typename T, auto Construct, typename... Fields>
@@ -558,6 +675,54 @@ constexpr auto parse_enum(ref<str> input, Case matching) -> Result<T, ParseEnumE
 
 export namespace rstd
 {
+template<typename T>
+    requires derive::DerivedComparison<T, cmp::PartialEq<T>>
+struct Impl<cmp::PartialEq<T>, T> : DefaultInImpl<cmp::PartialEq<T>, T> {
+    constexpr auto eq(const T& other) const noexcept -> bool {
+        if constexpr (__is_enum(T))
+            return this->self() == other;
+        else
+            return derive::ComparisonDefinition<T, cmp::PartialEq<T>>::compare(this->self(), other);
+    }
+};
+
+template<typename T>
+    requires derive::DerivedComparison<T, cmp::Eq>
+struct Impl<cmp::Eq, T> {};
+
+template<typename T>
+    requires derive::DerivedComparison<T, cmp::PartialOrd<T>>
+struct Impl<cmp::PartialOrd<T>, T> : DefaultInImpl<cmp::PartialOrd<T>, T> {
+    constexpr auto partial_cmp(const T& other) const noexcept -> partial_ordering {
+        if constexpr (__is_enum(T))
+            return this->self() <=> other;
+        else
+            return derive::ComparisonDefinition<T, cmp::PartialOrd<T>>::compare(this->self(),
+                                                                                other);
+    }
+};
+
+template<typename T>
+    requires derive::DerivedComparison<T, cmp::Ord>
+struct Impl<cmp::Ord, T> : ImplBase<T> {
+    constexpr auto cmp(const T& other) const noexcept -> strong_ordering {
+        if constexpr (__is_enum(T))
+            return this->self() <=> other;
+        else
+            return derive::ComparisonDefinition<T, rstd::cmp::Ord>::compare(this->self(), other);
+    }
+};
+
+template<typename T>
+    requires derive::DerivedComparison<T, hash::Hash>
+struct Impl<hash::Hash, T> : ImplBase<T> {
+    template<typename H>
+        requires Impled<H, hash::Hasher>
+    void hash(H& state) const noexcept {
+        derive::ComparisonDefinition<T, rstd::hash::Hash>::hash_into(this->self(), state);
+    }
+};
+
 template<derive::DerivedError T>
 struct Impl<error::Error, T> : DefaultInImpl<error::Error, T> {
     auto source() const noexcept -> Option<error::ErrorRef> {

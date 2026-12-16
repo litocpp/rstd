@@ -62,7 +62,8 @@ struct default_tag {};
 
 /// Tag type used to select default trait methods inherited directly by T.
 /// \tparam T The type inheriting the default implementation.
-export template<typename T>
+/// Each trait needs a distinct base when a type inherits multiple defaults.
+export template<typename T, typename Trait = void>
 struct in_class_default_tag {};
 
 struct dyn_tag {};
@@ -212,10 +213,10 @@ constexpr bool trait_default_tag_v = false;
 template<typename T>
 constexpr bool trait_default_tag_v<default_tag<T>> = true;
 
-template<typename T>
-constexpr bool trait_default_tag_v<in_class_default_tag<T>> = true;
+template<typename T, typename Trait>
+constexpr bool trait_default_tag_v<in_class_default_tag<T, Trait>> = true;
 
-template<typename T>
+export template<typename T>
 concept trait_default_tag = trait_default_tag_v<T>;
 
 template<typename T>
@@ -226,8 +227,8 @@ struct trait_default_self<default_tag<T>> {
     using type = T;
 };
 
-template<typename T>
-struct trait_default_self<in_class_default_tag<T>> {
+template<typename T, typename Trait>
+struct trait_default_self<in_class_default_tag<T, Trait>> {
     using type = T;
 };
 
@@ -512,8 +513,8 @@ template<typename A>
 struct ImplBase<default_tag<A>> : ImplBase<A> {};
 
 // This is used as a base class for the user class, not for an external Impl.
-template<typename A>
-struct ImplBase<in_class_default_tag<A>> {
+template<typename A, typename Trait>
+struct ImplBase<in_class_default_tag<A, Trait>> {
     template<typename, typename>
     friend struct Impl;
 
@@ -532,7 +533,7 @@ concept Impled = (mtp::check_trait<T, mtp::rm_cvf<A>>() && ...);
 /// \tparam Self The concrete type.
 /// \tparam T The trait that owns the default methods.
 export template<typename Self, typename T>
-using DefaultInClass = Impl<T, in_class_default_tag<Self>>;
+using DefaultInClass = Impl<T, in_class_default_tag<Self, T>>;
 
 /// Default methods inherited by an Impl specialization.
 /// \tparam T The trait that owns the default methods.

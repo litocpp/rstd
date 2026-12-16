@@ -146,40 +146,64 @@ public:
         map.clone_from(source.map);
     }
 
-    auto insert(K value) -> bool { return map.insert(rstd::move(value), rstd::empty {}).is_none(); }
+    auto insert(K value) -> bool
+        requires HashKeyFor<K, S, Eq>
+    {
+        return map.insert(rstd::move(value), rstd::empty {}).is_none();
+    }
 
-    auto get(const K& value) const [[clang::lifetimebound]] -> Option<rstd::ref<K>> {
+    auto get(const K& value) const [[clang::lifetimebound]] -> Option<rstd::ref<K>>
+        requires HashKeyFor<K, S, Eq>
+    {
         auto entry = map.get_key_value(value);
         return entry.is_some() ? Some(entry->template get<0>()) : None();
     }
 
     template<typename Q>
-    auto get(rstd::ref<Q> value) const [[clang::lifetimebound]] -> Option<rstd::ref<K>> {
+    auto get(rstd::ref<Q> value) const [[clang::lifetimebound]] -> Option<rstd::ref<K>>
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
+    {
         auto entry = map.get_key_value(value);
         return entry.is_some() ? Some(entry->template get<0>()) : None();
     }
 
-    auto contains(const K& value) const -> bool { return map.contains_key(value); }
-
-    template<typename Q>
-    auto contains(rstd::ref<Q> value) const -> bool {
+    auto contains(const K& value) const -> bool
+        requires HashKeyFor<K, S, Eq>
+    {
         return map.contains_key(value);
     }
 
-    auto remove(const K& value) -> bool { return map.remove(value).is_some(); }
-
     template<typename Q>
-    auto remove(rstd::ref<Q> value) -> bool {
+    auto contains(rstd::ref<Q> value) const -> bool
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
+    {
+        return map.contains_key(value);
+    }
+
+    auto remove(const K& value) -> bool
+        requires HashKeyFor<K, S, Eq>
+    {
         return map.remove(value).is_some();
     }
 
-    auto take(const K& value) -> Option<K> {
+    template<typename Q>
+    auto remove(rstd::ref<Q> value) -> bool
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
+    {
+        return map.remove(value).is_some();
+    }
+
+    auto take(const K& value) -> Option<K>
+        requires HashKeyFor<K, S, Eq>
+    {
         auto entry = map.remove_entry(value);
         return entry.is_some() ? Some(rstd::move(entry->template get<0>())) : None();
     }
 
     template<typename Q>
-    auto take(rstd::ref<Q> value) -> Option<K> {
+    auto take(rstd::ref<Q> value) -> Option<K>
+        requires BorrowedHashKeyFor<K, Q, S, Eq>
+    {
         auto entry = map.remove_entry(value);
         return entry.is_some() ? Some(rstd::move(entry->template get<0>())) : None();
     }
@@ -201,7 +225,8 @@ namespace rstd
 {
 
 template<typename K, typename S, typename Eq, typename A>
-    requires hash::HashableBy<K, S> && mtp::init<S> && mtp::init<Eq> && mtp::init<A>
+    requires ::alloc::collections::HashKeyFor<K, S, Eq> && mtp::init<S> && mtp::init<Eq> &&
+             mtp::init<A>
 struct Impl<iter::FromIterator<K>, ::alloc::collections::HashSet<K, S, Eq, A>>
     : ImplBase<::alloc::collections::HashSet<K, S, Eq, A>> {
     template<typename It>
@@ -214,7 +239,7 @@ struct Impl<iter::FromIterator<K>, ::alloc::collections::HashSet<K, S, Eq, A>>
 };
 
 template<typename K, typename S, typename Eq, typename A>
-    requires hash::HashableBy<K, S> && mtp::init<S> && mtp::init<Eq>
+    requires ::alloc::collections::HashKeyFor<K, S, Eq> && mtp::init<S> && mtp::init<Eq>
 struct Impl<iter::Extend<K>, ::alloc::collections::HashSet<K, S, Eq, A>>
     : ImplBase<::alloc::collections::HashSet<K, S, Eq, A>> {
     template<iter::has_next It>

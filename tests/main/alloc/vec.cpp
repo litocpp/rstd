@@ -28,6 +28,39 @@ concept MutableVecEndpoints = requires(T& value) {
 static_assert(MutableVecEndpoints<Vec<int>>);
 static_assert(! MutableVecEndpoints<const Vec<int>>);
 
+TEST(Vec, Comparisons) {
+    struct Item {
+        int value;
+        explicit Item(int value): value(value) {}
+        Item(const Item&)                            = delete;
+        Item(Item&&)                                 = default;
+        auto operator<=>(const Item&) const noexcept = default;
+    };
+    struct Opaque {};
+    static_assert(! rstd::Impled<Vec<Opaque>, rstd::cmp::PartialEq<Vec<Opaque>>>);
+    static_assert(! rstd::cmp::EqualityComparable<Vec<Opaque>>);
+    static_assert(rstd::Impled<Vec<Item>, rstd::cmp::PartialOrd<Vec<Item>>>);
+    static_assert(! rstd::Impled<Vec<Item>, rstd::cmp::Eq>);
+    static_assert(rstd::Impled<Vec<int>, rstd::cmp::Eq, rstd::cmp::Ord>);
+    auto a = Vec<Item> {};
+    auto b = Vec<Item> {};
+    a.emplace_back(3);
+    b.emplace_back(3);
+    EXPECT_TRUE(a == b);
+    b.emplace_back(1);
+    EXPECT_TRUE(a < b);
+    EXPECT_FALSE(a == b);
+
+    auto left  = Vec<int> {};
+    auto right = Vec<long> {};
+    left.push(1);
+    right.push(1L);
+    EXPECT_TRUE(left == right);
+    right.push(2L);
+    EXPECT_TRUE(left < right);
+    EXPECT_TRUE(rstd::cmp::compare(left, left) == 0);
+}
+
 TEST(Vec, EmplaceAndIndexShareInitializedStorage) {
     auto values = Vec<int>::with_capacity(1_usize);
     values.push(1);

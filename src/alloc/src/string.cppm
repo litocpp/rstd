@@ -40,8 +40,13 @@ export class [[safety::owner]] String {
 
     constexpr String(Vec<u8>&& bytes): vec(rstd::move(bytes)) {}
 
+    auto equal_bytes(rstd::const_voidp bytes, usize length) const noexcept -> bool {
+        return size() == length && (is_empty() || ! rstd::mem::memcmp(data(), bytes, length));
+    }
+
 public:
     USE_TRAIT(String)
+    RSTD_PARTIAL_EQ()
     constexpr String()                 = default;
     constexpr String(Self&&) noexcept  = default;
     String& operator=(Self&&) noexcept = default;
@@ -170,22 +175,7 @@ public:
                 a.vec.begin(), a.vec.end(), b.begin(), b.end());
         }
     }
-    friend auto operator<=>(const String& a, ref<str> b) noexcept {
-        auto a_str = a.as_str();
-        [[unsafe]] {
-            return rstd::lexicographical_compare_three_way(
-                a_str.begin(), a_str.end(), b.begin(), b.end());
-        }
-    }
-    friend auto operator<=>(ref<str> a, const String& b) noexcept {
-        auto b_str = b.as_str();
-        [[unsafe]] {
-            return rstd::lexicographical_compare_three_way(
-                a.begin(), a.end(), b_str.begin(), b_str.end());
-        }
-    }
-    friend bool operator==(const String& a, ref<str> b) noexcept { return a.as_str() == b; }
-    friend bool operator==(ref<str> a, const String& b) noexcept { return b == a; }
+    friend auto operator<=>(const String& a, ref<str> b) noexcept { return a.as_str() <=> b; }
     /// Returns a raw pointer to the underlying byte buffer.
     /// \return A const pointer to the first byte.
     constexpr auto as_raw_ptr() const noexcept [[clang::lifetimebound]] -> const byte* {
@@ -404,19 +394,34 @@ struct Impl<T, A> : ImplBase<A> {
 template<mtp::same_as<cmp::PartialEq<String>> T, mtp::same_as<String> A>
 struct Impl<T, A> : DefaultInImpl<T, A> {
     auto eq(const String& other) const noexcept -> bool {
-        return this->self().size() == other.size() &&
-               rstd::mem::memcmp(this->self().begin(), other.begin(), this->self().size()) == 0;
+        return this->self().equal_bytes(other.data(), other.size());
     }
 };
+
+template<>
+struct Impl<cmp::PartialEq<ref<str>>, String> : DefaultInImpl<cmp::PartialEq<ref<str>>, String> {
+    auto eq(const ref<str>& other) const noexcept -> bool { return this->self().as_str() == other; }
+};
+
+template<>
+struct Impl<cmp::PartialEq<String>, ref<str>> : cmp::PartialEqFromOperator<ref<str>, String> {};
+template<>
+struct Impl<cmp::Eq, String> {};
+template<>
+struct Impl<cmp::PartialOrd<String>, String> : cmp::PartialOrdFromOperator<String> {};
+template<>
+struct Impl<cmp::PartialOrd<ref<str>>, String> : cmp::PartialOrdFromOperator<String, ref<str>> {};
+template<>
+struct Impl<cmp::PartialOrd<String>, ref<str>> : cmp::PartialOrdFromOperator<ref<str>, String> {};
+template<>
+struct Impl<cmp::Ord, String> : cmp::OrdFromOperator<String> {};
 
 template<mtp::same_as<cmp::PartialEq<char const*>> T, mtp::same_as<String> A>
 struct Impl<T, A> : DefaultInImpl<T, A> {
     using Rhs = char const*;
     auto eq(const Rhs& other) const noexcept -> bool {
-        auto& a = this->self();
-        return rstd::lexicographical_compare_three_way(
-                   a.begin(), a.end(), other, other + rstd::strlen(other)) ==
-               rstd::strong_ordering::equal;
+        if (! other) return false;
+        [[unsafe]] { return this->self().equal_bytes(other, usize(rstd::strlen(other))); }
     }
 };
 

@@ -5,6 +5,14 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::collections::BTreeSet;
 
+template<typename K>
+concept BTreeSetKey = requires(BTreeSet<K>& set, K key) {
+    set.contains(key);
+    set.insert(rstd::move(key));
+};
+static_assert(BTreeSetKey<i32>);
+static_assert(! BTreeSetKey<f64>);
+
 TEST(BTreeSet, ExtendIgnoresDuplicatesAndKeepsOrder) {
     auto set = BTreeSet<i32>::make();
     set.insert(2_i32);

@@ -157,3 +157,14 @@ public:
 };
 
 } // namespace rstd::json
+
+namespace rstd
+{
+template<>
+struct Impl<cmp::PartialEq<json::Number>, json::Number> : cmp::PartialEqFromOperator<json::Number> {
+};
+
+// from_f64 rejects NaNs, so equality is reflexive even for the floating variant.
+template<>
+struct Impl<cmp::Eq, json::Number> {};
+} // namespace rstd

@@ -9,6 +9,41 @@ static_assert(mtp::same_as<decltype(Some(None<int>())), Option<Option<int>>>);
 static_assert(mtp::same_as<decltype(None(None<int>())), Option<Option<int>>>);
 static_assert(sizeof(Option<int&>) == sizeof(int*));
 
+struct OptionEqOnly {
+    int value;
+};
+
+template<>
+struct rstd::Impl<cmp::PartialEq<int>, OptionEqOnly>
+    : DefaultInImpl<cmp::PartialEq<int>, OptionEqOnly> {
+    constexpr auto eq(const int& other) const noexcept -> bool {
+        return this->self().value == other;
+    }
+};
+
+static_assert(Impled<Option<int>, cmp::Eq, cmp::Ord>);
+static_assert(Impled<Option<OptionEqOnly>, cmp::PartialEq<Option<int>>>);
+static_assert(! Impled<Option<int>, cmp::PartialEq<Option<OptionEqOnly>>>);
+static_assert(! Impled<Option<OptionEqOnly>, cmp::PartialOrd<Option<int>>>);
+static_assert(Some(OptionEqOnly { 1 }) == Some(1));
+static_assert(Some(1) == Some(OptionEqOnly { 1 }));
+static_assert(Some(1) != None());
+static_assert(None() == None<int>());
+static_assert(None<int>() < Some(-1));
+static_assert(cmp::compare(Some(1), Some(2)) < 0);
+static_assert(! Impled<Option<f64>, cmp::Eq>);
+static_assert(! Impled<Option<f64>, cmp::Ord>);
+
+TEST(Option, Comparisons) {
+    auto nan = Some(f64(f64::NAN_));
+    EXPECT_FALSE(nan == nan);
+    EXPECT_TRUE((nan <=> nan) == partial_ordering::unordered);
+    EXPECT_TRUE(None<f64>() < nan);
+    int left  = 2;
+    int right = 2;
+    EXPECT_TRUE(cmp::compare(Some<int&>(left), Some<int&>(right)) == 0);
+}
+
 template class rstd::option::Option<std::unique_ptr<int>>;
 
 struct TrivialMoveWithoutAssignment {

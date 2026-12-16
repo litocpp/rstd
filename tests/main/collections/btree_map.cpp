@@ -25,6 +25,24 @@ struct TrackedValue {
     ~TrackedValue() { --live; }
 };
 
+struct ThrowingValue {
+    bool operator==(const ThrowingValue&) const noexcept(false) { return true; }
+};
+
+struct TraitTreeKey {
+    i32 id;
+};
+
+struct NativeWeakTreeKey {
+    int  id;
+    auto operator<=>(const NativeWeakTreeKey&) const -> rstd::weak_ordering = default;
+};
+
+struct NativePartialTreeKey {
+    double id;
+    auto   operator<=>(const NativePartialTreeKey&) const = default;
+};
+
 struct MoveOnlyKey {
     int value;
 
@@ -45,6 +63,69 @@ concept ConcreteCloneable = requires(const T& value) { value.clone(); };
 static_assert(! ConcreteCloneable<BTreeMap<MoveOnlyKey, i32>>);
 
 } // namespace
+
+namespace rstd
+{
+template<>
+struct Impl<cmp::PartialEq<TraitTreeKey>, TraitTreeKey>
+    : DefaultInImpl<cmp::PartialEq<TraitTreeKey>, TraitTreeKey> {
+    auto eq(const TraitTreeKey& other) const noexcept -> bool {
+        return this->self().id == other.id;
+    }
+};
+
+template<>
+struct Impl<cmp::Eq, TraitTreeKey> {};
+
+template<>
+struct Impl<cmp::PartialOrd<TraitTreeKey>, TraitTreeKey>
+    : DefaultInImpl<cmp::PartialOrd<TraitTreeKey>, TraitTreeKey> {
+    auto partial_cmp(const TraitTreeKey& other) const noexcept -> partial_ordering {
+        return this->self().id <=> other.id;
+    }
+};
+
+template<>
+struct Impl<cmp::Ord, TraitTreeKey> : ImplBase<TraitTreeKey> {
+    auto cmp(const TraitTreeKey& other) const noexcept -> strong_ordering {
+        return this->self().id <=> other.id;
+    }
+};
+} // namespace rstd
+
+template<typename K>
+concept CanInsertTreeKey =
+    requires(BTreeMap<K, i32>& map, K key) { map.insert(rstd::move(key), i32()); };
+
+template<typename K, typename Q>
+concept CanQueryTreeKey = requires(const BTreeMap<K, i32>& map, const Q& key) { map.get(key); };
+
+static_assert(CanInsertTreeKey<MoveOnlyKey>);
+static_assert(CanInsertTreeKey<NativeWeakTreeKey>);
+static_assert(! CanQueryTreeKey<int, double>);
+static_assert(CanQueryTreeKey<int, long>);
+static_assert(CanInsertTreeKey<TraitTreeKey>);
+static_assert(! CanInsertTreeKey<f64>);
+static_assert(! CanInsertTreeKey<double>);
+static_assert(! CanInsertTreeKey<NativePartialTreeKey>);
+using ThrowingTree = BTreeMap<i32, ThrowingValue>;
+static_assert(rstd::cmp::EqualityComparable<ThrowingTree>);
+static_assert(! rstd::cmp::NothrowEqualityComparable<ThrowingTree>);
+static_assert(! rstd::Impled<ThrowingTree, rstd::cmp::PartialEq<ThrowingTree>>);
+static_assert(rstd::Impled<BTreeMap<String, i32>, rstd::cmp::Eq>);
+static_assert(rstd::Impled<BTreeMap<i32, i32>, rstd::cmp::Eq>);
+static_assert(! rstd::Impled<BTreeMap<i32, f64>, rstd::cmp::Eq>);
+
+TEST(BTreeMap, TraitKeysSupportLookupWithoutNativeOperators) {
+    auto map = BTreeMap<TraitTreeKey, i32>::make();
+    for (int i = 32; i > 0; --i) map.insert({ i32(i) }, i32(i));
+    auto copy = BTreeMap<TraitTreeKey, i32>::make();
+    for (int i = 1; i <= 32; ++i) copy.insert({ i32(i) }, i32(i));
+    EXPECT_TRUE(map == copy);
+    EXPECT_EQ(**map.get(TraitTreeKey { 12_i32 }), 12_i32);
+    EXPECT_EQ(map.remove(TraitTreeKey { 12_i32 }), Some(12_i32));
+    EXPECT_TRUE(map != copy);
+}
 
 TEST(BTreeMap, ExtendUsesMapDuplicateSemantics) {
     auto map = BTreeMap<i32, i32>::make();
