@@ -1,3 +1,18 @@
+<release version="0.1.22" date="2026-12-16">
+  <description>
+    <ul>
+      <li>Add Eq, PartialOrd, and Ord alongside PartialEq.</li>
+      <li>Support deriving PartialEq, Eq, PartialOrd, Ord, and Hash for structs and enums.</li>
+      <li>USE_TRAIT no longer declares operator==. Use RSTD_PARTIAL_EQ() for equality and RSTD_PARTIAL_ORD() for three-way comparison.</li>
+      <li>Use comparison traits for sequences, Option, Result, Rc, Arc, and iterators.</li>
+      <li>Require Eq for keys that implement PartialEq in hash collections with default equality, and Ord for keys that implement PartialOrd in B-tree collections.</li>
+      <li>Implement PartialEq and Eq for TypeId and Hash for TypeId and Option.</li>
+      <li>Fix derive expansion for types in unnamed namespaces.</li>
+      <li>Support Mutex, Once, SharedPoolAllocator, and time::set_monotonic_clock on single-threaded wasm32.</li>
+      <li>Add __cxa_atexit, __cxa_finalize, and fmod on wasm32-unknown-unknown.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.21" date="2026-12-15">
   <description>
     <ul>
