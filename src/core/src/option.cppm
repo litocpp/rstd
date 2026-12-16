@@ -4,6 +4,7 @@ module;
 export module rstd.core:option;
 import :num.types;
 import :enum_;
+import :hash;
 export import :clone;
 export import :panicking;
 export import :slice;
@@ -753,6 +754,18 @@ struct Impl<cmp::PartialEq<Option<U>>, Option<T>>
 template<typename T>
     requires Impled<T, cmp::Eq>
 struct Impl<cmp::Eq, Option<T>> {};
+
+template<typename T>
+    requires Impled<T, hash::Hash>
+struct Impl<hash::Hash, Option<T>> : ImplBase<Option<T>> {
+    template<typename H>
+        requires hash::HashableWith<T, H>
+    void hash(H& state) const noexcept {
+        const auto& value = this->self();
+        hash::hash_into(value.is_some(), state);
+        if (value) hash::hash_into(*value, state);
+    }
+};
 
 template<typename T, typename U>
     requires cmp::NothrowPartiallyOrdered<T, U>

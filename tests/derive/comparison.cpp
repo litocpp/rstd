@@ -21,6 +21,28 @@ struct [[pmacro::derive("rstd::PartialEq", "rstd::PartialOrd")]] Measurement {
     i32 sequence;
 };
 
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] Role {
+    rstd::any::TypeId type;
+    Option<u64>       instance;
+};
+
+TEST(DeriveComparison, OptionalInstanceAndTypeIdAreHashKeys) {
+    using rstd::any::TypeId;
+    const auto first = Role { TypeId::of<int>(), Some(u64()) };
+    const auto alias = Role { TypeId::of<const int&>(), Some(u64()) };
+    const auto other = Role { TypeId::of<unsigned>(), Some(u64()) };
+    const auto empty = Role { TypeId::of<int>(), None() };
+    static_assert(! rstd::Impled<Option<f64>, rstd::hash::Hash>);
+    EXPECT_EQ(digest(first), digest(alias));
+    auto map = ::alloc::collections::HashMap<Role, int>::make();
+    map.insert(first, 1);
+    map.insert(other, 2);
+    map.insert(empty, 3);
+    EXPECT_EQ(**map.get(alias), 1);
+    EXPECT_EQ(**map.get(other), 2);
+    EXPECT_EQ(**map.get(empty), 3);
+}
+
 struct [[pmacro::derive("rstd::PartialEq",
                         "rstd::Eq",
                         "rstd::PartialOrd",
