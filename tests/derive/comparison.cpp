@@ -9,6 +9,16 @@ namespace comparison_tests
 using namespace rstd::prelude;
 using Key = derive_fixture::ExportedKey;
 
+namespace
+{
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] LocalKey {
+    i32 id;
+};
+static_assert(
+    rstd::Impled<LocalKey, rstd::cmp::PartialEq<LocalKey>, rstd::cmp::Eq, rstd::hash::Hash>);
+static_assert(LocalKey { i32(1) } != LocalKey { i32(2) });
+} // namespace
+
 template<typename T>
 auto digest(const T& value) -> u64 {
     rstd::hash::DefaultHasher state;

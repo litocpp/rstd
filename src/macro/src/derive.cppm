@@ -669,8 +669,7 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context, Trait trait) ->
     };
     if (! snapshot) return fail({}, "derive requires a complete declaration");
     const auto& declaration = **snapshot;
-    if (! declaration.name || ! declaration.qualified_name)
-        return fail(declaration.source, "derive requires a named type");
+    if (! declaration.name) return fail(declaration.source, "derive requires a named type");
     if (declaration.scope == pmacro::DeclarationScope::Record)
         return fail(declaration.source, "nested declarations in record scope are not supported");
     if (declaration.scope != pmacro::DeclarationScope::Namespace)
@@ -686,25 +685,26 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context, Trait trait) ->
     auto config =
         options(context, declaration.helpers, trait, record ? Target::Record : Target::Enum);
     if (! config) return failure(context, input.item_span, config.error());
-    const auto qualified = "::" + *declaration.qualified_name;
+    // The expansion follows the declaration in its own scope, including unnamed namespaces.
+    const auto& type_name = *declaration.name;
     auto description = record ? record_description(context,
                                                    declaration,
                                                    std::get<pmacro::RecordInfo>(declaration.data),
                                                    trait,
                                                    *config,
-                                                   qualified)
+                                                   type_name)
                               : enum_description(context,
                                                  declaration,
                                                  std::get<pmacro::EnumInfo>(declaration.data),
                                                  trait,
                                                  *config,
-                                                 qualified);
+                                                 type_name);
     if (! description) return failure(context, input.item_span, description.error());
     std::string source;
     if (declaration.after_item_export == pmacro::AfterItemExport::Required) source += "export ";
     if (comparison(trait)) {
         source += "extern \"C++\" { ";
-        source += comparison_output(trait, qualified, description->definition, {}, record);
+        source += comparison_output(trait, type_name, description->definition, {}, record);
         return context.parse(source + " }");
     }
     const auto function = [&] {
@@ -723,12 +723,12 @@ auto derive(pmacro::DeriveInput input, pmacro::Context& context, Trait trait) ->
     if (trait != Trait::Clone) source += "extern \"C++\" { ";
     source += std::format("constexpr auto {}({}*) {{{}return {}{{}}; }}",
                           function,
-                          qualified,
+                          type_name,
                           description->assertions,
                           description->definition);
     if (! description->display_definition.empty())
         source += std::format("constexpr auto rstd_display_definition({}*) {{ return {}{{}}; }}",
-                              qualified,
+                              type_name,
                               description->display_definition);
     if (trait != Trait::Clone) source += " }";
     return context.parse(source);
