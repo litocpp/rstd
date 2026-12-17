@@ -3,6 +3,11 @@ import :num.types;
 
 namespace rstd::iter
 {
+export template<typename T>
+struct SliceIter;
+export template<typename T>
+struct SliceIterMut;
+
 export template<num::Integer T>
 struct Range;
 export template<num::Integer T>
@@ -15,6 +20,26 @@ export template<num::Integer T>
 struct RangeInclusive;
 export struct RangeFull;
 } // namespace rstd::iter
+
+export namespace rstd::slice_
+{
+template<typename T, bool Exact, bool Mutable = false>
+class SliceChunks;
+template<typename T>
+using Chunks = SliceChunks<T, false>;
+template<typename T>
+using ChunksMut = SliceChunks<T, false, true>;
+template<typename T>
+using ChunksExact = SliceChunks<T, true>;
+template<typename T>
+using ChunksExactMut = SliceChunks<T, true, true>;
+template<typename T>
+class Windows;
+template<typename T, typename P, bool Mutable = false>
+class ChunkBy;
+template<typename T, typename P>
+using ChunkByMut = ChunkBy<T, P, true>;
+} // namespace rstd::slice_
 
 namespace rstd::result
 {

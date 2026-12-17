@@ -415,6 +415,20 @@ constexpr auto from_array_mut(T (&arr [[clang::lifetimebound]])[N]) -> SliceIter
 namespace rstd
 {
 
+template<typename Self, typename T, bool Mutable>
+constexpr auto ref_base<Self, T, Mutable>::iter() const -> iter::SliceIter<element_type>
+    requires mtp::DSTArray<T>
+{
+    return iter::from_slice(self().deref());
+}
+
+template<typename Self, typename T, bool Mutable>
+constexpr auto ref_base<Self, T, Mutable>::iter_mut() -> iter::SliceIterMut<element_type>
+    requires Mutable && mtp::DSTArray<T>
+{
+    return iter::from_slice_mut(self());
+}
+
 template<typename T>
 struct Impl<iter::IntoIterator, ref<T[]>> : ImplBase<ref<T[]>> {
     using IntoIter = iter::SliceIter<T>;

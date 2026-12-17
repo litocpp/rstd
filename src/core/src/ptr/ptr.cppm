@@ -375,6 +375,30 @@ public:
     constexpr auto last_mut() const noexcept -> Option<mut_ref<element_type>>
         requires Mutable && mtp::DSTArray<T>;
 
+    /// Iterates over shared borrows of the elements, including on mutable slices.
+    constexpr auto iter() const -> iter::SliceIter<element_type>
+        requires mtp::DSTArray<T>;
+    constexpr auto iter_mut() -> iter::SliceIterMut<element_type>
+        requires Mutable && mtp::DSTArray<T>;
+
+    /// Overlapping windows are always read-only.
+    constexpr auto windows(usize width) const -> slice_::Windows<element_type>
+        requires mtp::DSTArray<T>;
+    constexpr auto chunks(usize width) const -> slice_::Chunks<element_type>
+        requires mtp::DSTArray<T>;
+    constexpr auto chunks_mut(usize width) -> slice_::ChunksMut<element_type>
+        requires Mutable && mtp::DSTArray<T>;
+    constexpr auto chunks_exact(usize width) const -> slice_::ChunksExact<element_type>
+        requires mtp::DSTArray<T>;
+    constexpr auto chunks_exact_mut(usize width) -> slice_::ChunksExactMut<element_type>
+        requires Mutable && mtp::DSTArray<T>;
+    template<typename P>
+    constexpr auto chunk_by(P predicate) const -> slice_::ChunkBy<element_type, P>
+        requires mtp::DSTArray<T>;
+    template<typename P>
+    constexpr auto chunk_by_mut(P predicate) -> slice_::ChunkByMut<element_type, P>
+        requires Mutable && mtp::DSTArray<T>;
+
     /// The address and length describe a live initialized range for this borrow.
     [[unsafe]]
     static constexpr auto from_raw_parts(value_type* p [[clang::lifetimebound]],
