@@ -276,6 +276,8 @@ static_assert(u16::MAX == 65535_u16);
 static_assert(u32::MAX == 4294967295_u32);
 static_assert(i32::MIN == -2147483647_i32 - 1_i32);
 static_assert(i32::MAX == 2147483647_i32);
+static_assert(u32::MIN.abs_diff(u32::MAX) == u32::MAX);
+static_assert(i32::MAX.abs_diff(i32::MIN) == u32::MAX);
 static_assert(u128::BITS == 128_u32);
 static_assert(i128::MIN + 1_i128 == -i128::MAX);
 

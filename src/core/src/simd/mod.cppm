@@ -1,5 +1,6 @@
 export module rstd.core:simd;
 export import :array;
+import :num.types;
 import :num.convert;
 export import :arch;
 
@@ -181,6 +182,58 @@ public:
         return fallback;
     }
 
+    /// Each enabled index must be in bounds. Disabled lanes never read memory.
+    template<UnsignedElement I>
+    [[unsafe]]
+    static auto gather_select_unchecked(slice<T>   values,
+                                        Mask<N>    enable,
+                                        Simd<I, N> indices,
+                                        Simd       fallback) noexcept -> Simd {
+        if (values.is_empty()) return fallback;
+        [[unsafe]] {
+            const Primitive* base;
+            if constexpr (mtp::same_as<T, u8>)
+                base = reinterpret_cast<const uint8_t*>(values.as_raw_ptr());
+            else
+                base = values.as_raw_ptr()->as_ptr();
+            // Clang sign-extends gather offsets. Only narrow when the range is known at compile time.
+            if constexpr (sizeof(size_t) > 4 && sizeof(I) >= 4) {
+                const auto len = values.len().to_primitive();
+                if (! __builtin_constant_p(len) || len > (uint32_t(1) << 31)) {
+                    using Wide   = size_t __attribute__((ext_vector_type(N)));
+                    auto offsets = __builtin_convertvector(indices.values_, Wide);
+                    return Simd(
+                        __builtin_masked_gather(enable.bits_, offsets, base, fallback.values_));
+                }
+            }
+            using Offsets = uint32_t __attribute__((ext_vector_type(N)));
+            auto offsets  = __builtin_convertvector(indices.values_, Offsets);
+            return Simd(__builtin_masked_gather(enable.bits_, offsets, base, fallback.values_));
+        }
+    }
+
+    /// Reads enabled, in-bounds elements by index, retaining fallback in all other lanes.
+    template<UnsignedElement I>
+    static auto
+    gather_select(slice<T> values, Mask<N> enable, Simd<I, N> indices, Simd fallback) noexcept
+        -> Simd {
+        if (values.len().to_primitive() <= I::MAX.to_primitive()) {
+            auto limit = rstd::as_cast<I>(values.len());
+            enable     = enable & indices.simd_lt(Simd<I, N>::splat(limit));
+        }
+        [[unsafe]] { return gather_select_unchecked(values, enable, indices, fallback); }
+    }
+
+    template<UnsignedElement I>
+    static auto gather_or(slice<T> values, Simd<I, N> indices, Simd fallback) noexcept -> Simd {
+        return gather_select(values, Mask<N>::splat(true), indices, fallback);
+    }
+
+    template<UnsignedElement I>
+    static auto gather_or_default(slice<T> values, Simd<I, N> indices) noexcept -> Simd {
+        return gather_or(values, indices, Simd {});
+    }
+
     /// Writes N elements, panicking before writing if the slice is too short.
     void copy_to_slice(mut_ref<T[]> output) const noexcept {
         if (output.len().to_primitive() < N) panic { "SIMD output slice too short" };
@@ -299,6 +352,56 @@ public:
         requires FloatElement<T>
     {
         return Simd(__builtin_elementwise_sqrt(values_));
+    }
+
+    /// Exponentials, logarithms and floating powers may require the target math library.
+    auto exp() const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_exp(values_));
+    }
+
+    auto exp2() const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_exp2(values_));
+    }
+
+    auto ln() const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_log(values_));
+    }
+
+    auto log2() const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_log2(values_));
+    }
+
+    auto log10() const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_log10(values_));
+    }
+
+    auto powf(Simd exponent) const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_pow(values_, exponent.values_));
+    }
+
+    auto powf(T exponent) const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return powf(splat(exponent));
+    }
+
+    /// Uses the scalar powi multiplication order with one exponent for all lanes.
+    auto powi(i32 exponent) const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return float_powi(*this, exponent.to_primitive(), splat(T(1)));
     }
 
     /// Unrefined reciprocal estimate using SSE/AVX or NEON; other targets use division.

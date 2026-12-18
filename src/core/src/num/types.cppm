@@ -865,7 +865,7 @@ public:
 
     [[nodiscard]]
     constexpr auto abs_diff(Self rhs) const noexcept -> Unsigned {
-        if (*this >= rhs) {
+        if (value_ >= rhs.value_) {
             return Unsigned(unsigned_primitive_t<Primitive>(to_unsigned_bits(value_) -
                                                             to_unsigned_bits(rhs.value_)));
         }
@@ -1193,6 +1193,19 @@ struct f64_tag {};
 
 struct F32;
 struct F64;
+
+template<typename Value>
+constexpr auto float_powi(Value base, rstd::int32_t exponent, Value one) noexcept -> Value {
+    auto remaining = static_cast<rstd::uint32_t>(exponent);
+    if (exponent < 0) remaining = rstd::uint32_t(0) - remaining;
+    auto value = one;
+    while (remaining != 0) {
+        if ((remaining & 1u) != 0) value = value * base;
+        remaining >>= 1u;
+        if (remaining != 0) base = base * base;
+    }
+    return exponent < 0 ? one / value : value;
+}
 
 template<typename Derived, typename Primitive, typename Tag>
 class Floating {
@@ -1545,18 +1558,7 @@ public:
         requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Exponent>, I32>
     [[nodiscard]]
     constexpr auto powi(Exponent exponent) const noexcept -> Self {
-        auto const     raw       = exponent.to_primitive();
-        bool const     negative  = raw < 0;
-        rstd::uint32_t remaining = negative ? rstd::uint32_t(0) - static_cast<rstd::uint32_t>(raw)
-                                            : static_cast<rstd::uint32_t>(raw);
-        Self           value(Primitive(1));
-        Self           base = self();
-        while (remaining != 0) {
-            if ((remaining & 1u) != 0) value *= base;
-            remaining >>= 1u;
-            if (remaining != 0) base *= base;
-        }
-        return negative ? Self(Primitive(1)) / value : value;
+        return float_powi(self(), exponent.to_primitive(), Self(Primitive(1)));
     }
 
     [[nodiscard]]

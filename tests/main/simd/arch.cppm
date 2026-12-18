@@ -1,8 +1,10 @@
 module;
 #include <rstd/test/gtest.hpp>
+#if defined(__i386__) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
 export module rstd.core:simd_arch_tests;
-import :arch.x86;
 import :arch.arm;
 import :simd;
 
@@ -37,9 +39,9 @@ void reciprocal_estimates() {
         for (size_t i = 0; i < N; ++i) {
             auto x = input[usize(i)];
 #if defined(__SSE__)
-            auto scalar           = arch::x86::__m128 { x.to_primitive(), 0, 0, 0 };
-            auto expected_inverse = f32(arch::x86::_mm_rcp_ss(scalar)[0]);
-            auto expected_root    = f32(arch::x86::_mm_rsqrt_ss(scalar)[0]);
+            auto scalar           = __m128 { x.to_primitive(), 0, 0, 0 };
+            auto expected_inverse = f32(_mm_rcp_ss(scalar)[0]);
+            auto expected_root    = f32(_mm_rsqrt_ss(scalar)[0]);
 #elif defined(__ARM_NEON)
             auto scalar           = arch::arm::float32x2_t { x.to_primitive(), x.to_primitive() };
             auto expected_inverse = f32(arch::arm::vrecpe_f32(scalar)[0]);
@@ -66,9 +68,9 @@ TEST(Simd, ReciprocalEstimates) {
 #if defined(__i386__) || defined(__x86_64__)
 [[gnu::target("avx")]]
 auto avx_header_estimates() -> bool {
-    arch::x86::__m256 input { 1, 2, 3, 4, 8, 16, 32, 64 };
-    auto              inverse = arch::x86::_mm256_rcp_ps(input);
-    auto              root    = arch::x86::_mm256_rsqrt_ps(input);
+    __m256 input { 1, 2, 3, 4, 8, 16, 32, 64 };
+    auto   inverse = _mm256_rcp_ps(input);
+    auto   root    = _mm256_rsqrt_ps(input);
     for (size_t i = 0; i < 8; ++i) {
         if (f32(inverse[i] * input[i] - 1).abs() > f32(0.001)) return false;
         if (f32(root[i] * root[i] * input[i] - 1).abs() > f32(0.002)) return false;

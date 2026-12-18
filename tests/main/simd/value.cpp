@@ -16,6 +16,14 @@ static_assert(simd::LaneCount<1> && simd::LaneCount<64>);
 static_assert(! simd::LaneCount<0> && ! simd::LaneCount<3> && ! simd::LaneCount<128>);
 static_assert(Simd<u8, 16>::LANES == usize(16));
 
+template<typename I>
+concept GatherIndices =
+    requires(slice<f32> source, I indices) { Simd<f32, 4>::gather_or_default(source, indices); };
+
+static_assert(GatherIndices<Simd<usize, 4>> && GatherIndices<Simd<u32, 4>>);
+static_assert(! GatherIndices<Simd<i32, 4>> && ! GatherIndices<Simd<f32, 4>>);
+static_assert(! GatherIndices<Simd<u32, 8>>);
+
 template<typename T, size_t N>
 void unaligned_memory() {
     SCOPED_TRACE(__PRETTY_FUNCTION__);
@@ -80,6 +88,77 @@ TEST(Simd, UnalignedMemoryPreservesBitsAndSentinels) {
     unaligned_lanes<isize>();
     unaligned_lanes<f32>();
     unaligned_lanes<f64>();
+}
+
+template<typename T, size_t N>
+void gather_lanes() {
+    SCOPED_TRACE(__PRETTY_FUNCTION__);
+    using V = Simd<T, N>;
+    using I = Simd<usize, N>;
+    const array<T, 3> table { T(11), T(22), T(33) };
+    const usize       offsets[] { usize(2), usize(3), usize(0), usize(2), usize::MAX, usize(1) };
+    auto              indices  = I::from_array(array<usize, N>::from_fn([&](usize i) {
+        return offsets[i.to_primitive() % 6];
+    }));
+    auto              fallback = V::from_array(array<T, N>::from_fn([](usize i) {
+        return T(i.to_primitive() + 40);
+    }));
+    auto              enabled  = indices.simd_ne(I::splat(usize(0)));
+    auto              zeroed   = V::gather_or_default(table.as_slice(), indices);
+    auto              loaded   = V::gather_or(table.as_slice(), indices, fallback);
+    auto              masked   = V::gather_select(table.as_slice(), enabled, indices, fallback);
+    for (usize i; i < V::LANES; ++i) {
+        auto index = indices[i];
+        bool valid = index < table.len();
+        EXPECT_EQ(zeroed[i], valid ? table[index] : T());
+        EXPECT_EQ(loaded[i], valid ? table[index] : fallback[i]);
+        EXPECT_EQ(masked[i], valid && index != usize() ? table[index] : fallback[i]);
+    }
+    EXPECT_TRUE(V::gather_or({}, indices, fallback) == fallback);
+    EXPECT_TRUE(V::gather_select(table.as_slice(), Mask<N>::splat(false), indices, fallback) ==
+                fallback);
+}
+
+TEST(Simd, GatherUsesOnlyEnabledInBoundsIndices) {
+    gather_lanes<u8, 64>();
+    gather_lanes<i8, 32>();
+    gather_lanes<u16, 16>();
+    gather_lanes<i16, 8>();
+    gather_lanes<u32, 4>();
+    gather_lanes<i32, 2>();
+    gather_lanes<u64, 1>();
+    gather_lanes<i64, 8>();
+    gather_lanes<usize, 8>();
+    gather_lanes<isize, 8>();
+    gather_lanes<f32, 8>();
+    gather_lanes<f64, 8>();
+}
+
+TEST(Simd, GatherPreservesIndexAndLengthWidths) {
+    using V = Simd<u16, 4>;
+    array<u16, 256> table {};
+    table[usize(128)] = u16(7);
+    table[usize(255)] = u16(9);
+    auto narrow       = Simd<u8, 4>::from_array({ u8(255), u8(128), u8(0), u8(128) });
+    auto expected     = V::from_array({ u16(9), u16(7), u16(0), u16(7) });
+    EXPECT_TRUE(V::gather_or_default(table.as_slice(), narrow) == expected);
+    auto words  = Simd<u16, 4>::from_array({ u16(255), u16(256), u16(32768), u16(128) });
+    auto bounds = V::from_array({ u16(9), u16(42), u16(42), u16(7) });
+    EXPECT_TRUE(V::gather_or(table.as_slice(), words, V::splat(u16(42))) == bounds);
+    auto wide = Simd<u64, 4>::from_array({ u64(255), u64(0x100000080ULL), u64::MAX, u64(128) });
+    EXPECT_TRUE(V::gather_or(table.as_slice(), wide, V::splat(u16(42))) == bounds);
+}
+
+TEST(Simd, GatherPreservesLoadedAndFallbackBits) {
+    using V = Simd<f32, 4>;
+    using I = Simd<u32, 4>;
+    const array<f32, 2> table { f32::from_bits(u32(0x7fc01234)), f32(-0.0f) };
+    auto                indices = I::from_array({ u32(1), u32(0), u32::MAX, u32(1) });
+    auto fallback = V::from_bits(I::from_array({ u32(), u32(), u32(0x80000000), u32(0x7fc05678) }));
+    auto result = V::gather_select(table.as_slice(), Mask<4>::first_n(usize(3)), indices, fallback);
+    auto expected =
+        I::from_array({ u32(0x80000000), u32(0x7fc01234), u32(0x80000000), u32(0x7fc05678) });
+    EXPECT_TRUE(result.to_bits() == expected);
 }
 
 template<typename T, size_t N>
@@ -226,6 +305,28 @@ void guard_pages() {
             ASSERT_TRUE((memchr::memchr(u8(0), s).unwrap() == usize(n - 1)));
         }
     }
+    auto gather_tail = [&]<typename T>() {
+        using V    = Simd<T, 4>;
+        using I    = Simd<u32, 4>;
+        using Tail = array<T, 1>;
+        static_assert(sizeof(Tail) == sizeof(T));
+        [[unsafe]] {
+            auto* tail =
+                rstd::construct_at(reinterpret_cast<Tail*>(raw + page - sizeof(Tail)), T(7));
+            volatile unsigned zero = 0;
+            auto indices  = I::from_array({ u32(zero), u32(zero + 1), u32(zero), u32(zero + 2) });
+            auto expected = V::from_array({ T(7), T(99), T(7), T(99) });
+            auto fallback = V::splat(T(99));
+            EXPECT_TRUE(V::gather_or(tail->as_slice(), indices, fallback) == expected);
+            auto enabled = indices.simd_eq(I());
+            EXPECT_TRUE(V::gather_select_unchecked(tail->as_slice(), enabled, indices, fallback) ==
+                        expected);
+        }
+    };
+    gather_tail.template operator()<u8>();
+    gather_tail.template operator()<u16>();
+    gather_tail.template operator()<f32>();
+    gather_tail.template operator()<f64>();
 }
 
 #endif

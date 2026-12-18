@@ -58,6 +58,68 @@ auto same_float(T a, T b) -> bool {
     return (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits();
 }
 
+template<typename T>
+auto close_math(T actual, T expected) -> bool {
+    if (! actual.is_finite() || ! expected.is_finite() || actual == T(0) || expected == T(0))
+        return same_float(actual, expected);
+    return actual.is_sign_negative() == expected.is_sign_negative() &&
+           actual.to_bits().abs_diff(expected.to_bits()).to_primitive() <= 4;
+}
+
+template<typename T, size_t N>
+void floating_math() {
+    SCOPED_TRACE(__PRETTY_FUNCTION__);
+    using V = Simd<T, N>;
+    struct Input {
+        T base;
+        T exponent;
+    };
+    const Input      cases[] { { T(0), T(0) },
+                               { T(-0.0), T(-3) },
+                               { T(-0.0), T(3) },
+                               { T(-1), T::INFINITY_ },
+                               { T(-2), T(3) },
+                               { T(-2), T(-2) },
+                               { T(-2), T(0.5) },
+                               { T(1), T::NAN_ },
+                               { T(0.25), T(2.4) },
+                               { T(1.75), T(-0.45) },
+                               { T::NAN_, T(0) },
+                               { T::INFINITY_, T(-1) },
+                               { T::NEG_INFINITY, T(3) },
+                               { T::MIN_POSITIVE, T(0.5) },
+                               { T::MAX, T(2) },
+                               { T(0).next_up(), T(1) } };
+    constexpr size_t count = sizeof(cases) / sizeof(Input);
+    for (size_t start = 0; start < count; start += N) {
+        array<T, N> bases {}, exponents {};
+        for (size_t i = 0; i < N; ++i) {
+            const auto& input   = cases[(start + i) % count];
+            bases[usize(i)]     = input.base;
+            exponents[usize(i)] = input.exponent;
+        }
+        auto x = V::from_array(bases), y = V::from_array(exponents);
+        auto exp = x.exp(), exp2 = x.exp2(), ln = x.ln(), log2 = x.log2(), log10 = x.log10();
+        auto varying = x.powf(y), uniform = x.powf(T(2.4));
+        for (usize i {}; i < V::LANES; ++i) {
+            auto v = bases[i];
+            ASSERT_TRUE(close_math(exp[i], v.exp()));
+            ASSERT_TRUE(close_math(exp2[i], v.exp2()));
+            ASSERT_TRUE(close_math(ln[i], v.ln()));
+            ASSERT_TRUE(close_math(log2[i], v.log2()));
+            ASSERT_TRUE(close_math(log10[i], v.log10()));
+            ASSERT_TRUE(close_math(varying[i], v.powf(exponents[i])));
+            ASSERT_TRUE(close_math(uniform[i], v.powf(T(2.4))));
+        }
+        const i32 powers[] { i32::MIN, i32(-3), i32(0), i32(2), i32(7), i32::MAX };
+        for (auto power : powers) {
+            auto result = x.powi(power);
+            for (usize i {}; i < V::LANES; ++i)
+                ASSERT_TRUE(same_float(result[i], bases[i].powi(power)));
+        }
+    }
+}
+
 template<typename T, size_t N>
 void floating_extended() {
     SCOPED_TRACE(__PRETTY_FUNCTION__);
@@ -225,13 +287,24 @@ void float_integer_boundaries() {
 
 template<typename T>
 void widths() {
+    using V = Simd<T, 4>;
+    static_assert(requires(V x) { x.exp(); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.exp2(); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.ln(); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.log2(); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.log10(); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.powf(x); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.powf(T(1)); } == simd::FloatElement<T>);
+    static_assert(requires(V x) { x.powi(i32(1)); } == simd::FloatElement<T>);
     [&]<size_t... K>(mtp::index_sequence<K...>) {
         (([] {
              constexpr size_t N = size_t(1) << K;
              if constexpr (simd::IntegerElement<T>)
                  integer_extended<T, N>();
-             else
+             else {
                  floating_extended<T, N>();
+                 floating_math<T, N>();
+             }
              rearrange<T, N>();
          }()),
          ...);
