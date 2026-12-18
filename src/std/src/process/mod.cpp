@@ -903,8 +903,11 @@ auto Spawn::spawn(rstd::process::Command&     cmd,
     const auto& input  = cmd.cfg_stdin_;
     const auto& output = cmd.cfg_stdout_ ? *cmd.cfg_stdout_ : default_output;
     const auto& errors = cmd.cfg_stderr_ ? *cmd.cfg_stderr_ : default_output;
-    const rstd::array<const rstd::process::Stdio*, 3> configs { &input, &output, &errors };
-    for (const auto* config : configs) {
+    using StdioRef = ref<rstd::process::Stdio>;
+    const rstd::array<StdioRef, 3> configs {
+        StdioRef::from_ref(input), StdioRef::from_ref(output), StdioRef::from_ref(errors)
+    };
+    for (const auto& config : configs) {
         if (config->kind == rstd::process::Stdio::Fd_ && ! config->fd_.is_open())
             return Err(rstd::io::Error::from_kind(
                 rstd::io::ErrorKind { rstd::io::ErrorKind::InvalidInput }));
@@ -989,7 +992,7 @@ auto Spawn::spawn(rstd::process::Command&     cmd,
 #endif
     };
 
-    for (usize i; i < usize(3); ++i) {
+    for (usize i; i < configs.len(); ++i) {
         const auto& config = *configs[i];
         auto result = prepare_stdio(context.streams[i], config.kind, config.fd_, i == usize());
         if (! result) return Err(rstd::move(result).unwrap_err());
