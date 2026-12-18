@@ -426,17 +426,19 @@ auto child_environment(bool clear, const ::alloc::vec::Vec<rstd::process::EnvAct
 
 using PipeDescriptors = rstd::array<int, 2>;
 
+struct ChildStdio {
+    int             source { -1 };
+    bool            null_device {};
+    os::fd::OwnedFd child;
+    os::fd::OwnedFd parent;
+};
+
 struct SpawnContext {
     const char*          program {};
     char* const*         arguments {};
     char**               environment {};
     const char*          directory {};
-    rstd::process::Stdio stdin_config {};
-    rstd::process::Stdio stdout_config {};
-    rstd::process::Stdio stderr_config {};
-    PipeDescriptors&     stdin_pipe;
-    PipeDescriptors&     stdout_pipe;
-    PipeDescriptors&     stderr_pipe;
+    rstd::array<ChildStdio, 3> streams {};
     bool                 requires_fork {};
     Option<i32>          process_group;
 #if RSTD_OS_LINUX
@@ -459,28 +461,50 @@ auto close_pipe(PipeDescriptors& pipe) -> void {
     pipe[usize(1)] = -1;
 }
 
-auto close_spawn_pipes(const SpawnContext& context) -> void {
-    close_pipe(context.stdin_pipe);
-    close_pipe(context.stdout_pipe);
-    close_pipe(context.stderr_pipe);
-}
-
-auto add_pipe_actions(libc::posix_spawn_file_actions_t* actions, int source, int unused, int target)
-    -> int {
-    if (source != target) {
-        auto error = libc::posix_spawn_file_actions_adddup2(actions, source, target);
-        if (error != 0) return error;
-        error = libc::posix_spawn_file_actions_addclose(actions, source);
-        if (error != 0) return error;
-    }
-    if (unused != source && unused != target) {
-        return libc::posix_spawn_file_actions_addclose(actions, unused);
+// Keep redirection sources clear of all three destinations even if a standard fd was closed.
+auto make_pipe(PipeDescriptors& pipe) -> int {
+    if (libc::pipe2(pipe.as_mut_slice().as_raw_ptr(), libc::O_CLOEXEC) == -1)
+        return libc::get_errno();
+    for (auto& fd : pipe) {
+        if (fd > 2) continue;
+        auto copy = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3);
+        if (copy < 0) {
+            auto error = libc::get_errno();
+            close_pipe(pipe);
+            return error;
+        }
+        libc::close(fd);
+        fd = copy;
     }
     return 0;
 }
 
-auto add_null_action(libc::posix_spawn_file_actions_t* actions, int target, int flags) -> int {
-    return libc::posix_spawn_file_actions_addopen(actions, target, "/dev/null", flags, 0);
+auto prepare_stdio(ChildStdio&                stream,
+                   rstd::process::Stdio::Kind kind,
+                   const os::fd::OwnedFd&     fd,
+                   bool                       input) -> rstd::io::Result<empty> {
+    using rstd::process::Stdio;
+    if (kind == Stdio::Piped_) {
+        PipeDescriptors pipe { -1, -1 };
+        if (auto error = make_pipe(pipe))
+            return Err(rstd::io::Error::from_raw_os_error(i32(error)));
+        [[unsafe]] {
+            stream.child  = os::fd::OwnedFd::from_raw_fd(pipe[usize(input ? 0 : 1)]);
+            stream.parent = os::fd::OwnedFd::from_raw_fd(pipe[usize(input ? 1 : 0)]);
+        }
+        stream.source = stream.child.as_raw_fd();
+    } else if (kind == Stdio::Fd_) {
+        stream.source = fd.as_raw_fd();
+        if (stream.source <= 2) {
+            auto copy = fd.try_clone();
+            if (! copy) return Err(rstd::move(copy).unwrap_err());
+            stream.child  = rstd::move(copy).unwrap();
+            stream.source = stream.child.as_raw_fd();
+        }
+    } else {
+        stream.null_device = kind == Stdio::Null_;
+    }
+    return Ok(empty {});
 }
 
 auto try_posix_spawn(const SpawnContext& context)
@@ -502,23 +526,16 @@ auto try_posix_spawn(const SpawnContext& context)
         return Err(rstd::io::error::Error::from_raw_os_error(i32(error)));
     }
 
-    if (context.stdin_config.kind == rstd::process::Stdio::Piped_) {
-        error = add_pipe_actions(
-            &actions, context.stdin_pipe[usize(0)], context.stdin_pipe[usize(1)], 0);
-    } else if (context.stdin_config.kind == rstd::process::Stdio::Null_) {
-        error = add_null_action(&actions, 0, libc::O_RDONLY);
-    }
-    if (error == 0 && context.stdout_config.kind == rstd::process::Stdio::Piped_) {
-        error = add_pipe_actions(
-            &actions, context.stdout_pipe[usize(1)], context.stdout_pipe[usize(0)], 1);
-    } else if (error == 0 && context.stdout_config.kind == rstd::process::Stdio::Null_) {
-        error = add_null_action(&actions, 1, libc::O_WRONLY);
-    }
-    if (error == 0 && context.stderr_config.kind == rstd::process::Stdio::Piped_) {
-        error = add_pipe_actions(
-            &actions, context.stderr_pipe[usize(1)], context.stderr_pipe[usize(0)], 2);
-    } else if (error == 0 && context.stderr_config.kind == rstd::process::Stdio::Null_) {
-        error = add_null_action(&actions, 2, libc::O_WRONLY);
+    for (int target = 0; error == 0 && target < 3; ++target) {
+        const auto& stream = context.streams[usize(target)];
+        if (stream.source >= 0) {
+            error = libc::posix_spawn_file_actions_adddup2(&actions, stream.source, target);
+            if (error == 0)
+                error = libc::posix_spawn_file_actions_addclose(&actions, stream.source);
+        } else if (stream.null_device) {
+            error = libc::posix_spawn_file_actions_addopen(
+                &actions, target, "/dev/null", target == 0 ? libc::O_RDONLY : libc::O_WRONLY, 0);
+        }
     }
     if (error == 0 && addchdir != nullptr) {
         [[unsafe]] { error = addchdir(&actions, context.directory); }
@@ -564,12 +581,6 @@ auto child_spawn_failure(int error_pipe) -> void {
     libc::_exit(127);
 }
 
-auto redirect_child_pipe(int source, int unused, int target, int error_pipe) -> void {
-    if (source != target && libc::dup2(source, target) == -1) child_spawn_failure(error_pipe);
-    if (source != target) libc::close(source);
-    if (unused != source && unused != target) libc::close(unused);
-}
-
 auto redirect_child_null(int target, int flags, int error_pipe) -> void {
     auto descriptor = libc::open("/dev/null", flags);
     if (descriptor == -1) child_spawn_failure(error_pipe);
@@ -588,9 +599,8 @@ auto wait_after_spawn_failure(libc::pid_t child_pid) -> void {
 auto fork_exec(const SpawnContext& context)
     -> rstd::result::Result<libc::pid_t, rstd::io::error::Error> {
     auto error_pipe = PipeDescriptors { -1, -1 };
-    if (libc::pipe2(error_pipe.as_mut_slice().as_raw_ptr(), libc::O_CLOEXEC) == -1) {
-        return Err(rstd::io::error::Error::from_raw_os_error(i32(libc::get_errno())));
-    }
+    if (auto error = make_pipe(error_pipe))
+        return Err(rstd::io::error::Error::from_raw_os_error(i32(error)));
 #if RSTD_OS_LINUX
     auto pidfd_channel = PipeDescriptors { -1, -1 };
     if (context.pidfd &&
@@ -632,29 +642,16 @@ auto fork_exec(const SpawnContext& context)
             child_spawn_failure(error_pipe[usize(1)]);
         }
 
-        if (context.stdin_config.kind == rstd::process::Stdio::Piped_) {
-            redirect_child_pipe(context.stdin_pipe[usize(0)],
-                                context.stdin_pipe[usize(1)],
-                                0,
-                                error_pipe[usize(1)]);
-        } else if (context.stdin_config.kind == rstd::process::Stdio::Null_) {
-            redirect_child_null(0, libc::O_RDONLY, error_pipe[usize(1)]);
-        }
-        if (context.stdout_config.kind == rstd::process::Stdio::Piped_) {
-            redirect_child_pipe(context.stdout_pipe[usize(1)],
-                                context.stdout_pipe[usize(0)],
-                                1,
-                                error_pipe[usize(1)]);
-        } else if (context.stdout_config.kind == rstd::process::Stdio::Null_) {
-            redirect_child_null(1, libc::O_WRONLY, error_pipe[usize(1)]);
-        }
-        if (context.stderr_config.kind == rstd::process::Stdio::Piped_) {
-            redirect_child_pipe(context.stderr_pipe[usize(1)],
-                                context.stderr_pipe[usize(0)],
-                                2,
-                                error_pipe[usize(1)]);
-        } else if (context.stderr_config.kind == rstd::process::Stdio::Null_) {
-            redirect_child_null(2, libc::O_WRONLY, error_pipe[usize(1)]);
+        for (int target = 0; target < 3; ++target) {
+            const auto& stream = context.streams[usize(target)];
+            if (stream.source >= 0) {
+                if (libc::dup2(stream.source, target) == -1)
+                    child_spawn_failure(error_pipe[usize(1)]);
+                libc::close(stream.source);
+            } else if (stream.null_device) {
+                redirect_child_null(
+                    target, target == 0 ? libc::O_RDONLY : libc::O_WRONLY, error_pipe[usize(1)]);
+            }
         }
 
         libc::environ = context.environment;
@@ -899,8 +896,19 @@ auto null_handle(bool input, libc::SECURITY_ATTRIBUTES& security)
 }
 #endif
 
-auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
+auto Spawn::spawn(rstd::process::Command&     cmd,
+                  const rstd::process::Stdio& default_output,
+                  bool                        async_pipes)
     -> rstd::result::Result<rstd::process::Child, rstd::io::error::Error> {
+    const auto& input  = cmd.cfg_stdin_;
+    const auto& output = cmd.cfg_stdout_ ? *cmd.cfg_stdout_ : default_output;
+    const auto& errors = cmd.cfg_stderr_ ? *cmd.cfg_stderr_ : default_output;
+    const rstd::array<const rstd::process::Stdio*, 3> configs { &input, &output, &errors };
+    for (const auto* config : configs) {
+        if (config->kind == rstd::process::Stdio::Fd_ && ! config->fd_.is_open())
+            return Err(rstd::io::Error::from_kind(
+                rstd::io::ErrorKind { rstd::io::ErrorKind::InvalidInput }));
+    }
 #if RSTD_OS_UNIX
     (void)async_pipes;
     using namespace rstd::process;
@@ -937,57 +945,8 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
     }
     argv_buf.push(nullptr);
 
-    auto stdin_pipe  = PipeDescriptors { -1, -1 };
-    auto stdout_pipe = PipeDescriptors { -1, -1 };
-    auto stderr_pipe = PipeDescriptors { -1, -1 };
-
-    auto make_pipe = [](PipeDescriptors& fds) -> bool {
-        return libc::pipe2(fds.as_mut_slice().as_raw_ptr(), libc::O_CLOEXEC) == 0;
-    };
-
-    // stdin
-    if (cmd.cfg_stdin_.kind == Stdio::Piped_) {
-        if (! make_pipe(stdin_pipe)) {
-            auto error = libc::get_errno();
-            close_pipe(stdin_pipe);
-            close_pipe(stdout_pipe);
-            close_pipe(stderr_pipe);
-            return Err(rstd::io::error::Error::from_raw_os_error(i32(error)));
-        }
-    }
-
-    // stdout
-    if (cmd.cfg_stdout_.kind == Stdio::Piped_) {
-        if (! make_pipe(stdout_pipe)) {
-            auto error = libc::get_errno();
-            close_pipe(stdin_pipe);
-            close_pipe(stdout_pipe);
-            close_pipe(stderr_pipe);
-            return Err(rstd::io::error::Error::from_raw_os_error(i32(error)));
-        }
-    }
-
-    // stderr
-    if (cmd.cfg_stderr_.kind == Stdio::Piped_) {
-        if (! make_pipe(stderr_pipe)) {
-            auto error = libc::get_errno();
-            close_pipe(stdin_pipe);
-            close_pipe(stdout_pipe);
-            close_pipe(stderr_pipe);
-            return Err(rstd::io::error::Error::from_raw_os_error(i32(error)));
-        }
-    }
-
     auto environment = child_environment(cmd.env_clear_, cmd.env_actions_);
-    if (environment.is_err()) {
-        auto context = SpawnContext {
-            .stdin_pipe  = stdin_pipe,
-            .stdout_pipe = stdout_pipe,
-            .stderr_pipe = stderr_pipe,
-        };
-        close_spawn_pipes(context);
-        return Err(rstd::move(environment).unwrap_err());
-    }
+    if (environment.is_err()) return Err(rstd::move(environment).unwrap_err());
     auto environment_values = rstd::move(environment).unwrap();
     auto environment_pointers =
         ::alloc::vec::Vec<char*>::with_capacity(environment_values.len() + usize(1));
@@ -1023,12 +982,6 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
         .arguments     = argv_buf.as_mut_ptr(),
         .environment   = environment_pointers.as_mut_ptr(),
         .directory     = directory.is_some() ? directory->as_ptr() : nullptr,
-        .stdin_config  = cmd.cfg_stdin_,
-        .stdout_config = cmd.cfg_stdout_,
-        .stderr_config = cmd.cfg_stderr_,
-        .stdin_pipe    = stdin_pipe,
-        .stdout_pipe   = stdout_pipe,
-        .stderr_pipe   = stderr_pipe,
         .requires_fork = path_changed && ! program_is_path,
         .process_group = cmd.process_group_,
 #if RSTD_OS_LINUX
@@ -1036,39 +989,33 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
 #endif
     };
 
-    auto spawned = try_posix_spawn(context);
-    if (spawned.is_err()) {
-        close_spawn_pipes(context);
-        return Err(rstd::move(spawned).unwrap_err());
+    for (usize i; i < usize(3); ++i) {
+        const auto& config = *configs[i];
+        auto result = prepare_stdio(context.streams[i], config.kind, config.fd_, i == usize());
+        if (! result) return Err(rstd::move(result).unwrap_err());
     }
+    auto spawned = try_posix_spawn(context);
+    if (spawned.is_err()) return Err(rstd::move(spawned).unwrap_err());
     auto child_pid = libc::pid_t(-1);
     if (spawned->is_some()) {
         child_pid = spawned->take().unwrap();
     } else {
         auto forked = fork_exec(context);
-        if (forked.is_err()) {
-            close_spawn_pipes(context);
-            return Err(rstd::move(forked).unwrap_err());
-        }
+        if (forked.is_err()) return Err(rstd::move(forked).unwrap_err());
         child_pid = forked.unwrap();
     }
-
-    if (stdin_pipe[usize(0)] >= 0) libc::close(stdin_pipe[usize(0)]);
-    if (stdout_pipe[usize(1)] >= 0) libc::close(stdout_pipe[usize(1)]);
-    if (stderr_pipe[usize(1)] >= 0) libc::close(stderr_pipe[usize(1)]);
 
     Child child;
     child.pid = child_pid;
 #if RSTD_OS_LINUX
     child.pidfd_ = rstd::move(pidfd);
 #endif
-    [[unsafe]] {
-        if (stdin_pipe[usize(1)] >= 0) child.stdin_pipe = Some(ChildStdin(stdin_pipe[usize(1)]));
-        if (stdout_pipe[usize(0)] >= 0)
-            child.stdout_pipe = Some(ChildStdout(stdout_pipe[usize(0)]));
-        if (stderr_pipe[usize(0)] >= 0)
-            child.stderr_pipe = Some(ChildStderr(stderr_pipe[usize(0)]));
-    }
+    auto& in  = context.streams[usize(0)].parent;
+    auto& out = context.streams[usize(1)].parent;
+    auto& err = context.streams[usize(2)].parent;
+    if (in.is_open()) child.stdin_pipe = Some(ChildStdin(rstd::move(in)));
+    if (out.is_open()) child.stdout_pipe = Some(ChildStdout(rstd::move(out)));
+    if (err.is_open()) child.stderr_pipe = Some(ChildStderr(rstd::move(err)));
     return Ok(rstd::move(child));
 #elif RSTD_OS_WINDOWS
     using namespace rstd::process;
@@ -1097,12 +1044,12 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
         null_stderr = libc::M_INVALID_HANDLE_VALUE;
     };
 
-    if (cmd.cfg_stdin_.kind == Stdio::Piped_) {
+    if (input.kind == Stdio::Piped_) {
         auto created = windows_pipe(true, security, async_pipes);
         if (created.is_err()) return Err(rstd::move(created).unwrap_err());
         stdin_pipe = rstd::move(created).unwrap();
     }
-    if (cmd.cfg_stdout_.kind == Stdio::Piped_) {
+    if (output.kind == Stdio::Piped_) {
         auto created = windows_pipe(false, security, async_pipes);
         if (created.is_err()) {
             auto error = rstd::move(created).unwrap_err();
@@ -1111,7 +1058,7 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
         }
         stdout_pipe = rstd::move(created).unwrap();
     }
-    if (cmd.cfg_stderr_.kind == Stdio::Piped_) {
+    if (errors.kind == Stdio::Piped_) {
         auto created = windows_pipe(false, security, async_pipes);
         if (created.is_err()) {
             auto error = rstd::move(created).unwrap_err();
@@ -1125,9 +1072,11 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
     startup.cb      = sizeof(startup);
     startup.dwFlags = libc::M_STARTF_USESTDHANDLES;
 
-    if (cmd.cfg_stdin_.kind == Stdio::Piped_) {
+    if (input.kind == Stdio::Piped_) {
         startup.hStdInput = stdin_pipe.child;
-    } else if (cmd.cfg_stdin_.kind == Stdio::Null_) {
+    } else if (input.kind == Stdio::Fd_) {
+        startup.hStdInput = input.fd_.as_raw_fd();
+    } else if (input.kind == Stdio::Null_) {
         auto opened = null_handle(true, security);
         if (opened.is_err()) {
             auto error = rstd::move(opened).unwrap_err();
@@ -1140,9 +1089,11 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
         startup.hStdInput = libc::GetStdHandle(libc::M_STD_INPUT_HANDLE);
     }
 
-    if (cmd.cfg_stdout_.kind == Stdio::Piped_) {
+    if (output.kind == Stdio::Piped_) {
         startup.hStdOutput = stdout_pipe.child;
-    } else if (cmd.cfg_stdout_.kind == Stdio::Null_) {
+    } else if (output.kind == Stdio::Fd_) {
+        startup.hStdOutput = output.fd_.as_raw_fd();
+    } else if (output.kind == Stdio::Null_) {
         auto opened = null_handle(false, security);
         if (opened.is_err()) {
             auto error = rstd::move(opened).unwrap_err();
@@ -1155,9 +1106,11 @@ auto Spawn::spawn(rstd::process::Command& cmd, bool async_pipes)
         startup.hStdOutput = libc::GetStdHandle(libc::M_STD_OUTPUT_HANDLE);
     }
 
-    if (cmd.cfg_stderr_.kind == Stdio::Piped_) {
+    if (errors.kind == Stdio::Piped_) {
         startup.hStdError = stderr_pipe.child;
-    } else if (cmd.cfg_stderr_.kind == Stdio::Null_) {
+    } else if (errors.kind == Stdio::Fd_) {
+        startup.hStdError = errors.fd_.as_raw_fd();
+    } else if (errors.kind == Stdio::Null_) {
         auto opened = null_handle(false, security);
         if (opened.is_err()) {
             auto error = rstd::move(opened).unwrap_err();

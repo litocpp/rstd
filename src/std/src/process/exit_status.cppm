@@ -72,22 +72,4 @@ struct OutputObserver {
     void (*notify)(void*, OutputStream, slice<u8>) noexcept {};
 };
 
-/// Describes how to configure a child process's standard I/O stream.
-struct Stdio {
-    enum Kind : rstd::uint8_t
-    {
-        Inherit_,
-        Null_,
-        Piped_
-    };
-    Kind kind;
-
-    /// The child inherits the corresponding stream from the parent.
-    static constexpr auto inherit() noexcept -> Stdio { return { Inherit_ }; }
-    /// The child's stream is connected to `/dev/null`.
-    static constexpr auto null() noexcept -> Stdio { return { Null_ }; }
-    /// A new pipe is created between parent and child.
-    static constexpr auto piped() noexcept -> Stdio { return { Piped_ }; }
-};
-
 } // namespace rstd::process

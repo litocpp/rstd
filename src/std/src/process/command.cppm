@@ -10,6 +10,7 @@ export import rstd.os.fd;
 export import rstd.os.handle;
 #endif
 export import rstd.alloc;
+import :fs;
 import rstd.sys.io.stdio;
 #if RSTD_OS_LINUX
 export import :os.linux.pidfd;
@@ -219,10 +220,65 @@ public:
 
 namespace rstd::sys::process_impl
 {
+struct Spawn;
+} // namespace rstd::sys::process_impl
+
+export namespace rstd::process
+{
+
+/// A standard stream configuration owned by the command across spawns.
+struct Stdio {
+    enum Kind : rstd::uint8_t
+    {
+        Inherit_,
+        Null_,
+        Piped_,
+        Fd_
+    };
+    Kind kind { Inherit_ };
+
+    Stdio() = default;
+    explicit Stdio(os::fd::OwnedFd fd) noexcept: kind(Fd_), fd_(rstd::move(fd)) {}
+
+    static auto inherit() noexcept -> Stdio { return {}; }
+    static auto null() noexcept -> Stdio { return Stdio(Null_); }
+    static auto piped() noexcept -> Stdio { return Stdio(Piped_); }
+
+private:
+    explicit Stdio(Kind value) noexcept: kind(value) {}
+    os::fd::OwnedFd fd_;
+    friend sys::process_impl::Spawn;
+};
+
+} // namespace rstd::process
+
+namespace rstd
+{
+
+template<>
+struct Impl<convert::From<os::fd::OwnedFd>, process::Stdio> {
+    static auto from(os::fd::OwnedFd fd) -> process::Stdio {
+        return process::Stdio(rstd::move(fd));
+    }
+};
+
+template<>
+struct Impl<convert::From<fs::File>, process::Stdio> {
+    static auto from(fs::File file) -> process::Stdio {
+        return process::Stdio(rstd::move(file).into_owned_fd());
+    }
+};
+
+} // namespace rstd
+
+namespace rstd::sys::process_impl
+{
 auto environment_keys_equal(ref<ffi::OsStr> left, ref<ffi::OsStr> right) -> bool;
 
 struct Spawn {
-    static auto spawn(rstd::process::Command& cmd, bool async_pipes = false)
+    static auto spawn(rstd::process::Command&     cmd,
+                      const rstd::process::Stdio& default_output,
+                      bool                        async_pipes = false)
         -> rstd::result::Result<rstd::process::Child, rstd::io::error::Error>;
 };
 } // namespace rstd::sys::process_impl
@@ -377,8 +433,8 @@ class Command {
     Vec<EnvAction>  env_actions_ {};
     Option<PathBuf> cwd_ {};
     Stdio           cfg_stdin_ { Stdio::inherit() };
-    Stdio           cfg_stdout_ { Stdio::inherit() };
-    Stdio           cfg_stderr_ { Stdio::inherit() };
+    Option<Stdio>   cfg_stdout_;
+    Option<Stdio>   cfg_stderr_;
     bool            env_clear_ { false };
 #if RSTD_OS_UNIX
     Option<i32> process_group_;
@@ -474,27 +530,29 @@ public:
 
     /// Configures the child process's standard input.
     auto set_stdin(Stdio s) -> Command& {
-        cfg_stdin_ = s;
+        cfg_stdin_ = rstd::move(s);
         return *this;
     }
     /// Configures the child process's standard output.
     auto set_stdout(Stdio s) -> Command& {
-        cfg_stdout_ = s;
+        cfg_stdout_ = Some(rstd::move(s));
         return *this;
     }
     /// Configures the child process's standard error.
     auto set_stderr(Stdio s) -> Command& {
-        cfg_stderr_ = s;
+        cfg_stderr_ = Some(rstd::move(s));
         return *this;
     }
 
     /// Spawns the child process.
-    auto spawn() -> io::Result<Child> { return sys::process_impl::Spawn::spawn(*this); }
+    auto spawn() -> io::Result<Child> {
+        return sys::process_impl::Spawn::spawn(*this, Stdio::inherit());
+    }
 
 #if RSTD_OS_WINDOWS
     // Piped parent endpoints are overlapped handles for transfer to an asynchronous I/O owner.
     auto spawn_with_async_pipes() -> io::Result<Child> {
-        return sys::process_impl::Spawn::spawn(*this, true);
+        return sys::process_impl::Spawn::spawn(*this, Stdio::inherit(), true);
     }
 #endif
 
@@ -505,11 +563,9 @@ public:
         return child.unwrap().wait();
     }
 
-    /// Executes the command, waits for it, and collects stdout/stderr.
+    /// Executes the command, waits for it, and collects streams without explicit redirection.
     auto output() -> io::Result<Output> {
-        cfg_stdout_ = Stdio::piped();
-        cfg_stderr_ = Stdio::piped();
-        auto child  = spawn();
+        auto child = sys::process_impl::Spawn::spawn(*this, Stdio::piped());
         if (child.is_err()) return Err(child.unwrap_err());
         return child.unwrap().wait_with_output();
     }
@@ -518,9 +574,7 @@ public:
     /// The observer's context must stay valid for the call and support concurrent notifications.
     [[unsafe]]
     auto output(OutputObserver observer) -> io::Result<Output> {
-        cfg_stdout_ = Stdio::piped();
-        cfg_stderr_ = Stdio::piped();
-        auto child  = spawn();
+        auto child = sys::process_impl::Spawn::spawn(*this, Stdio::piped());
         if (child.is_err()) return Err(child.unwrap_err());
         [[unsafe]] { return child.unwrap().wait_with_output(observer); }
     }

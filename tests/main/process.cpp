@@ -62,6 +62,55 @@ TEST(Process, CommandStatusFalse) {
     EXPECT_EQ(res.unwrap().code().unwrap(), rstd::i32(1));
 }
 
+TEST(Process, StdioFilesSurviveRepeatedSpawnsAndReplacement) {
+    using rstd::fs::File;
+    using rstd::process::Stdio;
+    auto temp   = rstd::fs::TempDir::make("rstd-stdio"_str).unwrap();
+    auto root   = rstd::path::PathBuf::from(temp.path());
+    auto input  = root.join("input"_str);
+    auto output = root.join("output"_str);
+    auto errors = root.join("errors"_str);
+    rstd::fs::write(input.as_path(), "one\ntwo\nthree\nfour\n"_bytes).unwrap();
+
+    auto command = rstd::process::Command::make("sh"_str);
+    command.arg("-c"_str).arg("read line || exit 1; echo $line; echo err >&2"_str);
+    {
+        auto file = File::open(input.as_path()).unwrap();
+        command.set_stdin(rstd::into(file.as_fd().try_clone_to_owned().unwrap()));
+    }
+    command.set_stdout(rstd::into(File::create(output.as_path()).unwrap()));
+    command.set_stderr(rstd::into(File::create(errors.as_path()).unwrap()));
+    ASSERT_TRUE(command.status().unwrap().success());
+    command.env("PATH"_str, "/usr/bin:/bin"_str);
+    auto captured = command.output().unwrap();
+    ASSERT_TRUE(captured.status.success());
+    EXPECT_TRUE(captured.stdout_buf.is_empty());
+    EXPECT_TRUE(captured.stderr_buf.is_empty());
+    EXPECT_EQ(rstd::fs::read_to_string(output.as_path()).unwrap(), "one\ntwo\n"_str);
+    EXPECT_EQ(rstd::fs::read_to_string(errors.as_path()).unwrap(), "err\nerr\n"_str);
+
+    command.set_stdout(Stdio::piped());
+    auto mixed = command.output().unwrap();
+    EXPECT_EQ(to_std_string(mixed.stdout_buf), "three\n");
+    EXPECT_TRUE(mixed.stderr_buf.is_empty());
+    EXPECT_EQ(rstd::fs::read_to_string(errors.as_path()).unwrap(), "err\nerr\nerr\n"_str);
+    command.set_stdin(Stdio::null());
+    EXPECT_FALSE(command.status().unwrap().success());
+}
+
+TEST(Process, OutputCapturesOnlyUnconfiguredStreams) {
+    auto temp    = rstd::fs::TempDir::make("rstd-output"_str).unwrap();
+    auto path    = rstd::path::PathBuf::from(temp.path()).join("output"_str);
+    auto command = rstd::process::Command::make("sh"_str);
+    command.arg("-c"_str).arg("echo out; echo err >&2"_str);
+    command.set_stdout(rstd::into(rstd::fs::File::create(path.as_path()).unwrap()));
+    auto result = command.output().unwrap();
+    ASSERT_TRUE(result.status.success());
+    EXPECT_TRUE(result.stdout_buf.is_empty());
+    EXPECT_EQ(to_std_string(result.stderr_buf), "err\n");
+    EXPECT_EQ(rstd::fs::read_to_string(path.as_path()).unwrap(), "out\n"_str);
+}
+
 TEST(Process, CommandWithArgs) {
     auto res = rstd::process::Command::make("echo"_str)
                    .arg("hello"_str)
