@@ -39,6 +39,16 @@ export auto set_nonblocking(RawSocket socket, bool enabled) -> IOResult<empty>;
 
 export auto tcp(SocketAddr const& addr) -> IOResult<OwnedSocket>;
 #if RSTD_OS_UNIX
+#if RSTD_OS_LINUX
+export inline constexpr usize max_unix_fds { 253 };
+export auto recv_with_fds(RawSocket                           socket,
+                          mut_ref<byte[]>                     buffer,
+                          usize                               maximum_fds,
+                          ::alloc::vec::Vec<os::fd::OwnedFd>& fds) -> IOResult<usize>;
+export auto send_with_fds(RawSocket                                  socket,
+                          slice<byte>                                buffer,
+                          slice<::alloc::sync::Arc<os::fd::OwnedFd>> fds) -> IOResult<usize>;
+#endif
 export auto unix_stream() -> IOResult<OwnedSocket>;
 export auto connect_unix(RawSocket socket, slice<byte> name, bool abstract) -> IOResult<empty>;
 #endif

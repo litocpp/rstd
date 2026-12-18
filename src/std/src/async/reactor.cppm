@@ -694,6 +694,7 @@ export class Registration {
     explicit Registration(RegistrationArc state): m_state(rstd::move(state)) {}
 
     friend class ReadinessFuture;
+    friend class RegistrationIo;
 
 public:
     Registration(const Registration&)                    = delete;
@@ -930,11 +931,15 @@ export class ReadinessFuture {
     bool                           m_facility_submitted { false };
     bool                           m_completed { false };
 
+    friend class RegistrationIo;
+    ReadinessFuture(RegistrationArc state, Interest interest)
+        : m_state(rstd::move(state)), m_interest(interest), m_facility_result(None()) {}
+
 public:
     using Output = io::Result<ReadyEvent>;
 
     ReadinessFuture(const Registration& registration, Interest interest)
-        : m_state(registration.m_state.clone()), m_interest(interest), m_facility_result(None()) {}
+        : ReadinessFuture(registration.m_state.clone(), interest) {}
 
     ReadinessFuture(const ReadinessFuture&)                    = delete;
     auto operator=(const ReadinessFuture&) -> ReadinessFuture& = delete;
@@ -1093,6 +1098,30 @@ private:
         }
         m_waiter_id = usize();
         m_started   = false;
+    }
+};
+
+class RegistrationIo {
+    RegistrationArc m_state;
+    Interest        m_interest;
+
+public:
+    RegistrationIo(const Registration& registration, Interest interest)
+        : m_state(registration.m_state.clone()), m_interest(interest) {}
+
+    auto ready() const -> ReadinessFuture { return ReadinessFuture(m_state.clone(), m_interest); }
+
+    // Serialize a nonblocking syscall with deregistration and readiness publication.
+    template<class F>
+    auto try_io(F operation) const -> io::Result<usize> {
+        auto fields = m_state->fields.lock().unwrap_unchecked();
+        if (fields->closed)
+            return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::NotConnected }));
+        auto result = operation();
+        if (result.is_err() &&
+            result.as_ref().unwrap_err().kind() == io::ErrorKind { io::ErrorKind::WouldBlock })
+            fields->ready.remove(fields->ready.for_interest(m_interest));
+        return result;
     }
 };
 

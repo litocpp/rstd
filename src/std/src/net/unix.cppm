@@ -2,6 +2,11 @@ module;
 #include <rstd/macro.hpp>
 export module rstd:net.unix;
 export import :net.socket_stream;
+#if RSTD_OS_LINUX
+import rstd.alloc;
+import rstd.os.fd;
+import rstd.sys.socket;
+#endif
 #if RSTD_OS_UNIX
 namespace rstd::net
 {
@@ -9,6 +14,12 @@ struct UnixConnectState;
 }
 export namespace rstd::net
 {
+#if RSTD_OS_LINUX
+struct UnixReceive {
+    bytes::Bytes                       data;
+    ::alloc::vec::Vec<os::fd::OwnedFd> fds;
+};
+#endif
 class UnixConnect;
 class UnixStream {
     friend class UnixConnect;
@@ -54,6 +65,17 @@ public:
     auto recv_into(bytes::BytesMut buffer) const { return stream_.recv_into(rstd::move(buffer)); }
     auto send(bytes::Bytes data) const { return stream_.send(rstd::move(data)); }
     auto send_all(bytes::Bytes data) const { return stream_.send_all(rstd::move(data)); }
+#if RSTD_OS_LINUX
+    static constexpr usize max_unix_fds = sys::socket::max_unix_fds;
+    /// Received descriptors are close-on-exec. Truncation consumes the bytes and fails the read.
+    auto recv_with_fds(usize maximum_size, usize maximum_fds) const
+        -> async::coro<io::Result<UnixReceive>>;
+    /// Attach up to max_unix_fds descriptors to the first byte. As with send_all, cancellation
+    /// after partial delivery requires abandoning the stream to avoid resending data.
+    auto send_all_with_fds(bytes::Bytes                                  data,
+                           ::alloc::vec::Vec<sync::Arc<os::fd::OwnedFd>> fds) const
+        -> async::coro<io::Result<usize>>;
+#endif
     auto shutdown() const { return stream_.shutdown(); }
     auto shutdown_both() const { return stream_.shutdown_both(); }
 };

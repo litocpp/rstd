@@ -12,6 +12,81 @@ auto UnixStream::from_owned_socket(os::socket::OwnedSocket socket) -> io::Result
     if (stream.is_err()) return Err(rstd::move(stream).unwrap_err());
     return Ok(UnixStream(rstd::move(stream).unwrap()));
 }
+
+#if RSTD_OS_LINUX
+using ::alloc::vec::Vec;
+
+auto receive_unix_fds(async::CompletionSource source,
+                      async::RegistrationIo   registration,
+                      usize                   maximum_size,
+                      usize                   maximum_fds) -> async::coro<io::Result<UnixReceive>> {
+    if (maximum_size == usize() || maximum_fds > sys::socket::max_unix_fds)
+        co_return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::InvalidInput }));
+    auto                 buffer = bytes::BytesMut::with_capacity(maximum_size);
+    auto                 chunk  = as_bytes_mut(buffer.chunk_mut().subslice(usize(), maximum_size));
+    Vec<os::fd::OwnedFd> fds;
+    for (;;) {
+        auto result = registration.try_io([&] {
+            return sys::socket::recv_with_fds(source.as_raw_fd(), chunk, maximum_fds, fds);
+        });
+        if (result.is_ok()) {
+            buffer.advance_mut(*result);
+            co_return Ok(UnixReceive { buffer.freeze(), rstd::move(fds) });
+        }
+        if (result.as_ref().unwrap_err().kind() != io::ErrorKind { io::ErrorKind::WouldBlock })
+            co_return Err(rstd::move(result).unwrap_err());
+        auto event = co_await registration.ready();
+        if (event.is_err()) co_return Err(rstd::move(event).unwrap_err());
+    }
+}
+
+auto send_unix_fds(async::CompletionSource         source,
+                   async::RegistrationIo           registration,
+                   bytes::Bytes                    data,
+                   Vec<sync::Arc<os::fd::OwnedFd>> fds) -> async::coro<io::Result<usize>> {
+    if (data.is_empty())
+        co_return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::InvalidInput }));
+    const auto length = data.len();
+    while (! data.is_empty()) {
+        auto result = registration.try_io([&] {
+            return sys::socket::send_with_fds(
+                source.as_raw_fd(), as_bytes(data.as_slice()), fds.as_slice());
+        });
+        if (result.is_ok()) {
+            if (*result == usize())
+                co_return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::WriteZero }));
+            // A positive short write has already delivered all the rights.
+            fds.clear();
+            data.advance(*result);
+            continue;
+        }
+        if (result.as_ref().unwrap_err().kind() != io::ErrorKind { io::ErrorKind::WouldBlock })
+            co_return Err(rstd::move(result).unwrap_err());
+        auto event = co_await registration.ready();
+        if (event.is_err()) co_return Err(rstd::move(event).unwrap_err());
+    }
+    co_return Ok(length);
+}
+
+auto UnixStream::recv_with_fds(usize maximum_size, usize maximum_fds) const
+    -> async::coro<io::Result<UnixReceive>> {
+    return receive_unix_fds(
+        stream_.m_completion_source.clone(),
+        async::RegistrationIo(stream_.m_registration, async::Interest::readable()),
+        maximum_size,
+        maximum_fds);
+}
+
+auto UnixStream::send_all_with_fds(bytes::Bytes data, Vec<sync::Arc<os::fd::OwnedFd>> fds) const
+    -> async::coro<io::Result<usize>> {
+    if (fds.is_empty()) return send_all(rstd::move(data));
+    return send_unix_fds(stream_.m_completion_source.clone(),
+                         async::RegistrationIo(stream_.m_registration, async::Interest::writable()),
+                         rstd::move(data),
+                         rstd::move(fds));
+}
+#endif
+
 enum class UnixConnectPhase
 {
     Fresh,
