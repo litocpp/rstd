@@ -4,11 +4,27 @@ import rstd;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
+static_assert(&rstd::swap<int> == &rstd::mem::swap<int>);
+
+template<typename T>
+concept CanSwap = requires(T& a, T& b) { rstd::swap(a, b); };
+
+struct ThrowingSwapMove {
+    ThrowingSwapMove(ThrowingSwapMove&&) noexcept(false);
+};
+
+struct ThrowingSwapDrop {
+    ~ThrowingSwapDrop() noexcept(false);
+};
+
+static_assert(! CanSwap<const int> && ! CanSwap<volatile int>);
+static_assert(! CanSwap<ThrowingSwapMove> && ! CanSwap<ThrowingSwapDrop>);
+
 constexpr bool swap_proxy_handles() {
     rstd::byte data[] = { rstd::byte { 3 }, rstd::byte { 1 } };
     auto       a      = mut_ref<u8>::from_raw_parts(data);
     auto       b      = mut_ref<u8>::from_raw_parts(data + 1);
-    rstd::mem::swap(a, b);
+    rstd::swap(a, b);
     rstd::mem::swap(a, a);
     if (a.as_raw_ptr() != data + 1 || b.as_raw_ptr() != data) return false;
     if (data[0] != rstd::byte { 3 } || data[1] != rstd::byte { 1 }) return false;
@@ -50,12 +66,80 @@ TEST(Mem, SwapNonAssignableObjectsAndSelf) {
         EXPECT_EQ(counts.constructed - counts.destroyed, 2);
         const auto constructed = counts.constructed;
         const auto destroyed   = counts.destroyed;
-        rstd::mem::swap(a, a);
+        rstd::swap(a, a);
         EXPECT_EQ(counts.constructed, constructed);
         EXPECT_EQ(counts.destroyed, destroyed);
     }
     EXPECT_EQ(counts.constructed, counts.destroyed);
 }
+
+struct SwapMoveState {
+    int live {};
+    int moves {};
+    int assignments {};
+    int fail_at {};
+
+    constexpr auto take(int& value) -> int {
+        ++moves;
+#if defined(__cpp_exceptions)
+        if (moves == fail_at) throw moves;
+#endif
+        return rstd::exchange(value, -1);
+    }
+};
+
+struct AssignableSwapValue {
+    SwapMoveState& state;
+    int            value;
+
+    constexpr AssignableSwapValue(SwapMoveState& state, int value): state(state), value(value) {
+        ++state.live;
+    }
+    constexpr AssignableSwapValue(AssignableSwapValue&& other)
+        : AssignableSwapValue(other.state, other.state.take(other.value)) {}
+    constexpr auto operator=(AssignableSwapValue&& other) -> AssignableSwapValue& {
+        ++state.assignments;
+        value = state.take(other.value);
+        return *this;
+    }
+    constexpr ~AssignableSwapValue() { --state.live; }
+};
+
+static_assert([] {
+    SwapMoveState       state;
+    AssignableSwapValue a(state, 1), b(state, 2);
+    static_assert(! noexcept(rstd::swap(a, b)));
+    rstd::swap(a, a);
+    if (state.moves != 0) return false;
+    rstd::swap(a, b);
+    return a.value == 2 && b.value == 1 && state.moves == 3 && state.assignments == 2 &&
+           state.live == 2;
+}());
+
+#if defined(__cpp_exceptions)
+TEST(Mem, SwapPropagatesMoveFailuresWithoutEndingEitherLifetime) {
+    for (int fail_at = 1; fail_at <= 3; ++fail_at) {
+        SwapMoveState state { .fail_at = fail_at };
+        {
+            AssignableSwapValue a(state, 1), b(state, 2);
+            using Pointer = rstd::mut_ptr<AssignableSwapValue>;
+            auto left     = Pointer::from_raw_parts(&a);
+            auto right    = Pointer::from_raw_parts(&b);
+            static_assert(! noexcept(rstd::ptr_::swap(left, right)));
+            bool threw = false;
+            try {
+                rstd::ptr_::swap(left, right);
+            } catch (int move) {
+                threw = true;
+                EXPECT_EQ(move, fail_at);
+            }
+            EXPECT_TRUE(threw);
+            EXPECT_EQ(state.live, 2);
+        }
+        EXPECT_EQ(state.live, 0);
+    }
+}
+#endif
 
 using rstd::mem::MaybeUninit;
 

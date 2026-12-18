@@ -3,7 +3,6 @@ module;
 export module rstd.core:ptr.ptr;
 import :forward;
 import :num.types;
-import :mem.swap;
 export import :ptr.metadata;
 export import :ops.deref;
 export import :cmp;
@@ -1105,11 +1104,12 @@ namespace rstd::ptr_
 {
 
 /// Swaps initialized elements in non-overlapping storage, or does nothing for equal pointers.
-/// Moves and destructors must not throw.
 export template<typename T>
-    requires(! mtp::DST<T>) && mtp::init<T, T&&>
+    requires(! mtp::DST<T>) && requires(T& a, T& b) { rstd::mem::swap(a, b); }
 [[unsafe]]
-constexpr void swap(mut_ptr<T> a, mut_ptr<T> b) noexcept {
+constexpr void
+swap(mut_ptr<T> a,
+     mut_ptr<T> b) noexcept(noexcept(rstd::mem::swap(*a.as_raw_ptr(), *b.as_raw_ptr()))) {
     if (a.as_raw_ptr() == b.as_raw_ptr()) return;
     [[unsafe]] { rstd::mem::swap(*a.as_raw_ptr(), *b.as_raw_ptr()); }
 }

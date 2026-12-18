@@ -9,6 +9,7 @@ using namespace rstd::literals;
 constexpr bool swap_byte_storage() {
     rstd::byte data[]  = { rstd::byte { 3 }, rstd::byte { 1 } };
     auto       pointer = rstd::mut_ptr<u8>::from_raw_parts(data);
+    static_assert(noexcept(rstd::ptr_::swap(pointer, pointer)));
     rstd::ptr_::swap(pointer, pointer.add(1_usize));
     rstd::ptr_::swap(pointer, pointer);
     return data[0] == rstd::byte { 1 } && data[1] == rstd::byte { 3 };

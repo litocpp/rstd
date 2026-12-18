@@ -161,6 +161,7 @@ export namespace rstd::slice_
 {
 
 template<typename T>
+    requires requires(T& a, T& b) { rstd::mem::swap(a, b); }
 constexpr void swap(mut_ref<T[]> values, usize a, usize b) {
     if (a >= values.len() || b >= values.len()) [[unlikely]]
         rstd::panic("slice swap index out of bounds");

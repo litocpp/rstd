@@ -56,7 +56,8 @@ struct RawVec {
     RawVec(const RawVec&)                    = delete;
     auto operator=(const RawVec&) -> RawVec& = delete;
 
-    constexpr RawVec(RawVec&& other)
+    constexpr RawVec(RawVec&& other) noexcept(mtp::noex_move_v<A>)
+        requires mtp::move<A>
         : ptr(other.ptr),
           cap(other.cap),
           explicit_alignment(other.explicit_alignment),
@@ -64,13 +65,16 @@ struct RawVec {
         other.reset_ptr();
     }
 
-    constexpr auto operator=(RawVec&& other) -> RawVec& {
+    constexpr auto operator=(RawVec&& other) noexcept(mtp::noex_assign_move_v<A>) -> RawVec&
+        requires mtp::assign_move<A>
+    {
         if (this == rstd::addressof(other)) return *this;
         drop();
+        // Keep the buffer with its owner until allocator assignment succeeds.
+        allocator          = rstd::move(other.allocator);
         ptr                = other.ptr;
         cap                = other.cap;
         explicit_alignment = other.explicit_alignment;
-        allocator          = rstd::move(other.allocator);
         other.reset_ptr();
         return *this;
     }
@@ -243,12 +247,12 @@ public:
     ~RawVec() {}
 
     [[gnu::always_inline]]
-    void reset_ptr() {
+    void reset_ptr() noexcept {
         ptr = {};
         cap = usize();
     }
 
-    void drop() {
+    void drop() noexcept {
         if (ptr != nullptr) {
             debug_assert(cap != usize());
             [[unsafe]] { as<Allocator>(allocator).deallocate(ptr.as_raw_ptr(), layout()); }
@@ -620,8 +624,14 @@ public:
     constexpr Vec& operator=(const Self&) = delete;
 
     // move
-    constexpr Vec(Self&& o): m_buf(rstd::move(o.m_buf)), m_len(o.m_len) { o.m_len = usize(); }
-    constexpr Vec& operator=(Self&& o) {
+    constexpr Vec(Self&& o) noexcept(mtp::noex_move_v<RawVec<T, A>>)
+        requires mtp::move<RawVec<T, A>>
+        : m_buf(rstd::move(o.m_buf)), m_len(o.m_len) {
+        o.m_len = usize();
+    }
+    constexpr Vec& operator=(Self&& o) noexcept(mtp::noex_assign_move_v<RawVec<T, A>>)
+        requires mtp::assign_move<RawVec<T, A>>
+    {
         if (this != &o) {
             // clean
             clear();
@@ -1173,7 +1183,7 @@ public:
 
     /// Clears the vector, destroying all elements but not deallocating memory.
     [[gnu::always_inline, clang::annotate("safety::borrow_clear")]]
-    constexpr void clear() {
+    constexpr void clear() noexcept {
         if constexpr (mtp::triv_drop<T>) {
             m_len = usize();
         } else {

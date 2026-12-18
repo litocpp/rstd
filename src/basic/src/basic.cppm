@@ -156,13 +156,37 @@ inline void unreachable() {
 #endif
 }
 
-/// Swaps the values of `a` and `b`.
+namespace mem
+{
+
+/// Exchanges two objects. A potentially throwing move constructor requires move assignment.
+/// Self-swap has no effect.
 export template<typename T>
-void swap(T& a, T& b) noexcept(mtp::noex_copy_v<T>) {
-    T t(a);
-    a = b;
-    b = t;
+    requires mtp::same_as<T, mtp::rm_cvf<T>> && mtp::move<T> && mtp::noex_drop<T> &&
+             (mtp::noex_move<T> || mtp::assign_move<T>)
+constexpr void swap(T& a, T& b) noexcept(mtp::noex_move_v<T>) {
+    auto* left  = rstd::addressof(a);
+    auto* right = rstd::addressof(b);
+    if (left == right) return;
+    T value(rstd::move(a));
+    if constexpr (mtp::noex_move<T>) {
+        // Proxy assignment may write through instead of rebinding.
+        [[unsafe]] {
+            rstd::destroy_at(left);
+            rstd::construct_at(left, rstd::move(b));
+            rstd::destroy_at(right);
+            rstd::construct_at(right, rstd::move(value));
+        }
+    } else {
+        // Keep both objects alive if a move throws.
+        a = rstd::move(b);
+        b = rstd::move(value);
+    }
 }
+
+} // namespace mem
+
+export using mem::swap;
 
 /// Returns the smaller of two values.
 export template<typename T>

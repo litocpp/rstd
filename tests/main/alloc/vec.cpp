@@ -157,9 +157,9 @@ struct VecTestAllocator {
 namespace rstd
 {
 
-template<>
-struct Impl<alloc::Allocator, ::VecTestAllocator>
-    : DefaultInImpl<alloc::Allocator, ::VecTestAllocator> {
+template<typename A>
+    requires mtp::is_base_of<::VecTestAllocator, A>
+struct Impl<alloc::Allocator, A> : DefaultInImpl<alloc::Allocator, A> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         if (this->self().state->fail) return Err(alloc::AllocError {});
         ++this->self().state->allocations;
@@ -1718,6 +1718,98 @@ TEST(Vec, CloneOwnsIndependentElements) {
     EXPECT_EQ(abstract[usize()], "alpha"_str);
     EXPECT_EQ(abstract[usize(1)], "beta"_str);
 }
+
+struct VecThrowingMoveAllocator : VecTestAllocator {
+    VecThrowingMoveAllocator(VecThrowingMoveAllocator&&) noexcept(false);
+};
+
+struct VecThrowingDropAllocator : VecTestAllocator {
+    ~VecThrowingDropAllocator() noexcept(false);
+};
+
+static_assert(rstd::mtp::noex_move<Vec<int>> && rstd::mtp::noex_assign_move<Vec<int>>);
+static_assert(! rstd::mtp::noex_move<Vec<int, VecThrowingMoveAllocator>>);
+static_assert(! rstd::mtp::noex_drop<Vec<int, VecThrowingDropAllocator>>);
+
+TEST(Vec, SwapTransfersBuffersAndAllocatorsWithoutMovingElements) {
+    struct Allocator : VecTestAllocator {
+        explicit Allocator(VecAllocatorState& state): VecTestAllocator { &state } {}
+        Allocator(Allocator&&)                    = default;
+        auto operator=(Allocator&&) -> Allocator& = delete;
+    };
+    using Values = Vec<CollectMoveOnly, Allocator>;
+    static_assert(! rstd::mtp::copy<Values> && ! rstd::mtp::assign_move<Values>);
+    VecAllocatorState first {}, second {};
+    int               drops = 0;
+    {
+        auto a = Values::with_capacity_in(2_usize, Allocator(first));
+        auto b = Values::with_capacity_in(4_usize, Allocator(second));
+        a.emplace_back(1, drops);
+        b.emplace_back(2, drops);
+        b.emplace_back(3, drops);
+        auto* left           = a.data();
+        auto* right          = b.data();
+        auto  left_capacity  = a.capacity();
+        auto  right_capacity = b.capacity();
+        static_assert(noexcept(rstd::swap(a, b)));
+        rstd::swap(a, b);
+        rstd::swap(a, a);
+        EXPECT_EQ(a.data(), right);
+        EXPECT_EQ(b.data(), left);
+        EXPECT_EQ(a.capacity(), right_capacity);
+        EXPECT_EQ(b.capacity(), left_capacity);
+        EXPECT_EQ(a.allocator().state, &second);
+        EXPECT_EQ(b.allocator().state, &first);
+        ASSERT_EQ(a.len(), 2_usize);
+        ASSERT_EQ(b.len(), 1_usize);
+        EXPECT_EQ(a[1_usize].value, 3);
+        EXPECT_EQ(b[0_usize].value, 1);
+        rstd::mem::swap(a, b);
+        EXPECT_EQ(a.data(), left);
+        EXPECT_EQ(b.data(), right);
+        EXPECT_EQ(drops, 0);
+        EXPECT_EQ(first.deallocations + second.deallocations, 0);
+    }
+    EXPECT_EQ(drops, 3);
+    EXPECT_EQ(first.deallocations, 1);
+    EXPECT_EQ(second.deallocations, 1);
+}
+
+#if defined(__cpp_exceptions)
+TEST(Vec, FailedAllocatorAssignmentLeavesBufferWithSource) {
+    struct Allocator : VecTestAllocator {
+        explicit Allocator(VecAllocatorState& state): VecTestAllocator { &state } {}
+        Allocator(Allocator&&) = default;
+        auto operator=(Allocator&&) -> Allocator& { throw 42; }
+    };
+    using Values = Vec<int, Allocator>;
+    static_assert(rstd::mtp::noex_move<Values> && ! rstd::mtp::noex_assign_move<Values>);
+    VecAllocatorState first {}, second {};
+    {
+        auto a = Values::with_capacity_in(1_usize, Allocator(first));
+        auto b = Values::with_capacity_in(1_usize, Allocator(second));
+        a.push(1);
+        b.push(2);
+        auto* source = b.data();
+        bool  threw  = false;
+        try {
+            a = rstd::move(b);
+        } catch (int error) {
+            threw = true;
+            EXPECT_EQ(error, 42);
+        }
+        ASSERT_TRUE(threw);
+        EXPECT_TRUE(a.is_empty());
+        EXPECT_EQ(a.capacity(), usize());
+        ASSERT_EQ(b.data(), source);
+        EXPECT_EQ(b[0_usize], 2);
+        EXPECT_EQ(first.deallocations, 1);
+        EXPECT_EQ(second.deallocations, 0);
+    }
+    EXPECT_EQ(first.deallocations, 1);
+    EXPECT_EQ(second.deallocations, 1);
+}
+#endif
 
 TEST(Vec, StatefulAllocatorOwnsBufferAcrossMoveAndIteration) {
     VecAllocatorState first {};
