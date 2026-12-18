@@ -147,6 +147,7 @@ void floating_extended() {
             T v = a[usize(i)], w = b[usize(i)];
             ASSERT_TRUE((same_float((x / y)[usize(i)], v / w)));
             ASSERT_TRUE((same_float((-x)[usize(i)], -v)));
+            ASSERT_TRUE((same_float(x.floor()[usize(i)], v.floor())));
             ASSERT_TRUE((same_float(x.abs()[usize(i)], v.abs())));
             ASSERT_TRUE((same_float(x.copysign(y)[usize(i)], v.copysign(w))));
             auto lo = x.min(y)[usize(i)], hi = x.max(y)[usize(i)];
@@ -163,6 +164,8 @@ void floating_extended() {
 #undef CLASSIFY
         }
     }
+    ASSERT_TRUE((V::splat(T(-1.25)).floor() == V::splat(T(-2))));
+    ASSERT_TRUE((V::splat(T(1.75)).floor() == V::splat(T(1))));
     ASSERT_TRUE((V::splat(T(-0.0)).reduce_sum_unordered().is_sign_negative()));
     ASSERT_TRUE((V::splat(T(2)).reduce_sum_unordered() == T(2 * N)));
     ASSERT_TRUE((V::splat(T(__builtin_nan(""))).reduce_min().is_nan()));
@@ -288,6 +291,7 @@ void float_integer_boundaries() {
 template<typename T>
 void widths() {
     using V = Simd<T, 4>;
+    static_assert(requires(V x) { x.floor(); } == simd::FloatElement<T>);
     static_assert(requires(V x) { x.exp(); } == simd::FloatElement<T>);
     static_assert(requires(V x) { x.exp2(); } == simd::FloatElement<T>);
     static_assert(requires(V x) { x.ln(); } == simd::FloatElement<T>);

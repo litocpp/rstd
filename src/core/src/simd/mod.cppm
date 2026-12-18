@@ -348,6 +348,12 @@ public:
         return Simd(__builtin_elementwise_copysign(values_, sign.values_));
     }
 
+    auto floor() const noexcept -> Simd
+        requires FloatElement<T>
+    {
+        return Simd(__builtin_elementwise_floor(values_));
+    }
+
     auto sqrt() const noexcept -> Simd
         requires FloatElement<T>
     {
