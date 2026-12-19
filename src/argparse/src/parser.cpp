@@ -62,7 +62,7 @@ auto edit_distance(ref<str> left, ref<str> right) -> usize {
         previous  = rstd::move(current);
         current   = rstd::move(swap);
     }
-    return usize(previous[right.size()]);
+    return previous.pop().unwrap();
 }
 
 auto suggest_option(const CompiledCommand& schema, ref<OsStr> token) -> Option<String> {
