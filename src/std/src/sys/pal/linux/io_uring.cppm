@@ -344,6 +344,10 @@ public:
     ~Driver() { m_ring_fd = os::fd::OwnedFd {}; }
 
     static auto make() -> io::Result<Box<Driver>> {
+#if defined(__ANDROID__)
+        // Android app seccomp filters can deliver SIGSYS on the probe itself.
+        return Err(Error::from_kind(ErrorKind { ErrorKind::Unsupported }));
+#else
         auto params = libc::io_uring_params {};
         auto raw_fd = libc::io_uring_setup(RING_ENTRIES, &params);
         if (raw_fd < 0) return Err(Error::last_os_error());
@@ -389,6 +393,7 @@ public:
                                     rstd::move(cq_ring),
                                     rstd::move(sqes).unwrap_unchecked(),
                                     params));
+#endif
     }
 
     auto event_fd() const noexcept -> os::fd::RawFd { return m_event_fd.as_raw_fd(); }
