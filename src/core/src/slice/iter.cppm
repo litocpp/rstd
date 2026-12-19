@@ -4,6 +4,7 @@ export module rstd.core:slice.iter;
 export import :slice;
 export import :iter.traits;
 import :slice.ops;
+import :iter.range;
 import :panicking;
 
 namespace rstd::slice_
@@ -16,15 +17,6 @@ public:
 
 private:
     View rest_;
-
-    constexpr auto split(usize mid) const -> tuple<View, View> {
-        if constexpr (Mutable) {
-            return split_at_mut(rest_, mid);
-        } else {
-            // Keep the end pointer even for an empty exact remainder.
-            return { rest_.subslice(usize(), mid), rest_.get(mid, len() - mid).unwrap() };
-        }
-    }
 
 public:
     constexpr explicit ChunkCursor(View source = {}): rest_(source) {}
@@ -49,15 +41,11 @@ public:
     constexpr auto take() -> View { return rstd::exchange(rest_, {}); }
 
     constexpr auto take_front(usize count) -> View {
-        auto [head, tail] = split(count);
-        rest_             = tail;
-        return head;
+        return take_range(rest_, iter::RangeTo { count }).unwrap();
     }
 
     constexpr auto take_back(usize count) -> View {
-        auto [head, tail] = split(len() - count);
-        rest_             = head;
-        return tail;
+        return take_range(rest_, iter::RangeFrom { len() - count }).unwrap();
     }
 };
 

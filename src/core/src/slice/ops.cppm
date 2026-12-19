@@ -157,6 +157,43 @@ inline void length_mismatch(rstd::source_location loc = rstd::source_location::c
 
 } // namespace rstd::slice_::detail
 
+namespace rstd::slice_
+{
+
+template<typename View, OneSidedRange Index>
+constexpr auto split_views(View values, Index indices) noexcept -> Option<tuple<View, View>> {
+    auto bounds = try_range(indices, values.len());
+    if (! bounds) return None();
+    const auto mid  = mtp::same_as<Index, iter::RangeFrom<usize>> ? bounds->start : bounds->fin;
+    const auto rest = values.len() - mid;
+    // Both ranges are in bounds. Keep the split address even for an empty tail.
+    [[unsafe]] {
+        if constexpr (requires { values.get_mut(mid, rest); }) {
+            return Some(tuple<View, View> { values.get_unchecked_mut(usize(), mid),
+                                            values.get_unchecked_mut(mid, rest) });
+        } else {
+            return Some(tuple<View, View> { values.get_unchecked(usize(), mid),
+                                            values.get_unchecked(mid, rest) });
+        }
+    }
+}
+
+template<typename View, OneSidedRange Index>
+constexpr auto take_range(View& values, Index indices) noexcept -> Option<View> {
+    auto parts = split_views(values, indices);
+    if (! parts) return None();
+    auto [front, back] = parts.unwrap();
+    if constexpr (mtp::same_as<Index, iter::RangeFrom<usize>>) {
+        values = front;
+        return Some(back);
+    } else {
+        values = back;
+        return Some(front);
+    }
+}
+
+} // namespace rstd::slice_
+
 export namespace rstd::slice_
 {
 
@@ -169,18 +206,42 @@ constexpr void swap(mut_ref<T[]> values, usize a, usize b) {
     [[unsafe]] { ptr_::swap(pointer.add(a), pointer.add(b)); }
 }
 
+/// Borrows the two halves, or returns None if mid exceeds the length.
+template<typename T>
+constexpr auto split_at_checked(slice<T> values [[clang::lifetimebound]], usize mid) noexcept
+    -> Option<tuple<slice<T>, slice<T>>> {
+    return split_views(values, iter::RangeTo { mid });
+}
+
+/// Borrows two disjoint mutable halves, including empty endpoint slices.
+template<typename T>
+constexpr auto split_at_mut_checked(mut_ref<T[]> values [[clang::lifetimebound]],
+                                    usize        mid) noexcept
+    -> Option<tuple<mut_ref<T[]>, mut_ref<T[]>>> {
+    return split_views(values, iter::RangeTo { mid });
+}
+
 template<typename T>
 constexpr auto split_at_mut(mut_ref<T[]> values [[clang::lifetimebound]], usize mid)
     -> tuple<mut_ref<T[]>, mut_ref<T[]>> {
-    if (mid > values.len()) [[unlikely]]
+    auto parts = split_at_mut_checked(values, mid);
+    if (! parts) [[unlikely]]
         detail::split_index_out_of_bounds();
+    return parts.unwrap();
+}
 
-    auto* data = values.as_raw_ptr();
-    [[unsafe]] {
-        auto* split_data = mut_ptr<T>::from_raw_parts(data).add(mid).as_raw_ptr();
-        return { mut_ref<T[]>::from_raw_parts(data, mid),
-                 mut_ref<T[]>::from_raw_parts(split_data, values.len() - mid) };
-    }
+/// Takes a prefix or suffix and leaves the rest in values. Failure leaves values unchanged.
+template<typename T, OneSidedRange Index>
+constexpr auto split_off(slice<T>& values [[clang::lifetimebound]], Index indices) noexcept
+    -> Option<slice<T>> {
+    return take_range(values, indices);
+}
+
+/// Takes a mutable prefix or suffix, leaving the disjoint remainder in values.
+template<typename T, OneSidedRange Index>
+constexpr auto split_off_mut(mut_ref<T[]>& values [[clang::lifetimebound]], Index indices) noexcept
+    -> Option<mut_ref<T[]>> {
+    return take_range(values, indices);
 }
 
 template<typename T>

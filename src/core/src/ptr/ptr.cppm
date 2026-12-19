@@ -33,10 +33,14 @@ namespace slice_
 {
 
 export template<typename Index>
+concept OneSidedRange =
+    mtp::same_as<Index, iter::RangeFrom<usize>> || mtp::same_as<Index, iter::RangeTo<usize>> ||
+    mtp::same_as<Index, iter::RangeToInclusive<usize>>;
+
+export template<typename Index>
 concept RangeIndex =
-    mtp::same_as<Index, iter::Range<usize>> || mtp::same_as<Index, iter::RangeFrom<usize>> ||
-    mtp::same_as<Index, iter::RangeTo<usize>> || mtp::same_as<Index, iter::RangeInclusive<usize>> ||
-    mtp::same_as<Index, iter::RangeToInclusive<usize>> || mtp::same_as<Index, iter::RangeFull>;
+    OneSidedRange<Index> || mtp::same_as<Index, iter::Range<usize>> ||
+    mtp::same_as<Index, iter::RangeInclusive<usize>> || mtp::same_as<Index, iter::RangeFull>;
 
 } // namespace slice_
 

@@ -27,6 +27,7 @@ sources = [
   "simd/value.cpp",
   "simd/operations.cpp",
   "slice/mod.cpp",
+  "slice/split.cpp",
   "slice/sort.cpp",
   "mem.cpp",
   "ptr.cpp",
