@@ -26,7 +26,7 @@ extern "C" int __cxa_atexit(Finalizer destroy, void* object, void* dso) noexcept
     [[unsafe]] {
         auto* entry = static_cast<Registration*>(malloc(sizeof(Registration)));
         if (! entry) return -1;
-        *entry = { destroy, object, dso, registrations };
+        *entry        = { destroy, object, dso, registrations };
         registrations = entry;
     }
     return 0;

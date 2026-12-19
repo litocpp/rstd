@@ -42,9 +42,9 @@ double round(double value) {
 }
 
 double fmod(double x, double y) {
-    if (!__builtin_isfinite(x) || __builtin_isnan(y) || y == 0.0) return __builtin_nan("");
-    double remainder = __builtin_fabs(x);
-    const double divisor = __builtin_fabs(y);
+    if (! __builtin_isfinite(x) || __builtin_isnan(y) || y == 0.0) return __builtin_nan("");
+    double       remainder = __builtin_fabs(x);
+    const double divisor   = __builtin_fabs(y);
     if (remainder < divisor) return x;
     // Scale by powers of two so each subtraction is exact, including for subnormals.
     double step = divisor;

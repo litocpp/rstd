@@ -434,13 +434,13 @@ struct ChildStdio {
 };
 
 struct SpawnContext {
-    const char*          program {};
-    char* const*         arguments {};
-    char**               environment {};
-    const char*          directory {};
+    const char*                program {};
+    char* const*               arguments {};
+    char**                     environment {};
+    const char*                directory {};
     rstd::array<ChildStdio, 3> streams {};
-    bool                 requires_fork {};
-    Option<i32>          process_group;
+    bool                       requires_fork {};
+    Option<i32>                process_group;
 #if RSTD_OS_LINUX
     Option<rstd::os::linux::process::PidFd>* pidfd {};
 #endif
@@ -903,10 +903,10 @@ auto Spawn::spawn(rstd::process::Command&     cmd,
     const auto& input  = cmd.cfg_stdin_;
     const auto& output = cmd.cfg_stdout_ ? *cmd.cfg_stdout_ : default_output;
     const auto& errors = cmd.cfg_stderr_ ? *cmd.cfg_stderr_ : default_output;
-    using StdioRef = ref<rstd::process::Stdio>;
-    const rstd::array<StdioRef, 3> configs {
-        StdioRef::from_ref(input), StdioRef::from_ref(output), StdioRef::from_ref(errors)
-    };
+    using StdioRef     = ref<rstd::process::Stdio>;
+    const rstd::array<StdioRef, 3> configs { StdioRef::from_ref(input),
+                                             StdioRef::from_ref(output),
+                                             StdioRef::from_ref(errors) };
     for (const auto& config : configs) {
         if (config->kind == rstd::process::Stdio::Fd_ && ! config->fd_.is_open())
             return Err(rstd::io::Error::from_kind(

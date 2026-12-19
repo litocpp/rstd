@@ -21,20 +21,20 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.22"
+version = "0.1.23"
 license = "MIT OR Apache-2.0"
 authors = ["hypengw <hypengwip@gmail.com>"]
 
 [workspace.dependencies]
-rstd-bench = { path = "src/bench", version = "0.1.22" }
-rstd-json = { path = "src/json", version = "0.1.22" }
-rstd-basic = { path = "src/basic", version = "0.1.22" }
-rstd-runtime = { path = "src/runtime", version = "0.1.22" }
-rstd-core = { path = "src/core", version = "0.1.22" }
-rstd-alloc = { path = "src/alloc", version = "0.1.22" }
-rstd-parse = { path = "src/parse", version = "0.1.22" }
-rstd-serde = { path = "src/serde", version = "0.1.22" }
-rstd-std = { path = "src/std", version = "0.1.22" }
+rstd-bench = { path = "src/bench", version = "0.1.23" }
+rstd-json = { path = "src/json", version = "0.1.23" }
+rstd-basic = { path = "src/basic", version = "0.1.23" }
+rstd-runtime = { path = "src/runtime", version = "0.1.23" }
+rstd-core = { path = "src/core", version = "0.1.23" }
+rstd-alloc = { path = "src/alloc", version = "0.1.23" }
+rstd-parse = { path = "src/parse", version = "0.1.23" }
+rstd-serde = { path = "src/serde", version = "0.1.23" }
+rstd-std = { path = "src/std", version = "0.1.23" }
 
 [profile.base]
 safety = true

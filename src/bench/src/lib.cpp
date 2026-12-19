@@ -1,6 +1,6 @@
 module rstd.bench;
 
-#if !(defined(__wasm32__) && __is_target_os(unknown))
+#if ! (defined(__wasm32__) && __is_target_os(unknown))
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using namespace rstd::bench;

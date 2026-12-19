@@ -9,7 +9,7 @@ auto current_id() -> ThreadId {
     static const auto id = ThreadId::make();
     return id;
 }
-}
+} // namespace rstd::thread
 #else
 import rstd.sys.thread;
 

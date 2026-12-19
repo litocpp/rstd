@@ -2,7 +2,7 @@ export module rstd.bench;
 
 export import :clock;
 export import :probe;
-#if !(defined(__wasm32__) && __is_target_os(unknown))
+#if ! (defined(__wasm32__) && __is_target_os(unknown))
 export import :model;
 export import :statistics;
 export import :benchmark;

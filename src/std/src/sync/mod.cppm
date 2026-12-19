@@ -5,7 +5,7 @@ export module rstd:sync;
 export import :sync.poison;
 export import :sync.once;
 export import :sync.mutex;
-#if !RSTD_WASM_SINGLE_THREAD
+#if ! RSTD_WASM_SINGLE_THREAD
 export import :sync.condvar;
 export import :sync.rwlock;
 export import :sync.mpmc;

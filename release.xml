@@ -1,3 +1,16 @@
+<release version="0.1.23" date="2026-12-19">
+  <description>
+    <ul>
+      <li>Add UnixStream::send_all_with_fds and recv_with_fds for passing file descriptors on Linux.</li>
+      <li>Support redirecting child process streams to File and OwnedFd through Stdio. Command::output now respects explicit redirections across repeated calls.</li>
+      <li>Add iter, iter_mut, windows, chunks, chunks_exact, and chunk_by methods to slices.</li>
+      <li>Add chunks_mut, chunks_exact_mut, and chunk_by_mut for iterating over disjoint mutable slices.</li>
+      <li>Add Simd gather operations with masks and fallback values for out-of-bounds indices.</li>
+      <li>Add floor, exp, exp2, ln, log2, log10, powf, and powi to floating-point Simd.</li>
+      <li>Unify rstd::swap and rstd::mem::swap and infer noexcept for Vec moves from the allocator.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.22" date="2026-12-16">
   <description>
     <ul>
