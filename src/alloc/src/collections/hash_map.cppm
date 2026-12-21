@@ -80,7 +80,7 @@ export template<typename K, typename V, typename A = ::alloc::Global>
 class HashMapValuesMut;
 
 export template<typename K, typename V, typename A>
-class HashMapIter : public rstd::DefaultInClass<HashMapIter<K, V, A>, rstd::iter::Iterator> {
+class HashMapIter : public rstd::iter::Iterator::Members<HashMapIter<K, V, A>> {
     typename HashTable<MapEntry<K, V>, A>::Iter inner;
 
 public:
@@ -102,7 +102,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class HashMapIterMut : public rstd::DefaultInClass<HashMapIterMut<K, V, A>, rstd::iter::Iterator> {
+class HashMapIterMut : public rstd::iter::Iterator::Members<HashMapIterMut<K, V, A>> {
     typename HashTable<MapEntry<K, V>, A>::IterMut inner;
 
 public:
@@ -124,7 +124,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class HashMapKeys : public rstd::DefaultInClass<HashMapKeys<K, V, A>, rstd::iter::Iterator> {
+class HashMapKeys : public rstd::iter::Iterator::Members<HashMapKeys<K, V, A>> {
     HashMapIter<K, V, A> inner;
 
 public:
@@ -143,7 +143,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class HashMapValues : public rstd::DefaultInClass<HashMapValues<K, V, A>, rstd::iter::Iterator> {
+class HashMapValues : public rstd::iter::Iterator::Members<HashMapValues<K, V, A>> {
     HashMapIter<K, V, A> inner;
 
 public:
@@ -162,8 +162,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class HashMapValuesMut
-    : public rstd::DefaultInClass<HashMapValuesMut<K, V, A>, rstd::iter::Iterator> {
+class HashMapValuesMut : public rstd::iter::Iterator::Members<HashMapValuesMut<K, V, A>> {
     HashMapIterMut<K, V, A> inner;
 
 public:
@@ -182,8 +181,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class HashMapIntoIter
-    : public rstd::DefaultInClass<HashMapIntoIter<K, V, A>, rstd::iter::Iterator> {
+class HashMapIntoIter : public rstd::iter::Iterator::Members<HashMapIntoIter<K, V, A>> {
     typename HashTable<MapEntry<K, V>, A>::IntoIter inner;
 
 public:

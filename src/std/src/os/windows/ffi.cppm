@@ -13,7 +13,7 @@ using rstd::ffi::OsString;
 export namespace rstd::os::windows::ffi
 {
 
-class EncodeWide : public DefaultInClass<EncodeWide, iter::Iterator> {
+class EncodeWide : public iter::Iterator::Members<EncodeWide> {
     ref<OsStr> value_;
     usize      index_ {};
     unsigned   pending_ {};

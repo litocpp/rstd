@@ -58,7 +58,7 @@ struct Impl<convert::From<String>, ThreadNameString> {
 };
 
 template<>
-struct Impl<clone::Clone, ThreadNameString> : DefaultInImpl<clone::Clone, ThreadNameString> {
+struct Impl<clone::Clone, ThreadNameString> : ImplBase<ThreadNameString> {
     auto clone() const -> ThreadNameString {
         return ThreadNameString { as<clone::Clone>(this->self().inner).clone() };
     }
@@ -79,7 +79,7 @@ struct alignas(8) Inner {
 ///
 /// Threads are represented by the `Thread` type. Each thread has a unique `ThreadId`,
 /// an optional name, and a parker for blocking/unblocking.
-export class Thread : public DefaultInClass<Thread, clone::Clone> {
+export class Thread : public clone::Clone::Members<Thread> {
     Arc<Inner> inner;
 
     explicit Thread(Arc<Inner> inner): inner(rstd::move(inner)) {}

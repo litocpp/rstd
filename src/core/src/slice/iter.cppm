@@ -55,7 +55,7 @@ export namespace rstd::slice_
 {
 
 template<typename T, bool Exact, bool Mutable>
-class SliceChunks : public DefaultInClass<SliceChunks<T, Exact, Mutable>, iter::Iterator> {
+class SliceChunks : public iter::Iterator::Members<SliceChunks<T, Exact, Mutable>> {
     using Cursor = ChunkCursor<T, Mutable>;
     Cursor                      chunks_;
     usize                       width_;
@@ -104,7 +104,7 @@ public:
 };
 
 template<typename T>
-class Windows : public DefaultInClass<Windows<T>, iter::Iterator> {
+class Windows : public iter::Iterator::Members<Windows<T>> {
     slice<T> source_;
     usize    width_;
     usize    front_;
@@ -134,7 +134,7 @@ public:
 };
 
 template<typename T, typename P, bool Mutable>
-class ChunkBy : public DefaultInClass<ChunkBy<T, P, Mutable>, iter::Iterator> {
+class ChunkBy : public iter::Iterator::Members<ChunkBy<T, P, Mutable>> {
     ChunkCursor<T, Mutable> chunks_;
     P                       predicate_;
 

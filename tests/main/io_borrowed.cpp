@@ -381,8 +381,7 @@ struct InitializedOnlyReader {
     bool  excessive {};
 };
 template<>
-struct rstd::Impl<io::Read, InitializedOnlyReader>
-    : DefaultInImpl<io::Read, InitializedOnlyReader> {
+struct rstd::Impl<io::Read, InitializedOnlyReader> : ImplBase<InitializedOnlyReader> {
     auto read(mut_ref<u8[]> bytes) -> io::Result<usize> {
         auto& self = this->self();
         for (usize i; i < bytes.len(); ++i) {
@@ -394,6 +393,13 @@ struct rstd::Impl<io::Read, InitializedOnlyReader>
         return Ok(self.excessive ? bytes.len() + usize(1) : min(bytes.len(), usize(1)));
     }
 };
+
+struct NoReadEntry : DefaultInClass<NoReadEntry, io::Read> {};
+struct EmptyReadImpl {};
+template<>
+struct rstd::Impl<io::Read, EmptyReadImpl> {};
+static_assert(! Impled<NoReadEntry, io::Read>);
+static_assert(! Impled<EmptyReadImpl, io::Read>);
 
 struct InClassReadOnly : DefaultInClass<InClassReadOnly, io::Read> {
     auto read(mut_ref<u8[]> bytes) -> io::Result<usize> {

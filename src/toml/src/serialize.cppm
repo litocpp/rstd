@@ -388,7 +388,6 @@ struct Impl<fmt::Debug, toml::SerializeError> : ImplBase<toml::SerializeError> {
 };
 
 template<>
-struct Impl<error::Error, toml::SerializeError>
-    : DefaultInImpl<error::Error, toml::SerializeError> {};
+struct Impl<error::Error, toml::SerializeError> {};
 
 } // namespace rstd

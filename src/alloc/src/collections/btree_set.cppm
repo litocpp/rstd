@@ -13,7 +13,7 @@ export template<typename K>
 using BTreeSetIter = BTreeMapKeys<K, rstd::empty>;
 
 export template<typename K>
-class BTreeSetIntoIter : public rstd::DefaultInClass<BTreeSetIntoIter<K>, rstd::iter::Iterator> {
+class BTreeSetIntoIter : public rstd::iter::Iterator::Members<BTreeSetIntoIter<K>> {
     BTreeMapIntoIter<K, rstd::empty> inner;
 
 public:

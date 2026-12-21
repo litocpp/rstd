@@ -8,7 +8,7 @@ export namespace rstd::iter
 {
 
 template<typename I, bool Take>
-class Tail : public DefaultInClass<Tail<I, Take>, Iterator> {
+class Tail : public Iterator::Members<Tail<I, Take>> {
     using Stored = stored_item_t<typename I::Item>;
     I                                      source_;
     usize                                  count_;

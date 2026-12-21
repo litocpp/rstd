@@ -69,7 +69,7 @@ struct Impl<fmt::Debug, BasicError> : ImplBase<BasicError> {
 };
 
 template<>
-struct Impl<error::Error, BasicError> : DefaultInImpl<error::Error, BasicError> {};
+struct Impl<error::Error, BasicError> {};
 
 template<>
 struct Impl<fmt::Display, OuterError> : ImplBase<OuterError> {

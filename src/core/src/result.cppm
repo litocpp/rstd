@@ -855,8 +855,7 @@ struct Impl<cmp::Eq, Result<T, E>> {};
 
 template<typename T, typename E, typename U, typename F>
     requires cmp::NothrowPartiallyOrdered<T, U> && cmp::NothrowPartiallyOrdered<E, F>
-struct Impl<cmp::PartialOrd<Result<U, F>>, Result<T, E>>
-    : DefaultInImpl<cmp::PartialOrd<Result<U, F>>, Result<T, E>> {
+struct Impl<cmp::PartialOrd<Result<U, F>>, Result<T, E>> : ImplBase<Result<T, E>> {
     constexpr auto partial_cmp(const Result<U, F>& other) const noexcept -> partial_ordering {
         auto& self = this->self();
         if (self.is_ok() != other.is_ok()) return self.is_err() <=> other.is_err();

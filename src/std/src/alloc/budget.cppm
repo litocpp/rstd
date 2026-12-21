@@ -103,13 +103,13 @@ namespace rstd
 {
 template<typename Upstream>
 struct Impl<clone::Clone, alloc::BudgetAllocator<Upstream>>
-    : DefaultInImpl<clone::Clone, alloc::BudgetAllocator<Upstream>> {
+    : ImplBase<alloc::BudgetAllocator<Upstream>> {
     auto clone() const -> alloc::BudgetAllocator<Upstream> { return this->self().clone(); }
 };
 
 template<typename Upstream>
 struct Impl<alloc::Allocator, alloc::BudgetAllocator<Upstream>>
-    : DefaultInImpl<alloc::Allocator, alloc::BudgetAllocator<Upstream>> {
+    : ImplBase<alloc::BudgetAllocator<Upstream>> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().allocate(layout);
     }

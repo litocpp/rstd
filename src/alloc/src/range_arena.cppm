@@ -105,7 +105,7 @@ namespace rstd
 {
 template<typename Upstream, typename Metadata>
 struct Impl<alloc::Allocator, ::alloc::RangeArenaAllocator<Upstream, Metadata>>
-    : DefaultInImpl<alloc::Allocator, ::alloc::RangeArenaAllocator<Upstream, Metadata>> {
+    : ImplBase<::alloc::RangeArenaAllocator<Upstream, Metadata>> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().arena().allocate(layout);
     }

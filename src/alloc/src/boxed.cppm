@@ -440,7 +440,7 @@ public:
 };
 
 export template<typename T, typename A = ::alloc::Global>
-class BoxIntoIter : public rstd::DefaultInClass<BoxIntoIter<T, A>, rstd::iter::Iterator> {
+class BoxIntoIter : public rstd::iter::Iterator::Members<BoxIntoIter<T, A>> {
     Box<T[], A> values;
     usize       front;
     usize       back;

@@ -47,7 +47,7 @@ using VarsOs = ::alloc::vec::VecIntoIter<tuple<OsString, OsString>>;
 auto vars_os() -> VarsOs;
 
 /// An owned environment snapshot, checked for Unicode during iteration.
-class Vars : public DefaultInClass<Vars, iter::Iterator> {
+class Vars : public iter::Iterator::Members<Vars> {
     VarsOs inner_;
 
 public:
@@ -207,7 +207,7 @@ class Args;
 auto args() -> Args;
 
 /// An owning iterator over command-line arguments, yielding each as a `String`.
-class Args : public DefaultInClass<Args, iter::Iterator> {
+class Args : public iter::Iterator::Members<Args> {
     ArgsOs inner_;
 
     explicit Args(ArgsOs inner): inner_(rstd::move(inner)) {}
@@ -273,7 +273,7 @@ struct Impl<fmt::Display, env::VarError> : ImplBase<env::VarError> {
 template<>
 struct Impl<fmt::Debug, env::VarError> : Impl<fmt::Display, env::VarError> {};
 template<>
-struct Impl<error::Error, env::VarError> : DefaultInImpl<error::Error, env::VarError> {};
+struct Impl<error::Error, env::VarError> {};
 
 template<>
 struct Impl<fmt::Display, env::JoinPathsError> : ImplBase<env::JoinPathsError> {
@@ -294,7 +294,6 @@ struct Impl<fmt::Debug, env::JoinPathsError> : ImplBase<env::JoinPathsError> {
 };
 
 template<>
-struct Impl<error::Error, env::JoinPathsError> : DefaultInImpl<error::Error, env::JoinPathsError> {
-};
+struct Impl<error::Error, env::JoinPathsError> {};
 
 } // namespace rstd

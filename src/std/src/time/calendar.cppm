@@ -476,11 +476,9 @@ struct Impl<fmt::Debug, time::IndeterminateOffset> : ImplBase<time::Indeterminat
 };
 
 template<>
-struct Impl<error::Error, time::ComponentRange>
-    : DefaultInImpl<error::Error, time::ComponentRange> {};
+struct Impl<error::Error, time::ComponentRange> {};
 
 template<>
-struct Impl<error::Error, time::IndeterminateOffset>
-    : DefaultInImpl<error::Error, time::IndeterminateOffset> {};
+struct Impl<error::Error, time::IndeterminateOffset> {};
 
 } // namespace rstd

@@ -678,7 +678,6 @@ rstd::Impl<rstd::bytes::BytesStorage, rstd::bytes::ByteBuffer>::try_into_mut(sli
 }
 
 template<>
-struct rstd::Impl<rstd::clone::Clone, rstd::bytes::Bytes>
-    : rstd::DefaultInImpl<rstd::clone::Clone, rstd::bytes::Bytes> {
+struct rstd::Impl<rstd::clone::Clone, rstd::bytes::Bytes> : rstd::ImplBase<rstd::bytes::Bytes> {
     auto clone() const -> rstd::bytes::Bytes { return this->self().clone(); }
 };

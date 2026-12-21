@@ -391,7 +391,7 @@ public:
     class Entry {
         RSTD_ENUM(Entry, (Occupied, (OccupiedEntry value;)), (Vacant, (VacantEntry value;)))
     };
-    class Iter : public rstd::DefaultInClass<Iter, rstd::iter::Iterator> {
+    class Iter : public rstd::iter::Iterator::Members<Iter> {
         const RawTable<T, A>* table_;
         usize                 index_ {};
         usize                 remaining_;
@@ -419,7 +419,7 @@ public:
             return { remaining_, Some(usize(remaining_)) };
         }
     };
-    class IterMut : public rstd::DefaultInClass<IterMut, rstd::iter::Iterator> {
+    class IterMut : public rstd::iter::Iterator::Members<IterMut> {
         RawTable<T, A>* table_;
         usize           index_ {};
         usize           remaining_;
@@ -447,7 +447,7 @@ public:
             return { remaining_, Some(usize(remaining_)) };
         }
     };
-    class IntoIter : public rstd::DefaultInClass<IntoIter, rstd::iter::Iterator> {
+    class IntoIter : public rstd::iter::Iterator::Members<IntoIter> {
         RawTable<T, A> table_;
         usize          index_ {};
 

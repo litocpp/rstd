@@ -683,8 +683,7 @@ public:
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, alloc::PoolAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::PoolAllocator> {
+struct Impl<alloc::Allocator, alloc::PoolAllocator> : ImplBase<alloc::PoolAllocator> {
     auto allocate(alloc::Layout l) const { return this->self().allocate(l); }
     [[unsafe]]
     auto grow(void* p, alloc::Layout old_layout, alloc::Layout new_layout) const {

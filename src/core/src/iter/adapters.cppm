@@ -6,8 +6,8 @@ namespace rstd::iter
 {
 
 template<class I, class F>
-struct Map : DefaultInClass<Map<I, F>, Iterator> {
-    using Item = checked_item_t<mtp::invoke_result_t<F&, typename I::Item>>;
+struct Map : Iterator::Members<Map<I, F>> {
+    using Item = checked_item_t<mtp::invoke_result_t<F&, item_of<I>>>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
@@ -16,9 +16,9 @@ struct Map : DefaultInClass<Map<I, F>, Iterator> {
     F                     f;
     constexpr Map(I in, F fn): i(rstd::move(in)), f(rstd::move(fn)) {}
     constexpr auto next() -> Option<Item> {
-        auto x = as<Iterator>(i).next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
-        return rstd::Some<Item>(f(rstd::forward<typename I::Item>(*x)));
+        return rstd::Some<Item>(f(rstd::forward<item_of<I>>(*x)));
     }
     constexpr auto size_hint() const -> SizeHint { return as<Iterator>(i).size_hint(); }
     constexpr auto next_back() -> Option<Item>
@@ -26,7 +26,7 @@ struct Map : DefaultInClass<Map<I, F>, Iterator> {
     {
         auto x = as<DoubleEndedIterator>(i).next_back();
         if (x.is_none()) return rstd::None();
-        return rstd::Some<Item>(f(rstd::forward<typename I::Item>(*x)));
+        return rstd::Some<Item>(f(rstd::forward<item_of<I>>(*x)));
     }
     constexpr auto len() const -> usize
         requires Impled<I, ExactSizeIterator>
@@ -36,31 +36,31 @@ struct Map : DefaultInClass<Map<I, F>, Iterator> {
 };
 
 template<class I, class F>
-struct MapWhile : DefaultInClass<MapWhile<I, F>, Iterator> {
-    using Item = checked_item_t<typename mtp::invoke_result_t<F&, typename I::Item>::value_type>;
+struct MapWhile : Iterator::Members<MapWhile<I, F>> {
+    using Item = checked_item_t<typename mtp::invoke_result_t<F&, item_of<I>>::value_type>;
     I i;
     F f;
     constexpr MapWhile(I in, F fn): i(rstd::move(in)), f(rstd::move(fn)) {}
     constexpr auto next() -> Option<Item> {
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
-        return f(rstd::forward<typename I::Item>(*x));
+        return f(rstd::forward<item_of<I>>(*x));
     }
     constexpr auto size_hint() const -> SizeHint {
-        return { usize(), i.size_hint().template get<1>() };
+        return { usize(), as<Iterator>(i).size_hint().template get<1>() };
     }
 };
 
 template<class I, class P>
-struct Filter : DefaultInClass<Filter<I, P>, Iterator> {
-    using Item                                = typename I::Item;
+struct Filter : Iterator::Members<Filter<I, P>> {
+    using Item                                = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
     I                     i;
     P                     pred;
     constexpr Filter(I in, P p): i(rstd::move(in)), pred(rstd::move(p)) {}
     constexpr auto next() -> Option<Item> {
-        for (auto x = i.next(); x.is_some(); x = i.next())
+        for (auto x = iterator_next(i); x.is_some(); x = iterator_next(i))
             if (pred(*x)) return x;
         return rstd::None();
     }
@@ -73,21 +73,21 @@ struct Filter : DefaultInClass<Filter<I, P>, Iterator> {
         return rstd::None();
     }
     constexpr auto size_hint() const -> SizeHint {
-        return { usize(), i.size_hint().template get<1>() };
+        return { usize(), as<Iterator>(i).size_hint().template get<1>() };
     }
 };
 
 template<class I, class F>
-struct FilterMap : DefaultInClass<FilterMap<I, F>, Iterator> {
-    using Item = checked_item_t<typename mtp::invoke_result_t<F&, typename I::Item>::value_type>;
+struct FilterMap : Iterator::Members<FilterMap<I, F>> {
+    using Item = checked_item_t<typename mtp::invoke_result_t<F&, item_of<I>>::value_type>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
     I                     i;
     F                     f;
     constexpr FilterMap(I in, F fn): i(rstd::move(in)), f(rstd::move(fn)) {}
     constexpr auto next() -> Option<Item> {
-        for (auto x = i.next(); x.is_some(); x = i.next()) {
-            auto r = f(rstd::forward<typename I::Item>(*x));
+        for (auto x = iterator_next(i); x.is_some(); x = iterator_next(i)) {
+            auto r = f(rstd::forward<item_of<I>>(*x));
             if (r.is_some()) return r;
         }
         return rstd::None();
@@ -97,19 +97,19 @@ struct FilterMap : DefaultInClass<FilterMap<I, F>, Iterator> {
     {
         auto backwards = as<DoubleEndedIterator>(i);
         for (auto x = backwards.next_back(); x.is_some(); x = backwards.next_back()) {
-            auto result = f(rstd::forward<typename I::Item>(*x));
+            auto result = f(rstd::forward<item_of<I>>(*x));
             if (result.is_some()) return result;
         }
         return rstd::None();
     }
     constexpr auto size_hint() const -> SizeHint {
-        return { usize(), i.size_hint().template get<1>() };
+        return { usize(), as<Iterator>(i).size_hint().template get<1>() };
     }
 };
 
 template<class I>
-struct Enumerate : DefaultInClass<Enumerate<I>, Iterator> {
-    using Item = rstd::tuple<usize, typename I::Item>;
+struct Enumerate : Iterator::Members<Enumerate<I>> {
+    using Item = rstd::tuple<usize, item_of<I>>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_EXACT_SIZE  = Impled<I, ExactSizeIterator>;
@@ -119,20 +119,20 @@ struct Enumerate : DefaultInClass<Enumerate<I>, Iterator> {
     usize                 count;
     explicit constexpr Enumerate(I in): i(rstd::move(in)), count() {}
     constexpr auto next() -> Option<Item> {
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
         usize idx = count;
         ++count;
-        return rstd::Some(Item(idx, rstd::forward<typename I::Item>(*x)));
+        return rstd::Some(Item(idx, rstd::forward<item_of<I>>(*x)));
     }
-    constexpr auto size_hint() const -> SizeHint { return i.size_hint(); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(i).size_hint(); }
     constexpr auto next_back() -> Option<Item>
         requires Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>
     {
         auto remaining = as<ExactSizeIterator>(i).len();
         auto x         = as<DoubleEndedIterator>(i).next_back();
         if (x.is_none()) return rstd::None();
-        return rstd::Some(Item(count + remaining - usize(1), rstd::forward<typename I::Item>(*x)));
+        return rstd::Some(Item(count + remaining - usize(1), rstd::forward<item_of<I>>(*x)));
     }
     constexpr auto len() const -> usize
         requires Impled<I, ExactSizeIterator>
@@ -142,8 +142,8 @@ struct Enumerate : DefaultInClass<Enumerate<I>, Iterator> {
 };
 
 template<class A, class B>
-struct Zip : DefaultInClass<Zip<A, B>, Iterator> {
-    using Item = rstd::tuple<typename A::Item, typename B::Item>;
+struct Zip : Iterator::Members<Zip<A, B>> {
+    using Item = rstd::tuple<item_of<A>, item_of<B>>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<A, DoubleEndedIterator> && Impled<A, ExactSizeIterator> &&
         Impled<B, DoubleEndedIterator> && Impled<B, ExactSizeIterator>;
@@ -155,12 +155,11 @@ struct Zip : DefaultInClass<Zip<A, B>, Iterator> {
     B                     b;
     constexpr Zip(A ain, B bin): a(rstd::move(ain)), b(rstd::move(bin)) {}
     constexpr auto next() -> Option<Item> {
-        auto x = a.next();
+        auto x = iterator_next(a);
         if (x.is_none()) return rstd::None();
-        auto y = b.next();
+        auto y = iterator_next(b);
         if (y.is_none()) return rstd::None();
-        return rstd::Some(
-            Item(rstd::forward<typename A::Item>(*x), rstd::forward<typename B::Item>(*y)));
+        return rstd::Some(Item(rstd::forward<item_of<A>>(*x), rstd::forward<item_of<B>>(*y)));
     }
     constexpr auto next_back() -> Option<Item>
         requires PROVEN_DOUBLE_ENDED
@@ -181,12 +180,11 @@ struct Zip : DefaultInClass<Zip<A, B>, Iterator> {
         if (x.is_none()) return rstd::None();
         auto y = b_back.next_back();
         if (y.is_none()) return rstd::None();
-        return rstd::Some(
-            Item(rstd::forward<typename A::Item>(*x), rstd::forward<typename B::Item>(*y)));
+        return rstd::Some(Item(rstd::forward<item_of<A>>(*x), rstd::forward<item_of<B>>(*y)));
     }
     constexpr auto size_hint() const -> SizeHint {
-        auto a_hint = a.size_hint();
-        auto b_hint = b.size_hint();
+        auto a_hint = as<Iterator>(a).size_hint();
+        auto b_hint = as<Iterator>(b).size_hint();
         auto lower = a_hint.template get<0>() < b_hint.template get<0>() ? a_hint.template get<0>()
                                                                          : b_hint.template get<0>();
         auto a_upper = a_hint.template get<1>();
@@ -205,8 +203,8 @@ struct Zip : DefaultInClass<Zip<A, B>, Iterator> {
 };
 
 template<class I>
-struct Take : DefaultInClass<Take<I>, Iterator> {
-    using Item = typename I::Item;
+struct Take : Iterator::Members<Take<I>> {
+    using Item = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_EXACT_SIZE  = Impled<I, ExactSizeIterator>;
@@ -218,7 +216,7 @@ struct Take : DefaultInClass<Take<I>, Iterator> {
     constexpr auto next() -> Option<Item> {
         if (n == usize()) return rstd::None();
         --n;
-        return i.next();
+        return iterator_next(i);
     }
     constexpr auto next_back() -> Option<Item>
         requires PROVEN_DOUBLE_ENDED
@@ -234,7 +232,7 @@ struct Take : DefaultInClass<Take<I>, Iterator> {
         return backwards.next_back();
     }
     constexpr auto size_hint() const -> SizeHint {
-        auto hint  = i.size_hint();
+        auto hint  = as<Iterator>(i).size_hint();
         auto lower = hint.template get<0>() < n ? hint.template get<0>() : n;
         auto upper = hint.template get<1>();
         if (upper.is_none() || *upper > n) upper = rstd::Some(usize(n.to_primitive()));
@@ -249,8 +247,8 @@ struct Take : DefaultInClass<Take<I>, Iterator> {
 };
 
 template<class I>
-struct Skip : DefaultInClass<Skip<I>, Iterator> {
-    using Item = typename I::Item;
+struct Skip : Iterator::Members<Skip<I>> {
+    using Item = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_EXACT_SIZE = Impled<I, ExactSizeIterator>;
@@ -260,11 +258,11 @@ struct Skip : DefaultInClass<Skip<I>, Iterator> {
     constexpr Skip(I in, usize cnt): i(rstd::move(in)), n(cnt) {}
     constexpr auto next() -> Option<Item> {
         while (n != usize()) {
-            auto x = i.next();
+            auto x = iterator_next(i);
             --n;
             if (x.is_none()) return rstd::None();
         }
-        return i.next();
+        return iterator_next(i);
     }
     constexpr auto next_back() -> Option<Item>
         requires PROVEN_DOUBLE_ENDED
@@ -273,7 +271,7 @@ struct Skip : DefaultInClass<Skip<I>, Iterator> {
         return as<DoubleEndedIterator>(i).next_back();
     }
     constexpr auto size_hint() const -> SizeHint {
-        auto hint  = i.size_hint();
+        auto hint  = as<Iterator>(i).size_hint();
         auto lower = hint.template get<0>() > n ? hint.template get<0>() - n : usize();
         auto upper = hint.template get<1>();
         if (upper.is_some()) *upper = *upper > n ? *upper - n : usize();
@@ -288,8 +286,8 @@ struct Skip : DefaultInClass<Skip<I>, Iterator> {
 };
 
 template<class I, class P>
-struct TakeWhile : DefaultInClass<TakeWhile<I, P>, Iterator> {
-    using Item                         = typename I::Item;
+struct TakeWhile : Iterator::Members<TakeWhile<I, P>> {
+    using Item                         = item_of<I>;
     static constexpr bool PROVEN_FUSED = Impled<I, FusedIterator>;
     I                     i;
     P                     pred;
@@ -297,7 +295,7 @@ struct TakeWhile : DefaultInClass<TakeWhile<I, P>, Iterator> {
     constexpr TakeWhile(I in, P p): i(rstd::move(in)), pred(rstd::move(p)), done(false) {}
     constexpr auto next() -> Option<Item> {
         if (done) return rstd::None();
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
         if (pred(*x)) return x;
         done = true;
@@ -305,13 +303,13 @@ struct TakeWhile : DefaultInClass<TakeWhile<I, P>, Iterator> {
     }
     constexpr auto size_hint() const -> SizeHint {
         if (done) return { usize(), rstd::Some(usize()) };
-        return { usize(), i.size_hint().template get<1>() };
+        return { usize(), as<Iterator>(i).size_hint().template get<1>() };
     }
 };
 
 template<class I, class P>
-struct SkipWhile : DefaultInClass<SkipWhile<I, P>, Iterator> {
-    using Item                         = typename I::Item;
+struct SkipWhile : Iterator::Members<SkipWhile<I, P>> {
+    using Item                         = item_of<I>;
     static constexpr bool PROVEN_FUSED = Impled<I, FusedIterator>;
     I                     i;
     P                     pred;
@@ -319,7 +317,7 @@ struct SkipWhile : DefaultInClass<SkipWhile<I, P>, Iterator> {
     constexpr SkipWhile(I in, P p): i(rstd::move(in)), pred(rstd::move(p)), skipping(true) {}
     constexpr auto next() -> Option<Item> {
         if (skipping) {
-            for (auto x = i.next(); x.is_some(); x = i.next()) {
+            for (auto x = iterator_next(i); x.is_some(); x = iterator_next(i)) {
                 if (! pred(*x)) {
                     skipping = false;
                     return x;
@@ -328,17 +326,17 @@ struct SkipWhile : DefaultInClass<SkipWhile<I, P>, Iterator> {
             skipping = false;
             return rstd::None();
         }
-        return i.next();
+        return iterator_next(i);
     }
     constexpr auto size_hint() const -> SizeHint {
-        if (! skipping) return i.size_hint();
-        return { usize(), i.size_hint().template get<1>() };
+        if (! skipping) return as<Iterator>(i).size_hint();
+        return { usize(), as<Iterator>(i).size_hint().template get<1>() };
     }
 };
 
 template<class I>
-struct StepBy : DefaultInClass<StepBy<I>, Iterator> {
-    using Item = typename I::Item;
+struct StepBy : Iterator::Members<StepBy<I>> {
+    using Item = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_EXACT_SIZE = Impled<I, ExactSizeIterator>;
@@ -352,11 +350,11 @@ struct StepBy : DefaultInClass<StepBy<I>, Iterator> {
     constexpr auto next() -> Option<Item> {
         if (first) {
             first = false;
-            return i.next();
+            return iterator_next(i);
         }
         for (rstd::size_t k = 0; k + rstd::size_t(1) < step.to_primitive(); ++k)
-            if (i.next().is_none()) return rstd::None();
-        return i.next();
+            if (iterator_next(i).is_none()) return rstd::None();
+        return iterator_next(i);
     }
     constexpr auto next_back() -> Option<Item>
         requires PROVEN_DOUBLE_ENDED
@@ -372,7 +370,7 @@ struct StepBy : DefaultInClass<StepBy<I>, Iterator> {
         return backwards.next_back();
     }
     constexpr auto size_hint() const -> SizeHint {
-        auto hint  = i.size_hint();
+        auto hint  = as<Iterator>(i).size_hint();
         auto count = [this](usize length) {
             auto raw    = length.to_primitive();
             auto stride = step.to_primitive();
@@ -393,8 +391,8 @@ struct StepBy : DefaultInClass<StepBy<I>, Iterator> {
 };
 
 template<class A, class B>
-struct Chain : DefaultInClass<Chain<A, B>, Iterator> {
-    using Item = typename A::Item;
+struct Chain : Iterator::Members<Chain<A, B>> {
+    using Item = item_of<A>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<A, DoubleEndedIterator> && Impled<B, DoubleEndedIterator>;
     static constexpr bool PROVEN_FUSED       = Impled<A, FusedIterator> && Impled<B, FusedIterator>;
@@ -407,12 +405,12 @@ struct Chain : DefaultInClass<Chain<A, B>, Iterator> {
         : a(rstd::move(ain)), b(rstd::move(bin)), a_done(false), b_done(false) {}
     constexpr auto next() -> Option<Item> {
         if (! a_done) {
-            auto x = a.next();
+            auto x = iterator_next(a);
             if (x.is_some()) return x;
             a_done = true;
         }
         if (b_done) return rstd::None();
-        return b.next();
+        return iterator_next(b);
     }
     constexpr auto next_back() -> Option<Item>
         requires PROVEN_DOUBLE_ENDED
@@ -427,10 +425,10 @@ struct Chain : DefaultInClass<Chain<A, B>, Iterator> {
     }
     constexpr auto size_hint() const -> SizeHint {
         if (a_done && b_done) return { usize(), rstd::Some(usize()) };
-        if (a_done) return b.size_hint();
-        if (b_done) return a.size_hint();
-        auto a_hint  = a.size_hint();
-        auto b_hint  = b.size_hint();
+        if (a_done) return as<Iterator>(b).size_hint();
+        if (b_done) return as<Iterator>(a).size_hint();
+        auto a_hint  = as<Iterator>(a).size_hint();
+        auto b_hint  = as<Iterator>(b).size_hint();
         auto a_lower = a_hint.template get<0>();
         auto b_lower = b_hint.template get<0>();
         auto lower   = a_lower > usize::MAX - b_lower ? usize::MAX : a_lower + b_lower;
@@ -443,8 +441,8 @@ struct Chain : DefaultInClass<Chain<A, B>, Iterator> {
 };
 
 template<class I>
-struct Cloned : DefaultInClass<Cloned<I>, Iterator> {
-    using Item = mtp::rm_cvf<decltype(mtp::declval<typename I::Item&>().get())>;
+struct Cloned : Iterator::Members<Cloned<I>> {
+    using Item = mtp::rm_cvf<decltype(mtp::declval<item_of<I>&>().get())>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
@@ -454,13 +452,13 @@ struct Cloned : DefaultInClass<Cloned<I>, Iterator> {
     /// Returns the underlying iterator at its current position.
     constexpr auto into_inner() && -> I { return rstd::move(i); }
     constexpr auto next() -> Option<Item> {
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
         decltype(auto) value = x->get();
         Item           v     = as<clone::Clone>(value).clone();
         return rstd::Some(rstd::move(v));
     }
-    constexpr auto size_hint() const -> SizeHint { return i.size_hint(); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(i).size_hint(); }
     constexpr auto next_back() -> Option<Item>
         requires Impled<I, DoubleEndedIterator>
     {
@@ -477,8 +475,8 @@ struct Cloned : DefaultInClass<Cloned<I>, Iterator> {
 };
 
 template<class I>
-struct Copied : DefaultInClass<Copied<I>, Iterator> {
-    using Item = mtp::rm_cvf<decltype(mtp::declval<typename I::Item&>().get())>;
+struct Copied : Iterator::Members<Copied<I>> {
+    using Item = mtp::rm_cvf<decltype(mtp::declval<item_of<I>&>().get())>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
@@ -488,12 +486,12 @@ struct Copied : DefaultInClass<Copied<I>, Iterator> {
     /// Returns the underlying iterator at its current position.
     constexpr auto into_inner() && -> I { return rstd::move(i); }
     constexpr auto next() -> Option<Item> {
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
         Item v = x->get();
         return rstd::Some(rstd::move(v));
     }
-    constexpr auto size_hint() const -> SizeHint { return i.size_hint(); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(i).size_hint(); }
     constexpr auto next_back() -> Option<Item>
         requires Impled<I, DoubleEndedIterator>
     {
@@ -509,8 +507,8 @@ struct Copied : DefaultInClass<Copied<I>, Iterator> {
 };
 
 template<class I, class F>
-struct Inspect : DefaultInClass<Inspect<I, F>, Iterator> {
-    using Item                                = typename I::Item;
+struct Inspect : Iterator::Members<Inspect<I, F>> {
+    using Item                                = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
@@ -519,11 +517,11 @@ struct Inspect : DefaultInClass<Inspect<I, F>, Iterator> {
     F                     f;
     constexpr Inspect(I in, F fn): i(rstd::move(in)), f(rstd::move(fn)) {}
     constexpr auto next() -> Option<Item> {
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_some()) f(*x);
         return x;
     }
-    constexpr auto size_hint() const -> SizeHint { return i.size_hint(); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(i).size_hint(); }
     constexpr auto next_back() -> Option<Item>
         requires Impled<I, DoubleEndedIterator>
     {
@@ -539,26 +537,25 @@ struct Inspect : DefaultInClass<Inspect<I, F>, Iterator> {
 };
 
 template<class I, class St, class F>
-struct Scan : DefaultInClass<Scan<I, St, F>, Iterator> {
-    using Item =
-        checked_item_t<typename mtp::invoke_result_t<F&, St&, typename I::Item>::value_type>;
+struct Scan : Iterator::Members<Scan<I, St, F>> {
+    using Item = checked_item_t<typename mtp::invoke_result_t<F&, St&, item_of<I>>::value_type>;
     I  i;
     St st;
     F  f;
     constexpr Scan(I in, St s, F fn): i(rstd::move(in)), st(rstd::move(s)), f(rstd::move(fn)) {}
     constexpr auto next() -> Option<Item> {
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) return rstd::None();
-        return f(st, rstd::forward<typename I::Item>(*x));
+        return f(st, rstd::forward<item_of<I>>(*x));
     }
     constexpr auto size_hint() const -> SizeHint {
-        return { usize(), i.size_hint().template get<1>() };
+        return { usize(), as<Iterator>(i).size_hint().template get<1>() };
     }
 };
 
 template<class I>
-struct Fuse : DefaultInClass<Fuse<I>, Iterator> {
-    using Item                                = typename I::Item;
+struct Fuse : Iterator::Members<Fuse<I>> {
+    using Item                                = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = true;
@@ -568,7 +565,7 @@ struct Fuse : DefaultInClass<Fuse<I>, Iterator> {
     explicit constexpr Fuse(I in): i(rstd::move(in)), done(false) {}
     constexpr auto next() -> Option<Item> {
         if (done) return rstd::None();
-        auto x = i.next();
+        auto x = iterator_next(i);
         if (x.is_none()) done = true;
         return x;
     }
@@ -581,7 +578,7 @@ struct Fuse : DefaultInClass<Fuse<I>, Iterator> {
         return x;
     }
     constexpr auto size_hint() const -> SizeHint {
-        return done ? SizeHint(usize(), rstd::Some(usize())) : i.size_hint();
+        return done ? SizeHint(usize(), rstd::Some(usize())) : as<Iterator>(i).size_hint();
     }
     constexpr auto len() const -> usize
         requires Impled<I, ExactSizeIterator>
@@ -591,8 +588,8 @@ struct Fuse : DefaultInClass<Fuse<I>, Iterator> {
 };
 
 template<class I>
-struct Peekable : DefaultInClass<Peekable<I>, Iterator> {
-    using Item                                = typename I::Item;
+struct Peekable : Iterator::Members<Peekable<I>> {
+    using Item                                = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
@@ -602,16 +599,16 @@ struct Peekable : DefaultInClass<Peekable<I>, Iterator> {
     explicit constexpr Peekable(I in): i(rstd::move(in)), peeked() {}
     constexpr auto next() -> Option<Item> {
         if (peeked.is_some()) return peeked.take().unwrap_unchecked();
-        return i.next();
+        return iterator_next(i);
     }
     constexpr auto peek() -> const mtp::rm_ref<Item>* {
-        if (peeked.is_none()) peeked = rstd::Some(i.next());
+        if (peeked.is_none()) peeked = rstd::Some(iterator_next(i));
         if (peeked->is_none()) return nullptr;
         return rstd::addressof(**peeked);
     }
     // Cached pointers expire when the cached item is consumed or this adapter is moved.
     constexpr auto peek_mut() -> mtp::rm_ref<Item>* {
-        if (peeked.is_none()) peeked = rstd::Some(i.next());
+        if (peeked.is_none()) peeked = rstd::Some(iterator_next(i));
         if (peeked->is_none()) return nullptr;
         return rstd::addressof(**peeked);
     }
@@ -630,7 +627,7 @@ struct Peekable : DefaultInClass<Peekable<I>, Iterator> {
     }
     constexpr auto size_hint() const -> SizeHint {
         if (peeked.is_some() && peeked->is_none()) return { usize(), rstd::Some(usize()) };
-        auto hint = i.size_hint();
+        auto hint = as<Iterator>(i).size_hint();
         if (peeked.is_none()) return hint;
         auto lower =
             hint.template get<0>() == usize::MAX ? usize::MAX : hint.template get<0>() + usize(1);
@@ -661,8 +658,8 @@ struct Peekable : DefaultInClass<Peekable<I>, Iterator> {
 };
 
 template<class I>
-struct Rev : DefaultInClass<Rev<I>, Iterator> {
-    using Item                                = typename I::Item;
+struct Rev : Iterator::Members<Rev<I>> {
+    using Item                                = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE =
         Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>;
@@ -672,8 +669,8 @@ struct Rev : DefaultInClass<Rev<I>, Iterator> {
     I i;
     explicit constexpr Rev(I in): i(rstd::move(in)) {}
     constexpr auto next() -> Option<Item> { return as<DoubleEndedIterator>(i).next_back(); }
-    constexpr auto next_back() -> Option<Item> { return i.next(); }
-    constexpr auto size_hint() const -> SizeHint { return i.size_hint(); }
+    constexpr auto next_back() -> Option<Item> { return iterator_next(i); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(i).size_hint(); }
     constexpr auto len() const -> usize
         requires Impled<I, ExactSizeIterator>
     {
@@ -682,20 +679,20 @@ struct Rev : DefaultInClass<Rev<I>, Iterator> {
 };
 
 template<class I>
-struct Cycle : DefaultInClass<Cycle<I>, Iterator> {
-    using Item                         = typename I::Item;
+struct Cycle : Iterator::Members<Cycle<I>> {
+    using Item                         = item_of<I>;
     static constexpr bool PROVEN_FUSED = true;
     I                     orig;
     I                     cur;
     explicit constexpr Cycle(I in): orig(as<clone::Clone>(in).clone()), cur(rstd::move(in)) {}
     constexpr auto next() -> Option<Item> {
-        auto x = cur.next();
+        auto x = iterator_next(cur);
         if (x.is_some()) return x;
         cur = as<clone::Clone>(orig).clone();
-        return cur.next();
+        return iterator_next(cur);
     }
     constexpr auto size_hint() const -> SizeHint {
-        auto hint = orig.size_hint();
+        auto hint = as<Iterator>(orig).size_hint();
         if (hint.template get<0>() == usize() && hint.template get<1>() == rstd::Some(usize()))
             return hint;
         if (hint.template get<0>() == usize()) return { usize(), rstd::None() };
@@ -704,10 +701,10 @@ struct Cycle : DefaultInClass<Cycle<I>, Iterator> {
 };
 
 template<class I>
-struct Flatten : DefaultInClass<Flatten<I>, Iterator> {
-    using Outer = typename I::Item;
+struct Flatten : Iterator::Members<Flatten<I>> {
+    using Outer = item_of<I>;
     using Inner = typename Impl<IntoIterator, mtp::rm_cvf<Outer>>::IntoIter;
-    using Item  = typename Inner::Item;
+    using Item  = item_of<Inner>;
     static constexpr bool PROVEN_DOUBLE_ENDED =
         Impled<I, DoubleEndedIterator> && Impled<Inner, DoubleEndedIterator>;
     static constexpr bool PROVEN_FUSED = Impled<I, FusedIterator>;
@@ -721,17 +718,17 @@ struct Flatten : DefaultInClass<Flatten<I>, Iterator> {
     constexpr auto next() -> Option<Item> {
         for (;;) {
             if (front.is_some()) {
-                auto x = front->next();
+                auto x = iterator_next(*front);
                 if (x.is_some()) return x;
                 front = rstd::None();
             }
-            auto outer = i.next();
+            auto outer = iterator_next(i);
             if (outer.is_none()) break;
             front = rstd::Some(iter::into_iter(rstd::forward<Outer>(*outer)));
         }
 
         if (back.is_none()) return rstd::None();
-        auto item = back->next();
+        auto item = iterator_next(*back);
         if (item.is_none()) back = rstd::None();
         return item;
     }
@@ -758,15 +755,15 @@ struct Flatten : DefaultInClass<Flatten<I>, Iterator> {
 
     constexpr auto size_hint() const -> SizeHint {
         auto lower = usize();
-        if (front.is_some()) lower += front->size_hint().template get<0>();
-        if (back.is_some()) lower += back->size_hint().template get<0>();
+        if (front.is_some()) lower += as<Iterator>(*front).size_hint().template get<0>();
+        if (back.is_some()) lower += as<Iterator>(*back).size_hint().template get<0>();
         return { lower, rstd::None() };
     }
 };
 
 template<class I, class F>
-struct FlatMap : DefaultInClass<FlatMap<I, F>, Iterator> {
-    using Mapped                              = mtp::invoke_result_t<F&, typename I::Item>;
+struct FlatMap : Iterator::Members<FlatMap<I, F>> {
+    using Mapped                              = mtp::invoke_result_t<F&, item_of<I>>;
     using MappedIterator                      = Map<I, F>;
     using Flattened                           = Flatten<MappedIterator>;
     using Item                                = typename Flattened::Item;
@@ -795,8 +792,8 @@ template<class I, class Mapper, bool Reverse>
 struct MapDriver {
     template<typename B, typename F>
     static constexpr auto fold(Map<I, Mapper>& iterator, B init, F& function) -> B {
-        auto step = [&iterator, &function](B accumulator, typename I::Item item) -> B {
-            decltype(auto) mapped = iterator.f(rstd::forward<typename I::Item>(item));
+        auto step = [&iterator, &function](B accumulator, item_of<I> item) -> B {
+            decltype(auto) mapped = iterator.f(rstd::forward<item_of<I>>(item));
             return function(rstd::move(accumulator),
                             rstd::forward<typename Map<I, Mapper>::Item>(mapped));
         };
@@ -805,8 +802,8 @@ struct MapDriver {
 
     template<typename B, typename F>
     static constexpr auto try_fold(Map<I, Mapper>& iterator, B init, F& function) {
-        auto step = [&iterator, &function](B accumulator, typename I::Item item) {
-            decltype(auto) mapped = iterator.f(rstd::forward<typename I::Item>(item));
+        auto step = [&iterator, &function](B accumulator, item_of<I> item) {
+            decltype(auto) mapped = iterator.f(rstd::forward<item_of<I>>(item));
             return function(rstd::move(accumulator),
                             rstd::forward<typename Map<I, Mapper>::Item>(mapped));
         };
@@ -824,9 +821,9 @@ template<class I, class Predicate, bool Reverse>
 struct FilterDriver {
     template<typename B, typename F>
     static constexpr auto fold(Filter<I, Predicate>& iterator, B init, F& function) -> B {
-        auto step = [&iterator, &function](B accumulator, typename I::Item item) -> B {
+        auto step = [&iterator, &function](B accumulator, item_of<I> item) -> B {
             if (iterator.pred(item)) {
-                return function(rstd::move(accumulator), rstd::forward<typename I::Item>(item));
+                return function(rstd::move(accumulator), rstd::forward<item_of<I>>(item));
             }
             return accumulator;
         };
@@ -835,10 +832,10 @@ struct FilterDriver {
 
     template<typename B, typename F>
     static constexpr auto try_fold(Filter<I, Predicate>& iterator, B init, F& function) {
-        using R   = decltype(function(rstd::move(init), mtp::declval<typename I::Item>()));
-        auto step = [&iterator, &function](B accumulator, typename I::Item item) -> R {
+        using R   = decltype(function(rstd::move(init), mtp::declval<item_of<I>>()));
+        auto step = [&iterator, &function](B accumulator, item_of<I> item) -> R {
             if (iterator.pred(item)) {
-                return function(rstd::move(accumulator), rstd::forward<typename I::Item>(item));
+                return function(rstd::move(accumulator), rstd::forward<item_of<I>>(item));
             }
             return try_::from_output<R>(rstd::move(accumulator));
         };
@@ -870,7 +867,7 @@ struct IteratorDriver<Chain<A, B>> {
 
     template<typename Accumulator, typename F>
     static constexpr auto try_fold(Chain<A, B>& iterator, Accumulator init, F& function) {
-        using R          = decltype(function(rstd::move(init), mtp::declval<typename A::Item>()));
+        using R          = decltype(function(rstd::move(init), mtp::declval<item_of<A>>()));
         auto accumulator = rstd::move(init);
         if (! iterator.a_done) {
             auto result =
@@ -909,7 +906,7 @@ struct ReverseIteratorDriver<Chain<A, B>> {
 
     template<typename Accumulator, typename F>
     static constexpr auto try_fold(Chain<A, B>& iterator, Accumulator init, F& function) {
-        using R          = decltype(function(rstd::move(init), mtp::declval<typename A::Item>()));
+        using R          = decltype(function(rstd::move(init), mtp::declval<item_of<A>>()));
         auto accumulator = rstd::move(init);
         if (! iterator.b_done) {
             auto result =
@@ -932,18 +929,18 @@ template<class I, class Inspector, bool Reverse>
 struct InspectDriver {
     template<typename B, typename F>
     static constexpr auto fold(Inspect<I, Inspector>& iterator, B init, F& function) -> B {
-        auto step = [&iterator, &function](B accumulator, typename I::Item item) -> B {
+        auto step = [&iterator, &function](B accumulator, item_of<I> item) -> B {
             iterator.f(item);
-            return function(rstd::move(accumulator), rstd::forward<typename I::Item>(item));
+            return function(rstd::move(accumulator), rstd::forward<item_of<I>>(item));
         };
         return DirectionalIteratorDriver<Reverse, I>::fold(iterator.i, rstd::move(init), step);
     }
 
     template<typename B, typename F>
     static constexpr auto try_fold(Inspect<I, Inspector>& iterator, B init, F& function) {
-        auto step = [&iterator, &function](B accumulator, typename I::Item item) {
+        auto step = [&iterator, &function](B accumulator, item_of<I> item) {
             iterator.f(item);
-            return function(rstd::move(accumulator), rstd::forward<typename I::Item>(item));
+            return function(rstd::move(accumulator), rstd::forward<item_of<I>>(item));
         };
         return DirectionalIteratorDriver<Reverse, I>::try_fold(iterator.i, rstd::move(init), step);
     }
@@ -957,16 +954,16 @@ struct ReverseIteratorDriver<Inspect<I, Inspector>> : InspectDriver<I, Inspector
 
 // Borrows an iterator by pointer so it can be partially consumed without moving.
 template<class I>
-struct ByRef : DefaultInClass<ByRef<I>, Iterator> {
-    using Item                                = typename I::Item;
+struct ByRef : Iterator::Members<ByRef<I>> {
+    using Item                                = item_of<I>;
     static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
     static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
     static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
     static constexpr bool PROVEN_TRUSTED_LEN  = Impled<I, TrustedLen>;
     I*                    inner;
     explicit constexpr ByRef(I* p [[clang::lifetimebound]]): inner(p) {}
-    constexpr auto next() -> Option<Item> { return inner->next(); }
-    constexpr auto size_hint() const -> SizeHint { return inner->size_hint(); }
+    constexpr auto next() -> Option<Item> { return iterator_next(*inner); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(*inner).size_hint(); }
     constexpr auto next_back() -> Option<Item>
         requires Impled<I, DoubleEndedIterator>
     {
@@ -1011,7 +1008,7 @@ struct IteratorTraversal<ByRef<I>> {
     static constexpr auto count(ByRef<I>& iterator) -> usize {
         return IteratorTraversal<I>::count(*iterator.inner);
     }
-    static constexpr auto last(ByRef<I>& iterator) -> Option<typename I::Item> {
+    static constexpr auto last(ByRef<I>& iterator) -> Option<item_of<I>> {
         return IteratorTraversal<I>::last(*iterator.inner);
     }
 };
@@ -1044,14 +1041,14 @@ template<class I, bool Reverse>
 struct CopiedDriver {
     template<typename B, typename F>
     static constexpr auto fold(Copied<I>& iterator, B init, F& function) -> B {
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             return function(rstd::move(accumulator), typename Copied<I>::Item(item.get()));
         };
         return DirectionalIteratorDriver<Reverse, I>::fold(iterator.i, rstd::move(init), step);
     }
     template<typename B, typename F>
     static constexpr auto try_fold(Copied<I>& iterator, B init, F& function) {
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             return function(rstd::move(accumulator), typename Copied<I>::Item(item.get()));
         };
         return DirectionalIteratorDriver<Reverse, I>::try_fold(iterator.i, rstd::move(init), step);
@@ -1066,7 +1063,7 @@ template<class I, bool Reverse>
 struct ClonedDriver {
     template<typename B, typename F>
     static constexpr auto fold(Cloned<I>& iterator, B init, F& function) -> B {
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             decltype(auto) value = item.get();
             return function(rstd::move(accumulator), as<clone::Clone>(value).clone());
         };
@@ -1074,7 +1071,7 @@ struct ClonedDriver {
     }
     template<typename B, typename F>
     static constexpr auto try_fold(Cloned<I>& iterator, B init, F& function) {
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             decltype(auto) value = item.get();
             return function(rstd::move(accumulator), as<clone::Clone>(value).clone());
         };
@@ -1093,15 +1090,14 @@ struct EnumerateDriver {
         auto back_index = usize();
         if constexpr (Reverse)
             back_index = iterator.count + as<ExactSizeIterator>(iterator.i).len();
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             auto index = iterator.count;
             if constexpr (Reverse)
                 index = --back_index;
             else
                 ++iterator.count;
-            return function(
-                rstd::move(accumulator),
-                typename Enumerate<I>::Item(index, rstd::forward<typename I::Item>(item)));
+            return function(rstd::move(accumulator),
+                            typename Enumerate<I>::Item(index, rstd::forward<item_of<I>>(item)));
         };
         return DirectionalIteratorDriver<Reverse, I>::fold(iterator.i, rstd::move(init), step);
     }
@@ -1110,15 +1106,14 @@ struct EnumerateDriver {
         auto back_index = usize();
         if constexpr (Reverse)
             back_index = iterator.count + as<ExactSizeIterator>(iterator.i).len();
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             auto index = iterator.count;
             if constexpr (Reverse)
                 index = --back_index;
             else
                 ++iterator.count;
-            return function(
-                rstd::move(accumulator),
-                typename Enumerate<I>::Item(index, rstd::forward<typename I::Item>(item)));
+            return function(rstd::move(accumulator),
+                            typename Enumerate<I>::Item(index, rstd::forward<item_of<I>>(item)));
         };
         return DirectionalIteratorDriver<Reverse, I>::try_fold(iterator.i, rstd::move(init), step);
     }
@@ -1132,8 +1127,8 @@ template<class I, class Mapper, bool Reverse>
 struct FilterMapDriver {
     template<typename B, typename F>
     static constexpr auto fold(FilterMap<I, Mapper>& iterator, B init, F& function) -> B {
-        auto step = [&](B accumulator, typename I::Item item) -> B {
-            auto mapped = iterator.f(rstd::forward<typename I::Item>(item));
+        auto step = [&](B accumulator, item_of<I> item) -> B {
+            auto mapped = iterator.f(rstd::forward<item_of<I>>(item));
             if (mapped.is_some()) return function(rstd::move(accumulator), rstd::move(*mapped));
             return accumulator;
         };
@@ -1143,8 +1138,8 @@ struct FilterMapDriver {
     static constexpr auto try_fold(FilterMap<I, Mapper>& iterator, B init, F& function) {
         using R   = decltype(function(rstd::move(init),
                                       mtp::declval<typename FilterMap<I, Mapper>::Item>()));
-        auto step = [&](B accumulator, typename I::Item item) -> R {
-            auto mapped = iterator.f(rstd::forward<typename I::Item>(item));
+        auto step = [&](B accumulator, item_of<I> item) -> R {
+            auto mapped = iterator.f(rstd::forward<item_of<I>>(item));
             if (mapped.is_some()) return function(rstd::move(accumulator), rstd::move(*mapped));
             return try_::from_output<R>(rstd::move(accumulator));
         };
@@ -1158,12 +1153,12 @@ struct ReverseIteratorDriver<FilterMap<I, F>> : FilterMapDriver<I, F, true> {};
 
 template<bool Reverse, typename I, typename B, typename F>
 constexpr auto consume_limit(I& source, usize& remaining, B init, F& function) {
-    using R    = decltype(function(rstd::move(init), mtp::declval<typename I::Item>()));
+    using R    = decltype(function(rstd::move(init), mtp::declval<item_of<I>>()));
     using Flow = ops::ControlFlow<R, B>;
     if (remaining == usize()) return try_::from_output<R>(rstd::move(init));
-    auto step = [&](B accumulator, typename I::Item item) -> Flow {
+    auto step = [&](B accumulator, item_of<I> item) -> Flow {
         --remaining;
-        auto result = function(rstd::move(accumulator), rstd::forward<typename I::Item>(item));
+        auto result = function(rstd::move(accumulator), rstd::forward<item_of<I>>(item));
         if (remaining == usize() || ! try_::is_success(result))
             return Flow::Break(rstd::move(result));
         return Flow::Continue(try_::finish(try_::take_output(rstd::move(result))));
@@ -1187,9 +1182,9 @@ struct TakeDriver {
     }
     template<typename B, typename F>
     static constexpr auto fold(Take<I>& iterator, B init, F& function) -> B {
-        auto step = [&](B accumulator, typename I::Item item) {
+        auto step = [&](B accumulator, item_of<I> item) {
             return ops::ControlFlow<empty, B>::Continue(
-                function(rstd::move(accumulator), rstd::forward<typename I::Item>(item)));
+                function(rstd::move(accumulator), rstd::forward<item_of<I>>(item)));
         };
         return rstd::move(try_fold(iterator, rstd::move(init), step)).continue_value_unchecked();
     }
@@ -1203,13 +1198,13 @@ template<typename I, bool Reverse>
 struct SkipDriver {
     template<typename B, typename F>
     static constexpr auto try_fold(Skip<I>& iterator, B init, F& function) {
-        using R = decltype(function(rstd::move(init), mtp::declval<typename I::Item>()));
+        using R = decltype(function(rstd::move(init), mtp::declval<item_of<I>>()));
         if constexpr (Reverse) {
             auto remaining = iterator.len();
             return consume_limit<true>(iterator.i, remaining, rstd::move(init), function);
         } else {
             while (iterator.n != usize()) {
-                auto item = iterator.i.next();
+                auto item = iterator_next(iterator.i);
                 --iterator.n;
                 if (item.is_none()) return try_::from_output<R>(rstd::move(init));
             }
@@ -1220,15 +1215,15 @@ struct SkipDriver {
     static constexpr auto fold(Skip<I>& iterator, B init, F& function) -> B {
         if constexpr (! Reverse) {
             while (iterator.n != usize()) {
-                auto item = iterator.i.next();
+                auto item = iterator_next(iterator.i);
                 --iterator.n;
                 if (item.is_none()) return init;
             }
             return IteratorDriver<I>::fold(iterator.i, rstd::move(init), function);
         } else {
-            auto step = [&](B accumulator, typename I::Item item) {
+            auto step = [&](B accumulator, item_of<I> item) {
                 return ops::ControlFlow<empty, B>::Continue(
-                    function(rstd::move(accumulator), rstd::forward<typename I::Item>(item)));
+                    function(rstd::move(accumulator), rstd::forward<item_of<I>>(item)));
             };
             return rstd::move(try_fold(iterator, rstd::move(init), step))
                 .continue_value_unchecked();
@@ -1241,8 +1236,8 @@ template<class I>
 struct ReverseIteratorDriver<Skip<I>> : SkipDriver<I, true> {};
 
 template<class I, class F>
-struct IntersperseWith : DefaultInClass<IntersperseWith<I, F>, Iterator> {
-    using Item                         = typename I::Item;
+struct IntersperseWith : Iterator::Members<IntersperseWith<I, F>> {
+    using Item                         = item_of<I>;
     static constexpr bool PROVEN_FUSED = true;
     Fuse<I>               source;
     F                     factory;
@@ -1283,8 +1278,8 @@ struct IntersperseWith : DefaultInClass<IntersperseWith<I, F>, Iterator> {
 };
 
 template<class I>
-struct DefaultIfEmpty : DefaultInClass<DefaultIfEmpty<I>, Iterator> {
-    using Item                         = typename I::Item;
+struct DefaultIfEmpty : Iterator::Members<DefaultIfEmpty<I>> {
+    using Item                         = item_of<I>;
     static constexpr bool PROVEN_FUSED = true;
     Fuse<I>               source;
     Option<Item>          fallback;
@@ -1312,8 +1307,8 @@ struct DefaultIfEmpty : DefaultInClass<DefaultIfEmpty<I>, Iterator> {
 };
 
 template<class I>
-struct Intersperse : DefaultInClass<Intersperse<I>, Iterator> {
-    using Item                         = typename I::Item;
+struct Intersperse : Iterator::Members<Intersperse<I>> {
+    using Item                         = item_of<I>;
     static constexpr bool PROVEN_FUSED = Impled<I, FusedIterator>;
     Fuse<I>               i;
     Item                  sep;
@@ -1324,16 +1319,16 @@ struct Intersperse : DefaultInClass<Intersperse<I>, Iterator> {
     constexpr auto next() -> Option<Item> {
         if (! started) {
             started = true;
-            return i.next();
+            return iterator_next(i);
         }
         if (next_item.is_some()) return next_item.take();
-        auto item = i.next();
+        auto item = iterator_next(i);
         if (item.is_none()) return rstd::None();
         next_item = rstd::move(item);
         return rstd::Some(as<clone::Clone>(sep).clone());
     }
     constexpr auto size_hint() const -> SizeHint {
-        auto hint      = i.size_hint();
+        auto hint      = as<Iterator>(i).size_hint();
         auto calculate = [this](usize length) -> Option<usize> {
             auto raw  = length.to_primitive();
             auto max  = usize::MAX.to_primitive();

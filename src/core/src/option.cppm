@@ -769,8 +769,7 @@ struct Impl<hash::Hash, Option<T>> : ImplBase<Option<T>> {
 
 template<typename T, typename U>
     requires cmp::NothrowPartiallyOrdered<T, U>
-struct Impl<cmp::PartialOrd<Option<U>>, Option<T>>
-    : DefaultInImpl<cmp::PartialOrd<Option<U>>, Option<T>> {
+struct Impl<cmp::PartialOrd<Option<U>>, Option<T>> : ImplBase<Option<T>> {
     constexpr auto partial_cmp(const Option<U>& other) const noexcept -> partial_ordering {
         auto& self = this->self();
         if (self.is_some() && other.is_some()) return cmp::partial_cmp(*self, *other);

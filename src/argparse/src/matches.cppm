@@ -46,7 +46,7 @@ class ValueSource final {
 };
 
 template<typename T>
-class Values : public DefaultInClass<Values<T>, iter::Iterator> {
+class Values : public iter::Iterator::Members<Values<T>> {
     slice<Box<dyn<any::Any>>> values_;
     usize                     next_ {};
 

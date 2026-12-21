@@ -797,8 +797,7 @@ public:
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, alloc::PageAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::PageAllocator> {
+struct Impl<alloc::Allocator, alloc::PageAllocator> : ImplBase<alloc::PageAllocator> {
     auto allocate(alloc::Layout layout) const { return this->self().allocate(layout); }
     auto allocate_zeroed(alloc::Layout layout) const {
         return this->self().allocate_zeroed(layout);

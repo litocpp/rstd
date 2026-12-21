@@ -185,8 +185,6 @@ struct Impl<fmt::Debug, num::ParseFloatError> : ImplBase<num::ParseFloatError> {
 };
 
 template<>
-struct Impl<error::Error, num::ParseFloatError> : ImplBase<num::ParseFloatError> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, num::ParseFloatError> {};
 
 } // namespace rstd

@@ -177,7 +177,7 @@ struct Impl<io::Read, ::alloc::boxed::Box<dyn<io::Read>, A>>
 };
 
 template<>
-struct Impl<io::Read, io::RangeReader> : DefaultInImpl<io::Read, io::RangeReader> {
+struct Impl<io::Read, io::RangeReader> : ImplBase<io::RangeReader> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> { return this->self().read(buf); }
     auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
         return this->self().read_buf(rstd::move(buf));

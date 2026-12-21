@@ -352,8 +352,7 @@ struct Impl<fmt::Debug, argparse::MatchAccessError> : ImplBase<argparse::MatchAc
 };
 
 template<>
-struct Impl<error::Error, argparse::ValueError>
-    : DefaultInImpl<error::Error, argparse::ValueError> {};
+struct Impl<error::Error, argparse::ValueError> {};
 
 template<>
 struct Impl<error::Error, argparse::DefinitionError> : ImplBase<argparse::DefinitionError> {
@@ -379,7 +378,6 @@ struct Impl<error::Error, argparse::ParseError> : ImplBase<argparse::ParseError>
 };
 
 template<>
-struct Impl<error::Error, argparse::MatchAccessError>
-    : DefaultInImpl<error::Error, argparse::MatchAccessError> {};
+struct Impl<error::Error, argparse::MatchAccessError> {};
 
 } // namespace rstd

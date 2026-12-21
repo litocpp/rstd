@@ -8,7 +8,7 @@ export namespace rstd::iter
 {
 
 template<typename I, typename F, typename S, typename Eq>
-class UniqueBy : public DefaultInClass<UniqueBy<I, F, S, Eq>, Iterator> {
+class UniqueBy : public Iterator::Members<UniqueBy<I, F, S, Eq>> {
     using Key = decltype(mtp::declval<F&>()(mtp::declval<const mtp::rm_ref<typename I::Item>&>()));
     I                                         source_;
     F                                         key_;

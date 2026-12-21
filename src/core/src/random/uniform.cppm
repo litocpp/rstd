@@ -154,6 +154,5 @@ template<>
 struct Impl<fmt::Debug, random::DistributionError> : Impl<fmt::Display, random::DistributionError> {
 };
 template<>
-struct Impl<error::Error, random::DistributionError>
-    : DefaultInImpl<error::Error, random::DistributionError> {};
+struct Impl<error::Error, random::DistributionError> {};
 } // namespace rstd

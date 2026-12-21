@@ -78,7 +78,7 @@ namespace rstd
 // Read — Vec<u8> and slice<u8>
 template<typename T>
     requires(cursor_owned_bytes<T> || mtp::same_as<T, slice<u8>>)
-struct Impl<io::Read, io::Cursor<T>> : DefaultInImpl<io::Read, io::Cursor<T>> {
+struct Impl<io::Read, io::Cursor<T>> : ImplBase<io::Cursor<T>> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
         auto& self      = this->self();
         auto  available = cursor_remaining(self.inner_, self.pos_);
@@ -99,7 +99,7 @@ struct Impl<io::Read, io::Cursor<T>> : DefaultInImpl<io::Read, io::Cursor<T>> {
 
 template<typename T>
     requires(cursor_owned_bytes<T> || mtp::same_as<T, slice<u8>>)
-struct Impl<io::ReadAt, io::Cursor<T>> : DefaultInImpl<io::ReadAt, io::Cursor<T>> {
+struct Impl<io::ReadAt, io::Cursor<T>> : ImplBase<io::Cursor<T>> {
     auto read_buf_at(io::BorrowedCursor buf, u64 offset) const -> io::Result<empty> {
         auto available = cursor_remaining(this->self().inner_, offset);
         buf.append(available.subslice(usize(), rstd::min(buf.capacity(), available.len())));

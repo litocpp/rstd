@@ -38,7 +38,7 @@ struct LayoutFailingAllocator {
 
 template<>
 struct rstd::Impl<rstd::alloc::Allocator, LayoutFailingAllocator>
-    : rstd::DefaultInImpl<rstd::alloc::Allocator, LayoutFailingAllocator> {
+    : rstd::ImplBase<LayoutFailingAllocator> {
     auto allocate(Layout) const -> Result<rstd::alloc::Allocation, rstd::alloc::AllocError> {
         ++*this->self().calls;
         return Err(rstd::alloc::AllocError {});

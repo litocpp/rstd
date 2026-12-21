@@ -13,7 +13,7 @@ struct SliceTraversal;
 
 /// Iterator over `&T` of a contiguous range, yielding `ref<T>`.
 export template<class T>
-struct SliceIter : DefaultInClass<SliceIter<T>, Iterator> {
+struct SliceIter : Iterator::Members<SliceIter<T>> {
     using Item                                = ref<T>;
     using raw_pointer                         = typename ptr<T>::value_type*;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
@@ -77,7 +77,7 @@ public:
 
 /// Iterator over `&mut T` of a contiguous range, yielding `mut_ref<T>`.
 export template<class T>
-struct SliceIterMut : DefaultInClass<SliceIterMut<T>, Iterator> {
+struct SliceIterMut : Iterator::Members<SliceIterMut<T>> {
     using Item                                = mut_ref<T>;
     using raw_pointer                         = typename mut_ptr<T>::value_type*;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
@@ -227,7 +227,7 @@ struct IteratorTraversal<SliceIterMut<T>> : SliceTraversal<SliceIterMut<T>> {};
 
 /// Iterator that yields nothing.
 export template<class T>
-struct Empty : DefaultInClass<Empty<T>, Iterator> {
+struct Empty : Iterator::Members<Empty<T>> {
     using Item                                = checked_item_t<T>;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_EXACT_SIZE   = true;
@@ -242,7 +242,7 @@ struct Empty : DefaultInClass<Empty<T>, Iterator> {
 
 /// Iterator that yields a single value exactly once.
 export template<class T>
-struct Once : DefaultInClass<Once<T>, Iterator> {
+struct Once : Iterator::Members<Once<T>> {
     using Item                                = checked_item_t<T>;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_EXACT_SIZE   = true;
@@ -261,7 +261,7 @@ struct Once : DefaultInClass<Once<T>, Iterator> {
 
 /// Iterator that calls a closure once, when its item is requested.
 export template<class F>
-struct OnceWith : DefaultInClass<OnceWith<F>, Iterator> {
+struct OnceWith : Iterator::Members<OnceWith<F>> {
     using Item                                = checked_item_t<decltype(mtp::declval<F&&>()())>;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_EXACT_SIZE   = true;
@@ -291,7 +291,7 @@ struct OnceWith : DefaultInClass<OnceWith<F>, Iterator> {
 
 /// Iterator that endlessly repeats a value (clones each time).
 export template<class T>
-struct Repeat : DefaultInClass<Repeat<T>, Iterator> {
+struct Repeat : Iterator::Members<Repeat<T>> {
     using Item                                = checked_item_t<T>;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_FUSED        = true;
@@ -305,7 +305,7 @@ struct Repeat : DefaultInClass<Repeat<T>, Iterator> {
 
 /// Iterator that calls a closure for every requested item.
 export template<class F>
-struct RepeatWith : DefaultInClass<RepeatWith<F>, Iterator> {
+struct RepeatWith : Iterator::Members<RepeatWith<F>> {
     using Item                               = checked_item_t<decltype(mtp::declval<F&>()())>;
     static constexpr bool PROVEN_FUSED       = true;
     static constexpr bool PROVEN_TRUSTED_LEN = true;
@@ -324,7 +324,7 @@ struct RepeatWith : DefaultInClass<RepeatWith<F>, Iterator> {
 
 /// Iterator that calls a closure returning `Option<T>` until it yields `None`.
 export template<class F>
-struct FromFn : DefaultInClass<FromFn<F>, Iterator> {
+struct FromFn : Iterator::Members<FromFn<F>> {
     using Item = checked_item_t<typename decltype(mtp::declval<F&>()())::value_type>;
     F f;
     explicit constexpr FromFn(F fn): f(rstd::move(fn)) {}
@@ -333,7 +333,7 @@ struct FromFn : DefaultInClass<FromFn<F>, Iterator> {
 
 /// Iterator produced by repeatedly applying `succ` to the previous element.
 export template<class T, class F>
-struct Successors : DefaultInClass<Successors<T, F>, Iterator> {
+struct Successors : Iterator::Members<Successors<T, F>> {
     using Item                         = checked_item_t<T>;
     static constexpr bool PROVEN_FUSED = true;
     Option<T>             next_val;

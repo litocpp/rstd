@@ -57,6 +57,6 @@ struct Impl<fmt::Debug, parse::ParseError> : ImplBase<parse::ParseError> {
 };
 
 template<>
-struct Impl<error::Error, parse::ParseError> : DefaultInImpl<error::Error, parse::ParseError> {};
+struct Impl<error::Error, parse::ParseError> {};
 
 } // namespace rstd

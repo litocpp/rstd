@@ -158,8 +158,7 @@ namespace alloc_ = alloc;
 // Keep this implementation before Global so the default operations dispatch
 // through impl_() without constructing the trait object.
 template<>
-struct rstd::Impl<rstd::alloc::Allocator, alloc_::Global>
-    : DefaultInImpl<rstd::alloc::Allocator, alloc_::Global> {
+struct rstd::Impl<rstd::alloc::Allocator, alloc_::Global> : ImplBase<alloc_::Global> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), layout.size() });
         auto p = ::alloc::alloc(layout);
@@ -192,11 +191,8 @@ private:
         }
         if (old_layout.align() != new_layout.align()) {
             [[unsafe]] {
-                if (new_layout.size() >= old_layout.size())
-                    return DefaultInImpl<Allocator, alloc_::Global>::grow(
-                        pointer, old_layout, new_layout);
-                return DefaultInImpl<Allocator, alloc_::Global>::shrink(
-                    pointer, old_layout, new_layout);
+                return trait_view<Allocator>(this->self())
+                    .resize(pointer, old_layout, new_layout, false);
             }
         }
         if (old_layout.size() == new_layout.size())
@@ -208,7 +204,6 @@ private:
     }
 
 public:
-    // Inherited member pointers in Global's dyn vtable crash Windows Clang with reduced BMIs.
     [[unsafe]]
     auto grow(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {

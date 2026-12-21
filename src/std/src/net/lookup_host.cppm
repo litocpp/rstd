@@ -28,7 +28,7 @@ struct Impl<fmt::Display, net::LookupError> : ImplBase<net::LookupError> {
 template<>
 struct Impl<fmt::Debug, net::LookupError> : Impl<fmt::Display, net::LookupError> {};
 template<>
-struct Impl<error::Error, net::LookupError> : DefaultInImpl<error::Error, net::LookupError> {
+struct Impl<error::Error, net::LookupError> : ImplBase<net::LookupError> {
     auto source() const noexcept -> Option<error::ErrorRef> {
         if (this->self().cause.is_some())
             return Some(dyn<error::Error>::from_ref(*this->self().cause));

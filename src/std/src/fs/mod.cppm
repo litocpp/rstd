@@ -442,7 +442,7 @@ public:
     auto metadata() const -> FsResult<Metadata>;
 };
 
-export class ReadDir : public DefaultInClass<ReadDir, iter::Iterator> {
+export class ReadDir : public iter::Iterator::Members<ReadDir> {
     rstd::sys::fs::Directory m_directory;
     rstd::path::PathBuf      m_parent;
 
@@ -485,7 +485,7 @@ struct Impl<os::fd::FromRawFd, fs::File> {
 };
 
 template<>
-struct Impl<io::Read, fs::File> : DefaultInImpl<io::Read, fs::File> {
+struct Impl<io::Read, fs::File> : ImplBase<fs::File> {
     auto read(mut_ref<u8[]> buffer) -> io::Result<usize> { return this->self().read(buffer); }
     auto read_buf(io::BorrowedCursor buffer) -> io::Result<empty> {
         return this->self().read_buf(rstd::move(buffer));
@@ -512,7 +512,7 @@ struct Impl<io::Seek, fs::File> : ImplBase<fs::File> {
 };
 
 template<>
-struct Impl<io::ReadAt, fs::File> : DefaultInImpl<io::ReadAt, fs::File> {
+struct Impl<io::ReadAt, fs::File> : ImplBase<fs::File> {
     auto read_at(mut_ref<u8[]> buffer, u64 offset) const -> io::Result<usize> {
         return this->self().read_at(buffer, offset);
     }

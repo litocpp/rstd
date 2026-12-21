@@ -309,8 +309,7 @@ public:
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, ::alloc::BumpAllocator>
-    : DefaultInImpl<alloc::Allocator, ::alloc::BumpAllocator> {
+struct Impl<alloc::Allocator, ::alloc::BumpAllocator> : ImplBase<::alloc::BumpAllocator> {
     auto allocate(alloc::Layout layout) const { return this->self().allocate(layout); }
     void deallocate(void*, alloc::Layout) const noexcept {}
 };
@@ -586,8 +585,7 @@ namespace rstd
 {
 
 template<>
-struct Impl<alloc::Allocator, alloc::RecyclingAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::RecyclingAllocator> {
+struct Impl<alloc::Allocator, alloc::RecyclingAllocator> : ImplBase<alloc::RecyclingAllocator> {
     auto allocate(alloc::Layout layout) const { return this->self().allocate(layout); }
     [[unsafe]]
     void deallocate(void* pointer, alloc::Layout layout) const noexcept {
@@ -597,7 +595,7 @@ struct Impl<alloc::Allocator, alloc::RecyclingAllocator>
 
 template<typename Upstream>
 struct Impl<alloc::Allocator, ::alloc::ArenaAllocator<Upstream>>
-    : DefaultInImpl<alloc::Allocator, ::alloc::ArenaAllocator<Upstream>> {
+    : ImplBase<::alloc::ArenaAllocator<Upstream>> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().arena().allocate(layout);
     }
@@ -607,7 +605,7 @@ struct Impl<alloc::Allocator, ::alloc::ArenaAllocator<Upstream>>
 
 template<typename Upstream>
 struct Impl<alloc::Allocator, ::alloc::RecyclingArenaAllocator<Upstream>>
-    : DefaultInImpl<alloc::Allocator, ::alloc::RecyclingArenaAllocator<Upstream>> {
+    : ImplBase<::alloc::RecyclingArenaAllocator<Upstream>> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().arena().allocate(layout);
     }

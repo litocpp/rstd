@@ -109,7 +109,7 @@ public:
 };
 
 template<str_::fixed_string Pattern, Options OptionsValue>
-class Matches : public DefaultInClass<Matches<Pattern, OptionsValue>, iter::Iterator> {
+class Matches : public iter::Iterator::Members<Matches<Pattern, OptionsValue>> {
     ref<str> input_;
     usize    position_ {};
     bool     finished_ {};

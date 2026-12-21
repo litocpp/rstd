@@ -164,7 +164,7 @@ namespace rstd
 
 template<typename Upstream>
 struct Impl<alloc::Allocator, alloc::SharedArenaAllocator<Upstream>>
-    : DefaultInImpl<alloc::Allocator, alloc::SharedArenaAllocator<Upstream>> {
+    : ImplBase<alloc::SharedArenaAllocator<Upstream>> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().allocate(layout);
     }
@@ -187,7 +187,7 @@ namespace rstd
 {
 template<typename A>
 struct Impl<clone::Clone, alloc::SharedArenaAllocator<A>>
-    : DefaultInImpl<clone::Clone, alloc::SharedArenaAllocator<A>> {
+    : ImplBase<alloc::SharedArenaAllocator<A>> {
     auto clone() const -> alloc::SharedArenaAllocator<A> { return this->self().clone(); }
 };
 } // namespace rstd

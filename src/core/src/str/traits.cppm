@@ -31,7 +31,7 @@ export struct FromStr {
 namespace rstd::str_
 {
 
-export struct Bytes : DefaultInClass<Bytes, iter::Iterator> {
+export struct Bytes : iter::Iterator::Members<Bytes> {
     using Item                                = u8;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_EXACT_SIZE   = true;
@@ -68,7 +68,7 @@ private:
     slice<u8> remaining_;
 };
 
-export struct Chars : DefaultInClass<Chars, iter::Iterator> {
+export struct Chars : iter::Iterator::Members<Chars> {
     using Item                         = Char;
     static constexpr bool PROVEN_FUSED = true;
 
@@ -96,7 +96,7 @@ private:
     ref<str> remaining_;
 };
 
-export struct CharIndices : DefaultInClass<CharIndices, iter::Iterator> {
+export struct CharIndices : iter::Iterator::Members<CharIndices> {
     using Item                         = tuple<usize, Char>;
     static constexpr bool PROVEN_FUSED = true;
 
@@ -297,7 +297,7 @@ export struct Utf8LossyScalar {
 };
 
 // Each replacement covers the exact invalid byte subsequence consumed.
-export class Utf8LossyIndices : public DefaultInClass<Utf8LossyIndices, iter::Iterator> {
+export class Utf8LossyIndices : public iter::Iterator::Members<Utf8LossyIndices> {
     slice<u8> remaining_;
     usize     offset_ {};
 
@@ -585,8 +585,6 @@ struct Impl<fmt::Debug, str_::Utf8Error> : ImplBase<str_::Utf8Error> {
 };
 
 template<>
-struct Impl<error::Error, str_::Utf8Error> : ImplBase<str_::Utf8Error> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, str_::Utf8Error> {};
 
 } // namespace rstd

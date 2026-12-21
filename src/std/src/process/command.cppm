@@ -295,7 +295,7 @@ struct Impl<io::Write, process::ChildStdin> : ImplBase<process::ChildStdin> {
 };
 
 template<>
-struct Impl<io::Read, process::ChildStdout> : DefaultInImpl<io::Read, process::ChildStdout> {
+struct Impl<io::Read, process::ChildStdout> : ImplBase<process::ChildStdout> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
 #if RSTD_OS_WINDOWS
         if (this->self().has_async_handle())
@@ -319,7 +319,7 @@ struct Impl<io::Read, process::ChildStdout> : DefaultInImpl<io::Read, process::C
 };
 
 template<>
-struct Impl<io::Read, process::ChildStderr> : DefaultInImpl<io::Read, process::ChildStderr> {
+struct Impl<io::Read, process::ChildStderr> : ImplBase<process::ChildStderr> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
 #if RSTD_OS_WINDOWS
         if (this->self().has_async_handle())

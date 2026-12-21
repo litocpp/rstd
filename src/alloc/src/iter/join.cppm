@@ -30,7 +30,7 @@ template<typename O,
          typename S,
          typename Eq,
          bool Grouped>
-class Join : public DefaultInClass<Join<O, I, OF, IF, F, S, Eq, Grouped>, Iterator> {
+class Join : public Iterator::Members<Join<O, I, OF, IF, F, S, Eq, Grouped>> {
     using InnerItem = stored_item_t<typename I::Item>;
     using Key = decltype(mtp::declval<IF&>()(mtp::declval<const mtp::rm_ref<typename I::Item>&>()));
     using Index = GroupIndex<Key, InnerItem, S, Eq>;

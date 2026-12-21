@@ -37,7 +37,7 @@ export struct RangeFull {};
 
 /// Half-open integer range `[start, end)`, analogous to Rust's `start..end`.
 export template<num::Integer T>
-struct Range : DefaultInClass<Range<T>, Iterator> {
+struct Range : Iterator::Members<Range<T>> {
     using Item                                = T;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_FUSED        = true;

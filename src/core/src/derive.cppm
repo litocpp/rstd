@@ -138,7 +138,7 @@ using ComparisonDefinition =
     decltype(rstd_comparison_definition(static_cast<T*>(nullptr), static_cast<Trait*>(nullptr)));
 
 template<typename T, typename Trait>
-concept DerivedComparison = (! mtp::trait_default_tag<T>) && requires {
+concept DerivedComparison = requires {
     requires mtp::same_as<typename ComparisonDefinition<T, Trait>::type, T>;
     requires ComparisonDefinition<T, Trait>::supported();
 };
@@ -258,8 +258,7 @@ struct DebugPayload {
 };
 
 template<typename T>
-concept DerivedDebug =
-    (! mtp::trait_default_tag<T>) && requires { rstd_debug_definition(static_cast<T*>(nullptr)); };
+concept DerivedDebug = requires { rstd_debug_definition(static_cast<T*>(nullptr)); };
 template<DerivedDebug T>
 using DebugDefinition = decltype(rstd_debug_definition(static_cast<T*>(nullptr)));
 
@@ -507,8 +506,7 @@ struct ErrorRecord {
 };
 
 template<typename T>
-concept DerivedError =
-    (! mtp::trait_default_tag<T>) && requires { rstd_error_definition(static_cast<T*>(nullptr)); };
+concept DerivedError = requires { rstd_error_definition(static_cast<T*>(nullptr)); };
 template<DerivedError T>
 using ErrorDefinition = decltype(rstd_error_definition(static_cast<T*>(nullptr)));
 
@@ -646,11 +644,9 @@ struct TransparentFromStr {
 };
 
 template<typename T>
-concept DerivedDisplay = (! mtp::trait_default_tag<T>) &&
-                         requires { rstd_display_definition(static_cast<T*>(nullptr)); };
+concept DerivedDisplay = requires { rstd_display_definition(static_cast<T*>(nullptr)); };
 template<typename T>
-concept DerivedFromStr = (! mtp::trait_default_tag<T>) &&
-                         requires { rstd_from_str_definition(static_cast<T*>(nullptr)); };
+concept DerivedFromStr = requires { rstd_from_str_definition(static_cast<T*>(nullptr)); };
 template<typename T>
 concept DerivedEnumIter =
     __is_enum(T) && requires { rstd_enum_iter_definition(static_cast<T*>(nullptr)); };
@@ -677,7 +673,7 @@ export namespace rstd
 {
 template<typename T>
     requires derive::DerivedComparison<T, cmp::PartialEq<T>>
-struct Impl<cmp::PartialEq<T>, T> : DefaultInImpl<cmp::PartialEq<T>, T> {
+struct Impl<cmp::PartialEq<T>, T> : ImplBase<T> {
     constexpr auto eq(const T& other) const noexcept -> bool {
         if constexpr (__is_enum(T))
             return this->self() == other;
@@ -692,7 +688,7 @@ struct Impl<cmp::Eq, T> {};
 
 template<typename T>
     requires derive::DerivedComparison<T, cmp::PartialOrd<T>>
-struct Impl<cmp::PartialOrd<T>, T> : DefaultInImpl<cmp::PartialOrd<T>, T> {
+struct Impl<cmp::PartialOrd<T>, T> : ImplBase<T> {
     constexpr auto partial_cmp(const T& other) const noexcept -> partial_ordering {
         if constexpr (__is_enum(T))
             return this->self() <=> other;
@@ -724,7 +720,7 @@ struct Impl<hash::Hash, T> : ImplBase<T> {
 };
 
 template<derive::DerivedError T>
-struct Impl<error::Error, T> : DefaultInImpl<error::Error, T> {
+struct Impl<error::Error, T> : ImplBase<T> {
     auto source() const noexcept -> Option<error::ErrorRef> {
         return derive::ErrorDefinition<T>::source(this->self());
     }
@@ -737,7 +733,7 @@ struct Impl<convert::From<S>, T> {
 };
 
 template<derive::DerivedClone T>
-struct Impl<clone::Clone, T> : DefaultInImpl<clone::Clone, T> {
+struct Impl<clone::Clone, T> : ImplBase<T> {
     constexpr auto clone() const -> T { return derive::CloneDefinition<T>::clone(this->self()); }
 };
 
@@ -771,8 +767,7 @@ template<typename T, typename I>
 struct Impl<fmt::Debug, derive::TryFromEnumError<T, I>>
     : Impl<fmt::Display, derive::TryFromEnumError<T, I>> {};
 template<typename T, typename I>
-struct Impl<error::Error, derive::TryFromEnumError<T, I>>
-    : DefaultInImpl<error::Error, derive::TryFromEnumError<T, I>> {};
+struct Impl<error::Error, derive::TryFromEnumError<T, I>> {};
 
 template<derive::DerivedDebug T>
 struct Impl<fmt::Debug, T> : ImplBase<T> {
@@ -806,6 +801,5 @@ struct Impl<fmt::Debug, derive::ParseEnumError> : ImplBase<derive::ParseEnumErro
     }
 };
 template<>
-struct Impl<error::Error, derive::ParseEnumError>
-    : DefaultInImpl<error::Error, derive::ParseEnumError> {};
+struct Impl<error::Error, derive::ParseEnumError> {};
 } // namespace rstd

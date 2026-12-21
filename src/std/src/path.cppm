@@ -96,7 +96,7 @@ private:
     ref<OsStr>    m_os {};
 };
 
-export class Components : public DefaultInClass<Components, iter::Iterator> {
+export class Components : public iter::Iterator::Members<Components> {
 public:
     using Item = Component;
 
@@ -645,8 +645,7 @@ struct Impl<fmt::Debug, path::NormalizeError> : ImplBase<path::NormalizeError> {
 };
 
 template<>
-struct Impl<error::Error, path::NormalizeError>
-    : DefaultInImpl<error::Error, path::NormalizeError> {};
+struct Impl<error::Error, path::NormalizeError> {};
 
 template<>
 struct Impl<fmt::Display, ref<path::Path>> : ImplBase<ref<path::Path>> {

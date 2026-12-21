@@ -263,6 +263,5 @@ struct Impl<fmt::Display, time::DateTimeParseError> : ImplBase<time::DateTimePar
 template<>
 struct Impl<fmt::Debug, time::DateTimeParseError> : Impl<fmt::Display, time::DateTimeParseError> {};
 template<>
-struct Impl<error::Error, time::DateTimeParseError>
-    : DefaultInImpl<error::Error, time::DateTimeParseError> {};
+struct Impl<error::Error, time::DateTimeParseError> {};
 } // namespace rstd

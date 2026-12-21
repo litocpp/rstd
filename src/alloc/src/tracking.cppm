@@ -182,8 +182,7 @@ namespace rstd
 {
 template<typename A>
     requires alloc::CloneableAllocator<A>
-struct Impl<clone::Clone, alloc::TrackingAllocator<A>>
-    : DefaultInImpl<clone::Clone, alloc::TrackingAllocator<A>> {
+struct Impl<clone::Clone, alloc::TrackingAllocator<A>> : ImplBase<alloc::TrackingAllocator<A>> {
     auto clone() const -> alloc::TrackingAllocator<A> { return this->self().clone(); }
 };
 } // namespace rstd

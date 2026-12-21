@@ -1325,7 +1325,7 @@ export extern template class Vec<usize>;
 
 /// Owning iterator over a `Vec<T>`, yielding elements by value.
 export template<typename T, typename A>
-struct VecIntoIter : rstd::DefaultInClass<VecIntoIter<T, A>, rstd::iter::Iterator> {
+struct VecIntoIter : rstd::iter::Iterator::Members<VecIntoIter<T, A>> {
 private:
     RawVec<T, A> buffer_;
     usize        front_;
@@ -1335,7 +1335,7 @@ private:
         auto values =
             mut_ptr<T[]>::from_raw_parts(buffer_.ptr_at(front_).as_raw_ptr(), back_ - front_);
         front_ = back_;
-        rstd::ptr_::drop_in_place(values);
+        [[unsafe]] { rstd::ptr_::drop_in_place(values); }
     }
 
     auto take_buffer() -> RawVec<T, A> {

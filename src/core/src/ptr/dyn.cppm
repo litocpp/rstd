@@ -61,7 +61,7 @@ struct SuperVTables<rstd::TraitList<Traits...>> {
 template<typename T>
 struct VTable {
     static_assert(! mtp::is_const<T>);
-    using trait_api_t = T::template Api<dyn_tag>;
+    using trait_api_t = mtp::TraitCheckApi<T, dyn_tag>;
 
     template<template<class...> typename Tuple>
     using api_tuple_t =
@@ -84,14 +84,20 @@ struct VTableStaticStorage {
     using vtable_t  = VTable<T>;
     using source    = mtp::trait_impl_source<T, U>;
     using impl_t    = Impl<T, U>;
-    using ApiHelper = mtp::TraitApiHelper<T, typename source::api_owner>;
+    using owner     = mtp::cond<mtp::uses_trait_view<T>,
+                                mtp::TraitApi<T, U, mtp::view_delegate<U>>,
+                                typename source::api_owner>;
+    using ApiHelper = mtp::TraitApiHelper<T, owner>;
     using apis_t    = vtable_t::apis_t;
 
     template<rstd::size_t I, typename Ret, bool Ne, typename... Args>
     static auto thunk(voidp p, Args... args) noexcept(Ne) -> Ret {
         constexpr const auto api { ApiHelper::template get<I>() };
-        if constexpr (source::kind == mtp::trait_impl_kind::Direct ||
-                      source::kind == mtp::trait_impl_kind::InClass) {
+        if constexpr (mtp::uses_trait_view<T>) {
+            auto view = rstd::trait_view<T>(*static_cast<U*>(p));
+            return (view.*api)(rstd::forward<Args>(args)...);
+        } else if constexpr (source::kind == mtp::trait_impl_kind::Direct ||
+                             source::kind == mtp::trait_impl_kind::InClass) {
             auto self { static_cast<U*>(p) };
             return (self->*api)(rstd::forward<Args>(args)...);
         } else {

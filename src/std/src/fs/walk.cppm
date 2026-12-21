@@ -193,7 +193,7 @@ template<typename Iter, typename Predicate, typename E>
 class WalkFilter;
 
 template<typename Iter>
-class WalkAdapters : public DefaultInClass<Iter, iter::Iterator> {
+class WalkAdapters : public iter::Iterator::Members<Iter> {
 public:
     /// In preorder a rejected directory is pruned before it is opened.
     template<typename Predicate>
@@ -345,7 +345,7 @@ template<>
 struct Impl<fmt::Debug, fs::WalkError> : Impl<fmt::Display, fs::WalkError> {};
 
 template<>
-struct Impl<error::Error, fs::WalkError> : DefaultInImpl<error::Error, fs::WalkError> {
+struct Impl<error::Error, fs::WalkError> : ImplBase<fs::WalkError> {
     auto source() const noexcept [[clang::lifetimebound]] -> Option<error::ErrorRef> {
         auto cause = this->self().io_error();
         if (cause.is_some()) return Some(dyn<error::Error>::from_ref(**cause));

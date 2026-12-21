@@ -396,7 +396,7 @@ public:
 
 /// An owning iterator over an `array<T, N>`.
 export template<typename T, rstd::size_t N>
-class ArrayIntoIter : public DefaultInClass<ArrayIntoIter<T, N>, iter::Iterator> {
+class ArrayIntoIter : public iter::Iterator::Members<ArrayIntoIter<T, N>> {
     array<T, N>  m_values;
     rstd::size_t m_front { 0 };
     rstd::size_t m_back { N };
@@ -464,7 +464,7 @@ constexpr auto from_fn(F function) {
 
 template<typename T, rstd::size_t N>
     requires Impled<T, clone::Clone>
-struct Impl<clone::Clone, array<T, N>> : DefaultInImpl<clone::Clone, array<T, N>> {
+struct Impl<clone::Clone, array<T, N>> : ImplBase<array<T, N>> {
     constexpr auto clone() const -> array<T, N> { return this->self().clone(); }
 };
 

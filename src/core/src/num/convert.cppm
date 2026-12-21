@@ -477,14 +477,10 @@ struct Impl<fmt::Debug, num::TryFromFloatError> : ImplBase<num::TryFromFloatErro
 };
 
 template<>
-struct Impl<error::Error, num::TryFromIntError> : ImplBase<num::TryFromIntError> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, num::TryFromIntError> {};
 
 template<>
-struct Impl<error::Error, num::TryFromFloatError> : ImplBase<num::TryFromFloatError> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, num::TryFromFloatError> {};
 } // namespace rstd
 
 namespace rstd::num::detail

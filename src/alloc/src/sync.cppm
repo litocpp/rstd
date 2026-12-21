@@ -449,7 +449,7 @@ public:
 
 /// A thread-safe reference-counting pointer, analogous to Rust's `Arc<T>`.
 export template<typename T>
-class [[safety::owner]] Arc : public DefaultInClass<Arc<T>, Clone> {
+class [[safety::owner]] Arc : public Clone::Members<Arc<T>> {
     ArcData<T> self;
 
     template<typename>
@@ -800,7 +800,7 @@ public:
 
 /// A non-owning weak reference to an `Arc` allocation.
 export template<typename T>
-class Weak : public DefaultInClass<Weak<T>, Clone> {
+class Weak : public Clone::Members<Weak<T>> {
     ArcData<T> self;
 
     template<typename, typename>
@@ -921,8 +921,7 @@ struct Impl<fmt::Debug, ::alloc::sync::Arc<T>> : ImplBase<::alloc::sync::Arc<T>>
 
 template<typename T>
     requires Impled<T, error::Error, Sized>
-struct Impl<error::Error, ::alloc::sync::Arc<T>>
-    : DefaultInImpl<error::Error, ::alloc::sync::Arc<T>> {
+struct Impl<error::Error, ::alloc::sync::Arc<T>> : ImplBase<::alloc::sync::Arc<T>> {
     auto source() const noexcept -> Option<error::ErrorRef> {
         const T& value = *this->self();
         return as<error::Error>(value).source();
@@ -1038,7 +1037,7 @@ struct rstd::Impl<rstd::alloc::ThreadSafeAllocator, ::alloc::sync::SharedAllocat
 
 template<>
 struct rstd::Impl<rstd::clone::Clone, ::alloc::sync::SharedAllocator>
-    : rstd::DefaultInImpl<rstd::clone::Clone, ::alloc::sync::SharedAllocator> {
+    : rstd::ImplBase<::alloc::sync::SharedAllocator> {
     auto clone() const -> ::alloc::sync::SharedAllocator { return this->self().clone(); }
 };
 
@@ -1048,6 +1047,6 @@ template<>
 struct rstd::Impl<rstd::alloc::ThreadSafeAllocator, ::alloc::sync::ArcAllocator> {};
 template<>
 struct rstd::Impl<rstd::clone::Clone, ::alloc::sync::ArcAllocator>
-    : rstd::DefaultInImpl<rstd::clone::Clone, ::alloc::sync::ArcAllocator> {
+    : rstd::ImplBase<::alloc::sync::ArcAllocator> {
     auto clone() const -> ::alloc::sync::ArcAllocator { return this->self().clone(); }
 };

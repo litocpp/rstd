@@ -164,6 +164,53 @@ struct MemberOnlyIterator {
     }
 };
 
+struct NextOnly {
+    i32 remaining;
+
+    constexpr auto next() -> Option<i32> {
+        if (remaining == i32()) return None();
+        remaining -= 1_i32;
+        return Some(remaining);
+    }
+};
+
+struct NextOnlySource {};
+
+struct ConstMemberIterator {
+    using Item = i32;
+    mutable bool done {};
+    auto         next() const -> Option<Item> {
+        if (done) return None();
+        done = true;
+        return Some(7_i32);
+    }
+};
+
+struct InferredExact : NextOnly {
+    static constexpr bool PROVEN_EXACT_SIZE = true;
+    auto                  len() const -> usize { return rstd::try_from<usize>(remaining).unwrap(); }
+};
+
+struct MismatchedItem {
+    using Item = i64;
+    auto next() -> Option<i32> { return None(); }
+    auto size_hint() const -> iter::SizeHint { return { usize(), None() }; }
+};
+
+struct BorrowedNext {
+    Option<i32> item;
+    auto        next() -> Option<i32>& { return item; }
+};
+
+struct ExternalNext {
+    using Item = i64;
+    bool done {};
+    auto next() -> Option<i64> { return None(); }
+};
+
+template<class I>
+concept HasItem = requires { typename iter::item_of<I>; };
+
 struct CountingIntoIterable {
     int* calls;
     i32  start;
@@ -184,6 +231,21 @@ concept ConstRangeFor = requires(const T& value) {
 
 namespace rstd
 {
+
+template<>
+struct Impl<iter::Iterator, ExternalNext> : ImplBase<ExternalNext> {
+    auto next() -> Option<i32> {
+        if (this->self().done) return None();
+        this->self().done = true;
+        return Some(42_i32);
+    }
+};
+
+template<>
+struct Impl<iter::IntoIterator, NextOnlySource> : ImplBase<NextOnlySource> {
+    using IntoIter = NextOnly;
+    auto into_iter() -> IntoIter { return { 3_i32 }; }
+};
 
 template<>
 struct Impl<iter::DoubleEndedIterator, ExternalDoubleEnded> : ImplBase<ExternalDoubleEnded> {
@@ -520,12 +582,70 @@ TEST(Iter, ForRangeSupportsExternalMemberIterator) {
     for (auto value : iter::for_range(external)) sum += value;
     EXPECT_EQ(sum, 3_i32);
 
+    const ConstMemberIterator borrowed;
+    auto                      total = i32();
+    for (auto value : iter::for_range(borrowed)) total += value;
+    EXPECT_EQ(total, 7_i32);
+
     auto collected = MemberOnlyIterator { 0_i32 };
     auto values    = rstd::as<iter::Iterator>(collected).collect<Vec<i32>>();
     ASSERT_EQ(values.len(), 3_usize);
     EXPECT_EQ(values[usize()], 0_i32);
     EXPECT_EQ(values[usize(1)], 1_i32);
     EXPECT_EQ(values[usize(2)], 2_i32);
+}
+
+TEST(Iter, InferredItemUsesSelectedNextSignature) {
+    static_assert(iter::has_next<NextOnly>);
+    static_assert(! iter::has_next<NextOnly&>);
+    static_assert(rstd::Impled<NextOnly, iter::Iterator, iter::IntoIterator>);
+    static_assert(rstd::mtp::same_as<iter::item_of<NextOnly>, i32>);
+    static_assert(rstd::mtp::same_as<rstd::trait_api_t<iter::IntoIterator, NextOnly>::Item, i32>);
+    static_assert(! iter::has_next<MismatchedItem> && ! HasItem<MismatchedItem>);
+    static_assert(! iter::has_next<BorrowedNext> && ! HasItem<BorrowedNext>);
+    static_assert(! HasItem<WrongNext> && ! HasItem<int>);
+    static_assert(! iter::into_iterable<MismatchedItem>);
+    static_assert(rstd::mtp::same_as<iter::item_of<ExternalNext>, i32>);
+    static_assert(rstd::mtp::same_as<iter::into_iter_t<MemberOnlyIterator>, MemberOnlyIterator>);
+    static_assert(! rstd::Impled<iter::into_iter_t<NextOnly>, iter::FusedIterator>);
+    static_assert(rstd::Impled<iter::into_iter_t<InferredExact>, iter::ExactSizeIterator>);
+
+    ExternalNext external;
+    EXPECT_EQ(rstd::as<iter::Iterator>(external).size_hint(), iter::SizeHint(usize(), None()));
+    EXPECT_EQ(rstd::as<iter::Iterator>(external).sum(), 42_i32);
+    EXPECT_EQ(iter::into_iter(ExternalNext {}).next(), Some(42_i32));
+    auto exact = iter::into_iter(InferredExact { { 2_i32 } });
+    EXPECT_EQ(exact.next(), Some(1_i32));
+    EXPECT_EQ(exact.len(), 1_usize);
+}
+
+TEST(Iter, NextOnlySupportsAdaptersAndCollection) {
+    auto        source   = NextOnly { 4_i32 };
+    const auto& borrowed = source;
+    auto        view     = rstd::trait_view<iter::Iterator>(borrowed);
+    static_assert(! iter::has_next<decltype(view)>);
+    EXPECT_EQ(view.size_hint(), iter::SizeHint(usize(), None()));
+    auto sum = i32();
+    for (auto item : iter::for_range(source)) sum += item;
+    EXPECT_EQ(sum, 6_i32);
+
+    auto direct = NextOnly { 4_i32 };
+    auto mapped = rstd::as<iter::Iterator>(direct).filter([](i32 n) {
+        return n > 1_i32;
+    });
+    EXPECT_EQ(mapped.size_hint(), iter::SizeHint(usize(), None()));
+    EXPECT_EQ(rstd::move(mapped).sum(), 5_i32);
+    EXPECT_EQ(iter::into_iter(NextOnlySource {}).sum(), 3_i32);
+
+    auto values = iter::into_iter(NextOnly { 3_i32 })
+                      .map([](i32 n) {
+                          return n + 1_i32;
+                      })
+                      .chain(NextOnly { 1_i32 })
+                      .collect<Vec<i32>>();
+    ASSERT_EQ(values.len(), 4_usize);
+    EXPECT_EQ(values[0_usize], 3_i32);
+    EXPECT_EQ(values[3_usize], 0_i32);
 }
 
 TEST(Iter, LanguageRangeForPreservesBorrowedItems) {

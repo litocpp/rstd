@@ -230,7 +230,7 @@ namespace rstd
 
 template<typename R, typename A>
     requires Impled<R, io::Read>
-struct Impl<io::Read, io::BufReader<R, A>> : DefaultInImpl<io::Read, io::BufReader<R, A>> {
+struct Impl<io::Read, io::BufReader<R, A>> : ImplBase<io::BufReader<R, A>> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
         auto& self = this->self();
         if (buf.is_empty()) return Ok(usize());

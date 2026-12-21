@@ -61,7 +61,7 @@ export template<typename K, typename V, typename A = ::alloc::Global>
 class BTreeMapValuesMut;
 
 export template<typename K, typename V, typename A>
-class BTreeMapIter : public rstd::DefaultInClass<BTreeMapIter<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapIter : public rstd::iter::Iterator::Members<BTreeMapIter<K, V, A>> {
     using TreeNode = Node<K, V, A>;
     using Frame    = BTreeMapFrame<const TreeNode>;
 
@@ -162,8 +162,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapIterMut
-    : public rstd::DefaultInClass<BTreeMapIterMut<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapIterMut : public rstd::iter::Iterator::Members<BTreeMapIterMut<K, V, A>> {
     using TreeNode = Node<K, V, A>;
     using Frame    = BTreeMapFrame<TreeNode>;
 
@@ -264,7 +263,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapKeys : public rstd::DefaultInClass<BTreeMapKeys<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapKeys : public rstd::iter::Iterator::Members<BTreeMapKeys<K, V, A>> {
     BTreeMapIter<K, V, A> inner;
 
 public:
@@ -290,7 +289,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapValues : public rstd::DefaultInClass<BTreeMapValues<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapValues : public rstd::iter::Iterator::Members<BTreeMapValues<K, V, A>> {
     BTreeMapIter<K, V, A> inner;
 
 public:
@@ -316,8 +315,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapValuesMut
-    : public rstd::DefaultInClass<BTreeMapValuesMut<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapValuesMut : public rstd::iter::Iterator::Members<BTreeMapValuesMut<K, V, A>> {
     BTreeMapIterMut<K, V, A> inner;
 
 public:
@@ -343,8 +341,7 @@ public:
 };
 
 export template<typename K, typename V, typename A>
-class BTreeMapIntoIter
-    : public rstd::DefaultInClass<BTreeMapIntoIter<K, V, A>, rstd::iter::Iterator> {
+class BTreeMapIntoIter : public rstd::iter::Iterator::Members<BTreeMapIntoIter<K, V, A>> {
     ::alloc::vec::VecIntoIter<rstd::tuple<K, V>, A> inner;
 
 public:

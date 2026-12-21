@@ -7,7 +7,7 @@ namespace rstd
 {
 
 export template<typename... Ts>
-class CloneTuple : public DefaultInClass<CloneTuple<Ts...>, clone::Clone> {
+class CloneTuple : public clone::Clone::Members<CloneTuple<Ts...>> {
     static_assert((Impled<Ts, clone::Clone> && ...),
                   "CloneTuple elements must implement rstd::clone::Clone");
 

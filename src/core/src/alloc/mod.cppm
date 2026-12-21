@@ -52,7 +52,9 @@ export struct ThreadSafeAllocator {};
 /// Zero-sized layouts accept a non-null, aligned dangling pointer; no initialized payload is implied.
 /// Allocator methods, moves and allocator destruction must not throw.
 export struct Allocator {
-    template<typename Self, typename = void>
+    static constexpr bool use_trait_view = true;
+
+    template<typename Self, typename Delegate = void>
     struct Api {
         using Trait = Allocator;
 
@@ -62,7 +64,18 @@ export struct Allocator {
 
         /// Initializes the full returned usable size, including excess capacity.
         auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
-            return trait_call<1>(this, layout);
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<1, Api>()) {
+                auto result = allocate(layout);
+                if (result.is_ok()) {
+                    auto allocation = result.unwrap_unchecked();
+                    [[unsafe]] { mem::memset(allocation.pointer, u8(), allocation.size); }
+                }
+                return result;
+            } else {
+                return trait_call<1>(this, layout);
+            }
         }
 
         /// `ptr` must still belong to this allocator and match the release layout.
@@ -75,31 +88,82 @@ export struct Allocator {
         [[unsafe]]
         auto grow(void* ptr, Layout old_layout, Layout new_layout) const
             -> Result<Allocation, AllocError> {
-            [[unsafe]] { return trait_call<3>(this, ptr, old_layout, new_layout); }
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<3, Api>()) {
+                debug_assert(new_layout.size() >= old_layout.size());
+                [[unsafe]] { return resize(ptr, old_layout, new_layout, false); }
+            } else {
+                [[unsafe]] { return trait_call<3>(this, ptr, old_layout, new_layout); }
+            }
         }
 
         /// Accepts the same allocation and layout as `grow` and zeroes the added bytes.
         [[unsafe]]
         auto grow_zeroed(void* ptr, Layout old_layout, Layout new_layout) const
             -> Result<Allocation, AllocError> {
-            [[unsafe]] { return trait_call<4>(this, ptr, old_layout, new_layout); }
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<4, Api>()) {
+                debug_assert(new_layout.size() >= old_layout.size());
+                [[unsafe]] { return resize(ptr, old_layout, new_layout, true); }
+            } else {
+                [[unsafe]] { return trait_call<4>(this, ptr, old_layout, new_layout); }
+            }
         }
 
         /// `ptr` and `old_layout` must describe an owned allocation. The new size may not grow.
         [[unsafe]]
         auto shrink(void* ptr, Layout old_layout, Layout new_layout) const
             -> Result<Allocation, AllocError> {
-            [[unsafe]] { return trait_call<5>(this, ptr, old_layout, new_layout); }
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<5, Api>()) {
+                debug_assert(new_layout.size() <= old_layout.size());
+                if (new_layout.size() == old_layout.size() &&
+                    new_layout.align() == old_layout.align())
+                    return Ok(Allocation { ptr, new_layout.size() });
+                [[unsafe]] { return resize(ptr, old_layout, new_layout, false); }
+            } else {
+                [[unsafe]] { return trait_call<5>(this, ptr, old_layout, new_layout); }
+            }
+        }
+
+    private:
+        friend struct rstd::Impl<Allocator, Self>;
+
+        /// Also used by allocator overrides when the alignment changes.
+        [[unsafe]]
+        auto resize(void* ptr, Layout old_layout, Layout new_layout, bool zeroed) const
+            -> Result<Allocation, AllocError> {
+            auto result = zeroed ? allocate_zeroed(new_layout) : allocate(new_layout);
+            if (result.is_ok()) {
+                auto count =
+                    old_layout.size() < new_layout.size() ? old_layout.size() : new_layout.size();
+                [[unsafe]] {
+                    if (count != usize())
+                        mem::memcpy(result.unwrap_unchecked().pointer, ptr, count);
+                    deallocate(ptr, old_layout);
+                }
+            }
+            return result;
         }
     };
 
+private:
+    RSTD_DETAIL_TRAIT_SLOT(allocate_zeroed)
+    RSTD_DETAIL_TRAIT_SLOT(grow)
+    RSTD_DETAIL_TRAIT_SLOT(grow_zeroed)
+    RSTD_DETAIL_TRAIT_SLOT(shrink)
+
+public:
     template<typename T>
     using Funcs = TraitFuncs<&T::allocate,
-                             &T::allocate_zeroed,
+                             allocate_zeroed_slot<T>(),
                              &T::deallocate,
-                             &T::grow,
-                             &T::grow_zeroed,
-                             &T::shrink>;
+                             grow_slot<T>(),
+                             grow_zeroed_slot<T>(),
+                             shrink_slot<T>()>;
 };
 } // namespace rstd::alloc
 
@@ -126,77 +190,6 @@ struct Impl<fmt::Debug, alloc::AllocError> : ImplBase<alloc::AllocError> {
 };
 
 template<>
-struct Impl<error::Error, alloc::AllocError> : ImplBase<alloc::AllocError> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, alloc::AllocError> {};
 
-template<typename Tag>
-    requires mtp::trait_default_tag<Tag>
-struct Impl<Allocator, Tag> : ImplBase<Tag> {
-private:
-    decltype(auto) allocator() const { return as<Allocator>(this->self()); }
-
-public:
-    auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
-        auto res = allocator().allocate(layout);
-        if (res.is_ok()) {
-            auto allocation = res.unwrap_unchecked();
-            [[unsafe]] { mem::memset(allocation.pointer, u8(), allocation.size); }
-        }
-        return res;
-    }
-
-    [[unsafe]]
-    auto grow(void* ptr, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
-        debug_assert(new_layout.size() >= old_layout.size());
-        auto new_res = allocator().allocate(new_layout);
-        if (new_res.is_ok()) {
-            auto new_ptr = new_res.unwrap_unchecked();
-            [[unsafe]] {
-                if (old_layout.size() != usize())
-                    mem::memcpy(new_ptr.pointer, ptr, old_layout.size());
-                allocator().deallocate(ptr, old_layout);
-            }
-        }
-        return new_res;
-    }
-
-    [[unsafe]]
-    auto grow_zeroed(void* ptr, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
-        debug_assert(new_layout.size() >= old_layout.size(),
-                     "`new_layout.size()` must be greater than or equal to `old_layout.size()`");
-        auto result = allocator().allocate_zeroed(new_layout);
-        if (result.is_ok()) {
-            [[unsafe]] {
-                if (old_layout.size() != usize())
-                    mem::memcpy(result.unwrap_unchecked().pointer, ptr, old_layout.size());
-                allocator().deallocate(ptr, old_layout);
-            }
-        }
-        return result;
-    }
-
-    [[unsafe]]
-    auto shrink(void* ptr, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
-        debug_assert(new_layout.size() <= old_layout.size(),
-                     "`new_layout.size()` must be smaller than or equal to `old_layout.size()`");
-        if (new_layout.size() == old_layout.size() && new_layout.align() == old_layout.align()) {
-            return Ok(Allocation { ptr, new_layout.size() });
-        }
-
-        auto new_res = allocator().allocate(new_layout);
-        if (new_res.is_ok()) {
-            auto new_ptr = new_res.unwrap_unchecked();
-            [[unsafe]] {
-                if (new_layout.size() != usize())
-                    mem::memcpy(new_ptr.pointer, ptr, new_layout.size());
-                allocator().deallocate(ptr, old_layout);
-            }
-        }
-        return new_res;
-    }
-};
 } // namespace rstd

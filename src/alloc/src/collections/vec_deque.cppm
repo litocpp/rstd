@@ -15,7 +15,7 @@ class [[safety::owner]] VecDeque {
 
     template<typename SliceIter>
     class [[safety::borrowed]] RangeIter
-        : public rstd::DefaultInClass<RangeIter<SliceIter>, rstd::iter::Iterator> {
+        : public rstd::iter::Iterator::Members<RangeIter<SliceIter>> {
         SliceIter front_;
         SliceIter back_;
 

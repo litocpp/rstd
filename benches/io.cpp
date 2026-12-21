@@ -32,7 +32,7 @@ struct IoShortReader {
 namespace rstd
 {
 template<>
-struct Impl<io::Read, IoShortReader> : DefaultInImpl<io::Read, IoShortReader> {
+struct Impl<io::Read, IoShortReader> : ImplBase<IoShortReader> {
     auto read_buf(io::BorrowedCursor target) -> io::Result<empty> {
         auto& self = this->self();
         if (self.counts) ++self.counts->reads;

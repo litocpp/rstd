@@ -327,8 +327,7 @@ struct Impl<fmt::Debug, async::AcquireError> : ImplBase<async::AcquireError> {
 };
 
 template<>
-struct Impl<error::Error, async::AcquireError> : DefaultInImpl<error::Error, async::AcquireError> {
-};
+struct Impl<error::Error, async::AcquireError> {};
 
 template<>
 struct Impl<fmt::Display, async::TryAcquireError> : ImplBase<async::TryAcquireError> {
@@ -355,7 +354,6 @@ struct Impl<fmt::Debug, async::TryAcquireError> : ImplBase<async::TryAcquireErro
 };
 
 template<>
-struct Impl<error::Error, async::TryAcquireError>
-    : DefaultInImpl<error::Error, async::TryAcquireError> {};
+struct Impl<error::Error, async::TryAcquireError> {};
 
 } // namespace rstd

@@ -14,8 +14,7 @@ rstd-macro = { path = "../../src/macro" }
 [[compile-test.cases]]
 name = "TraitMacro.Overload"
 source = "compile/overload.cpp"
-outcome = "failure"
-diagnostic-contains = ["overloaded method 'put'"]
+outcome = "success"
 
 [[compile-test.cases]]
 name = "TraitMacro.Field"
@@ -24,10 +23,9 @@ outcome = "failure"
 diagnostic-contains = ["expected a method signature"]
 
 [[compile-test.cases]]
-name = "TraitMacro.Body"
+name = "TraitMacro.StaticBody"
 source = "compile/body.cpp"
-outcome = "failure"
-diagnostic-contains = ["declare methods without bodies"]
+outcome = "success"
 
 [[compile-test.cases]]
 name = "TraitMacro.GenericMethod"

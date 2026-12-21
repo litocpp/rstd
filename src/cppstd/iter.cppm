@@ -113,7 +113,7 @@ concept stable_range_item =
 
 export template<class B, class E, bool Sized = range_exact_size<B, E>>
     requires std::input_iterator<B> && std::sentinel_for<E, B> && stable_range_item<B>
-class IteratorOverRange : public DefaultInClass<IteratorOverRange<B, E, Sized>, Iterator> {
+class IteratorOverRange : public Iterator::Members<IteratorOverRange<B, E, Sized>> {
     static constexpr bool DOUBLE_ENDED = range_double_ended<B, E>;
     static constexpr bool EXACT_SIZE   = Sized;
 

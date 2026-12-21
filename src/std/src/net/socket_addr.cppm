@@ -211,8 +211,7 @@ struct Impl<fmt::Debug, net::AddrParseError> : ImplBase<net::AddrParseError> {
 };
 
 template<>
-struct Impl<error::Error, net::AddrParseError> : DefaultInImpl<error::Error, net::AddrParseError> {
-};
+struct Impl<error::Error, net::AddrParseError> {};
 } // namespace rstd
 
 namespace rstd

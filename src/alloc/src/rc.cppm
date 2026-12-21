@@ -587,7 +587,7 @@ public:
 };
 
 export template<typename T>
-class [[safety::owner]] Rc final : public DefaultInClass<Rc<T>, Clone> {
+class [[safety::owner]] Rc final : public Clone::Members<Rc<T>> {
     RcData<T> self;
 
     friend struct ::RcMakeHelper;

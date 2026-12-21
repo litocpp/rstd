@@ -9,6 +9,9 @@ namespace rstd
 export template<auto... Api>
 struct TraitFuncs {};
 
+/// Placeholder for a method supplied by the trait's own API.
+export struct TraitDefault {};
+
 /// A compile-time list of traits required by another trait.
 export template<typename... Traits>
 struct TraitList {};
@@ -55,23 +58,19 @@ export template<typename T>
 struct dyn_delegate;
 } // namespace ptr_
 
-/// Tag type used to select a default trait implementation for type T.
-/// \tparam T The type for which to provide a default implementation.
-export template<typename T>
-struct default_tag {};
-
-/// Tag type used to select default trait methods inherited directly by T.
-/// \tparam T The type inheriting the default implementation.
-/// Each trait needs a distinct base when a type inherits multiple defaults.
-export template<typename T, typename Trait = void>
-struct in_class_default_tag {};
-
 struct dyn_tag {};
 
 namespace mtp
 {
 
 struct api_check_tag {};
+export struct member_delegate {};
+
+export template<class Delegate>
+concept member_api = same_as<Delegate, member_delegate>;
+
+export template<class Delegate>
+concept checking_trait_api = same_as<Delegate, api_check_tag>;
 
 template<typename Ret>
 [[noreturn]]
@@ -121,6 +120,13 @@ struct TraitApiTraits<T<A, B>> {
     using delegate_type = B;
 };
 
+/// Distinguishes overrides from methods inherited through a trait member base.
+export template<class Method>
+concept trait_override = ! requires {
+    requires member_api<
+        typename TraitApiTraits<typename func_traits<Method>::owner>::delegate_type>;
+};
+
 template<typename Trait, typename A, typename Delegate = void>
 using TraitApi = typename Trait::template Api<A, Delegate>;
 
@@ -143,6 +149,9 @@ using trait_api_return_t =
 template<typename Trait>
 concept trait_allows_const_member_impl =
     requires { Trait::allow_const_member_impl; } && Trait::allow_const_member_impl;
+
+template<class Trait>
+concept uses_trait_view = requires { requires Trait::use_trait_view; };
 
 template<typename Trait, typename Expected, typename Actual>
 constexpr bool trait_member_primary_compatible =
@@ -207,34 +216,6 @@ using trait_super_traits_t = typename trait_super_traits<Trait>::type;
 template<typename Trait, typename A>
 using external_trait_impl_t = Impl<Trait, A>;
 
-template<typename T>
-constexpr bool trait_default_tag_v = false;
-
-template<typename T>
-constexpr bool trait_default_tag_v<default_tag<T>> = true;
-
-template<typename T, typename Trait>
-constexpr bool trait_default_tag_v<in_class_default_tag<T, Trait>> = true;
-
-export template<typename T>
-concept trait_default_tag = trait_default_tag_v<T>;
-
-template<typename T>
-struct trait_default_self;
-
-template<typename T>
-struct trait_default_self<default_tag<T>> {
-    using type = T;
-};
-
-template<typename T, typename Trait>
-struct trait_default_self<in_class_default_tag<T, Trait>> {
-    using type = T;
-};
-
-template<typename T>
-using trait_default_self_t = typename trait_default_self<T>::type;
-
 template<typename Trait, typename A>
 concept has_external_trait_impl = mtp::complete<external_trait_impl_t<Trait, A>>;
 
@@ -262,7 +243,11 @@ consteval bool trait_api_entry_matches() {
     using F1 = mtp::func_traits<Expected>;
     using F2 = mtp::func_traits<Actual>;
 
-    if constexpr (F1::is_member != F2::is_member) {
+    if constexpr (mtp::same_as<Actual, TraitDefault>) {
+        return uses_trait_view<Trait> && requires { typename F1::ret; };
+    } else if constexpr (! trait_override<Actual> || ! requires { F2::is_member; }) {
+        return false;
+    } else if constexpr (F1::is_member != F2::is_member) {
         return false;
     } else if constexpr (F1::is_member) {
         using P1 = typename F1::primary;
@@ -353,6 +338,32 @@ consteval auto select_trait_impl_candidate_kind() -> trait_impl_kind {
         return trait_impl_kind::InClass;
     }
 }
+
+/// Determine the source before checking any associated types or signatures.
+export template<class Trait, class Self>
+using trait_owner_t =
+    cond<select_trait_impl_candidate_kind<Trait, Self>() == trait_impl_kind::External,
+         Impl<Trait, Self>,
+         Self>;
+
+template<class Trait, class Owner>
+struct trait_subject {
+    using type = Owner;
+};
+
+template<class Trait, class Self>
+struct trait_subject<Trait, Impl<Trait, Self>> {
+    using type = Self;
+};
+
+template<class Trait, template<class, class> class Api, class Self, class Delegate>
+    requires same_as<trait_api_template_probe<Api>, trait_api_template_probe<Trait::template Api>>
+struct trait_subject<Trait, Api<Self, Delegate>> {
+    using type = Self;
+};
+
+export template<class Trait, class Owner>
+using trait_signature_t = TraitCheckApi<Trait, typename trait_subject<Trait, Owner>::type>;
 
 template<typename Trait, typename A>
 consteval auto select_trait_impl_kind() -> trait_impl_kind {
@@ -509,37 +520,92 @@ consteval bool check_trait() {
 export template<typename A>
 struct ImplBase : mtp::ImplWithPtr<A> {};
 
-template<typename A>
-struct ImplBase<default_tag<A>> : ImplBase<A> {};
-
-// This is used as a base class for the user class, not for an external Impl.
-template<typename A, typename Trait>
-struct ImplBase<in_class_default_tag<A, Trait>> {
-    template<typename, typename>
-    friend struct Impl;
-
-private:
-    constexpr auto self() -> A& { return *static_cast<A*>(this); }
-    constexpr auto self() const -> A const& { return *static_cast<A const*>(this); }
-};
-
 /// Checks whether type A implements all the given traits T.
 /// \tparam A The type to check.
 /// \tparam T The trait types to verify.
 export template<typename A, typename... T>
 concept Impled = (mtp::check_trait<T, mtp::rm_cvf<A>>() && ...);
 
-/// Default methods inherited by a class that wants them as members.
-/// \tparam Self The concrete type.
-/// \tparam T The trait that owns the default methods.
-export template<typename Self, typename T>
-using DefaultInClass = Impl<T, in_class_default_tag<Self, T>>;
+/// The resolved trait declarations, including the associated types of T.
+export template<class Trait, class T>
+    requires Impled<T, Trait>
+using trait_api_t = mtp::TraitApi<Trait, mtp::rm_cvf<T>>;
 
-/// Default methods inherited by an Impl specialization.
-/// \tparam T The trait that owns the default methods.
-/// \tparam Self The concrete type.
-export template<typename T, typename Self>
-using DefaultInImpl = Impl<T, default_tag<Self>>;
+/// Compatibility bases for types and external implementations using the old spelling.
+export template<class Self, class Trait>
+using DefaultInClass = mtp::TraitApi<Trait, Self, mtp::member_delegate>;
+
+export template<class Trait, class Self>
+using DefaultInImpl = ImplBase<Self>;
+
+namespace mtp
+{
+template<class A>
+struct view_delegate {
+    using receiver = A;
+};
+
+template<class Delegate>
+concept is_view_delegate = requires { typename Delegate::receiver; } &&
+                           same_as<Delegate, view_delegate<typename Delegate::receiver>>;
+
+export template<class Delegate>
+concept readonly_trait_view = is_view_delegate<Delegate> && is_const<typename Delegate::receiver>;
+
+template<class Trait, class A>
+class TraitView : public TraitApi<Trait, rm_cv<A>, view_delegate<A>> {
+    friend struct ViewAccess;
+    A* ptr_;
+
+public:
+    constexpr explicit TraitView(A& value [[clang::lifetimebound]]) noexcept
+        : ptr_(rstd::addressof(value)) {}
+};
+
+struct ViewAccess {
+    template<class Trait, class Self, class Delegate, class Api>
+    static constexpr auto receiver(Api* api) noexcept -> decltype(auto) {
+        if constexpr (is_view_delegate<Delegate>) {
+            using A        = typename Delegate::receiver;
+            using View     = follow_const_t<Api, TraitView<Trait, A>>;
+            using Receiver = cond<is_const<Api>, const A, A>;
+            return static_cast<Receiver&>(*static_cast<View*>(api)->ptr_);
+        } else {
+            return *static_cast<follow_const_t<Api, Self>*>(api);
+        }
+    }
+};
+} // namespace mtp
+
+/// Accesses the concrete receiver of a provided method.
+export template<class Api>
+    requires mtp::is_trait_api<mtp::rm_cv<Api>>
+constexpr decltype(auto) trait_self(Api* api) noexcept {
+    using Info = mtp::TraitApiTraits<mtp::rm_cv<Api>>;
+    return mtp::ViewAccess::
+        receiver<typename Api::Trait, typename Info::type, typename Info::delegate_type>(api);
+}
+
+/// Borrows a concrete value through the methods declared by Trait.
+export template<class Trait, class A>
+    requires Impled<A, Trait> && mtp::has_trait_api<Trait>
+constexpr auto trait_view(A& value [[clang::lifetimebound]]) noexcept {
+    return mtp::TraitView<Trait, A>(value);
+}
+
+export template<rstd::size_t I, class Api>
+consteval bool trait_uses_default() {
+    using Info  = mtp::TraitApiTraits<Api>;
+    using Self  = typename Info::type;
+    using Trait = typename Api::Trait;
+    if constexpr (mtp::same_as<typename Info::delegate_type, mtp::api_check_tag> ||
+                  mtp::same_as<Self, dyn_tag>) {
+        return false;
+    } else {
+        using Methods = mtp::TraitApiHelper<Trait, mtp::trait_owner_t<Trait, Self>>;
+        return mtp::same_as<typename Methods::template type_at<I>, TraitDefault>;
+    }
+}
 
 /// Dispatches a trait method call to the appropriate Impl, handling static and dynamic dispatch.
 /// \tparam I The index of the method in the trait's API function list.
@@ -566,11 +632,18 @@ inline constexpr decltype(auto) trait_call(TApi* self, Args&&... args) {
         const auto* apis = mtp::DynHelper::get_apis(dyn);
         return rstd::get<I>(*apis)(mtp::DynHelper::get_self(dyn), rstd::forward<Args>(args)...);
     } else {
-        constexpr const auto api { mtp::TraitApiHelper<Trait, TImpl>::template get<I>() };
-
-        using Receiver = mtp::follow_const_t<TApi, TClass>;
-        mtp::follow_const_t<TApi, TImpl> self_ { static_cast<Receiver*>(self) };
-        return (self_.*api)(rstd::forward<Args>(args)...);
+        using Owner        = mtp::cond<mtp::is_view_delegate<Delegate> || mtp::member_api<Delegate>,
+                                       mtp::trait_owner_t<Trait, TClass>,
+                                       TImpl>;
+        constexpr auto api = mtp::TraitApiHelper<Trait, Owner>::template get<I>();
+        auto&          value = trait_self(self);
+        if constexpr (mtp::same_as<Owner, TClass>) {
+            return (value.*api)(rstd::forward<Args>(args)...);
+        } else {
+            using Receiver = mtp::rm_ref<decltype(value)>;
+            mtp::follow_const_t<Receiver, TImpl> impl { rstd::addressof(value) };
+            return (impl.*api)(rstd::forward<Args>(args)...);
+        }
     }
 }
 
@@ -587,25 +660,31 @@ inline constexpr decltype(auto) trait_static_call(Args&&... args) {
     using Trait    = typename TApi_::Trait;
     using TClass   = typename mtp::TraitApiTraits<TApi_>::type;
     using Delegate = typename mtp::TraitApiTraits<TApi_>::delegate_type;
-    using TImpl    = Impl<Trait, TClass>;
 
     if constexpr (mtp::same_as<Delegate, mtp::api_check_tag>) {
         using Ret = mtp::trait_api_return_t<I, Trait, TApi_>;
         return mtp::trait_check_return<Ret>();
     } else {
-        constexpr const auto api { mtp::TraitApiHelper<Trait, TImpl>::template get<I>() };
+        using Owner        = mtp::trait_owner_t<Trait, TClass>;
+        constexpr auto api = mtp::TraitApiHelper<Trait, Owner>::template get<I>();
         return api(rstd::forward<Args>(args)...);
     }
 }
 
 /// Forms a trait view without validating its API or supertraits.
-/// Default implementations use this to avoid re-entering their enclosing trait check.
 export template<typename T, typename A>
 [[gnu::always_inline]]
 inline constexpr decltype(auto) as_impl(A& t [[clang::lifetimebound]]) noexcept {
     using class_t       = mtp::rm_cvf<A>;
     constexpr auto kind = mtp::select_trait_impl_candidate_kind<T, class_t>();
-    if constexpr (kind == mtp::trait_impl_kind::Direct || kind == mtp::trait_impl_kind::InClass) {
+    if constexpr (mtp::uses_trait_view<T> && kind != mtp::trait_impl_kind::Dyn) {
+        if constexpr (kind == mtp::trait_impl_kind::InClass &&
+                      mtp::is_base_of<mtp::TraitApi<T, class_t, mtp::member_delegate>, class_t>)
+            return t;
+        else
+            return mtp::TraitView<T, A>(t);
+    } else if constexpr (kind == mtp::trait_impl_kind::Direct ||
+                         kind == mtp::trait_impl_kind::InClass) {
         return t;
     } else if constexpr (kind == mtp::trait_impl_kind::Dyn) {
         using ret_t = mtp::follow_const_t<A, dyn_tag>;
@@ -621,7 +700,7 @@ inline constexpr decltype(auto) as_impl(A& t [[clang::lifetimebound]]) noexcept 
 /// \tparam T The trait type to cast to.
 /// \tparam A The concrete type (deduced).
 /// \param t The object to view as the trait.
-/// \return A trait Impl wrapper, or a reference to t for direct and in-class implementations.
+/// \return A view for traits providing defaults, an Impl wrapper, or the original reference.
 export template<typename T, typename A>
 [[gnu::always_inline]]
 inline constexpr decltype(auto) as(A& t [[clang::lifetimebound]]) noexcept {

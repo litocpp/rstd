@@ -293,6 +293,5 @@ struct Impl<fmt::Display, async::watch::RecvError> : ImplBase<async::watch::Recv
 template<>
 struct Impl<fmt::Debug, async::watch::RecvError> : Impl<fmt::Display, async::watch::RecvError> {};
 template<>
-struct Impl<error::Error, async::watch::RecvError>
-    : DefaultInImpl<error::Error, async::watch::RecvError> {};
+struct Impl<error::Error, async::watch::RecvError> {};
 } // namespace rstd

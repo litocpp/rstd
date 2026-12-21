@@ -360,7 +360,7 @@ public:
 };
 
 export template<typename T>
-class Iter : public DefaultInClass<Iter<T>, rstd::iter::Iterator> {
+class Iter : public rstd::iter::Iterator::Members<Iter<T>> {
     const Receiver<T>* receiver;
 
 public:
@@ -376,7 +376,7 @@ public:
 };
 
 export template<typename T>
-class TryIter : public DefaultInClass<TryIter<T>, rstd::iter::Iterator> {
+class TryIter : public rstd::iter::Iterator::Members<TryIter<T>> {
     const Receiver<T>* receiver;
 
 public:
@@ -392,7 +392,7 @@ public:
 };
 
 export template<typename T>
-class IntoIter : public DefaultInClass<IntoIter<T>, rstd::iter::Iterator> {
+class IntoIter : public rstd::iter::Iterator::Members<IntoIter<T>> {
     Receiver<T> receiver;
 
 public:

@@ -204,7 +204,7 @@ struct Impl<io::ReadToEnd<A>, R> : ImplBase<R> {
 };
 
 template<>
-struct Impl<io::Read, io::Empty> : DefaultInImpl<io::Read, io::Empty> {
+struct Impl<io::Read, io::Empty> : ImplBase<io::Empty> {
     auto read(mut_ref<u8[]>) -> io::Result<usize> { return Ok(usize()); }
     auto read_buf(io::BorrowedCursor) -> io::Result<empty> { return Ok(empty {}); }
 };
@@ -227,7 +227,7 @@ struct Impl<io::Seek, io::Empty> : ImplBase<io::Empty> {
 };
 
 template<>
-struct Impl<io::Read, io::Repeat> : DefaultInImpl<io::Read, io::Repeat> {
+struct Impl<io::Read, io::Repeat> : ImplBase<io::Repeat> {
     auto read(mut_ref<u8[]> buf) -> io::Result<usize> {
         if (! buf.is_empty()) rstd::mem::memset(buf.as_raw_ptr(), this->self().byte, buf.len());
         return Ok(buf.len());

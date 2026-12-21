@@ -8,7 +8,7 @@ namespace rstd::iter
 
 template<has_next I>
 struct SuccessState {
-    using Wrapped  = typename I::Item;
+    using Wrapped  = item_of<I>;
     using Residual = decltype(try_::take_residual(mtp::declval<Wrapped>()));
     I&               source;
     Option<Residual> failure;
@@ -16,8 +16,8 @@ struct SuccessState {
 };
 
 template<has_next I>
-struct SuccessItems : DefaultInClass<SuccessItems<I>, Iterator> {
-    using Item                         = checked_item_t<try_::output_t<typename I::Item>>;
+struct SuccessItems : Iterator::Members<SuccessItems<I>> {
+    using Item                         = checked_item_t<try_::output_t<item_of<I>>>;
     static constexpr bool PROVEN_FUSED = true;
     SuccessState<I>*      state;
 
@@ -25,17 +25,17 @@ struct SuccessItems : DefaultInClass<SuccessItems<I>, Iterator> {
 
     constexpr auto next() -> Option<Item> {
         if (state->done) return None();
-        auto value = state->source.next();
+        auto value = iterator_next(state->source);
         if (value.is_none()) {
             state->done = true;
             return None();
         }
         if (! try_::is_success(*value)) {
-            state->failure = Some(try_::take_residual(rstd::forward<typename I::Item>(*value)));
+            state->failure = Some(try_::take_residual(rstd::forward<item_of<I>>(*value)));
             state->done    = true;
             return None();
         }
-        return Some<Item>(try_::finish(try_::take_output(rstd::forward<typename I::Item>(*value))));
+        return Some<Item>(try_::finish(try_::take_output(rstd::forward<item_of<I>>(*value))));
     }
 
     constexpr auto size_hint() const -> SizeHint {
@@ -53,7 +53,7 @@ constexpr auto process_successes(I& source, F function) -> R {
 }
 
 export template<typename T>
-struct OptionIntoIter : DefaultInClass<OptionIntoIter<T>, Iterator> {
+struct OptionIntoIter : Iterator::Members<OptionIntoIter<T>> {
     using Item                                = checked_item_t<T>;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     static constexpr bool PROVEN_EXACT_SIZE   = true;

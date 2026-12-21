@@ -10,20 +10,6 @@ using alloc::string::String;
 
 namespace derive_tests::payloads
 {
-template<typename T>
-struct InternalTagAdlProbe {
-    static_assert(! rstd::mtp::same_as<T, T>,
-                  "internal default tags must not instantiate their associated payloads");
-};
-template<typename Tag>
-constexpr auto rejects_internal_tag() -> bool {
-    return ! rstd::derive::DerivedClone<Tag> && ! rstd::derive::DerivedDebug<Tag> &&
-           ! rstd::derive::DerivedError<Tag> && ! rstd::derive::DerivedDisplay<Tag> &&
-           ! rstd::derive::DerivedFromStr<Tag>;
-}
-static_assert(rejects_internal_tag<rstd::default_tag<InternalTagAdlProbe<int>>>());
-static_assert(rejects_internal_tag<rstd::in_class_default_tag<InternalTagAdlProbe<int>>>());
-
 struct Unit {};
 struct EmptyTuple {};
 struct EmptyRecord {};

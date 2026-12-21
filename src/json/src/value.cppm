@@ -29,7 +29,7 @@ export using Array = ::alloc::vec::Vec<Value>;
 export using Map = ::alloc::collections::BTreeMap<::alloc::string::String, Value>;
 
 /// A dynamically typed JSON value.
-export class Value : public rstd::DefaultInClass<Value, rstd::clone::Clone> {
+export class Value : public rstd::clone::Clone::Members<Value> {
     RSTD_ENUM_DEFAULT(Value,
                       (Null),
                       (Null),
@@ -387,8 +387,7 @@ template<>
 struct Impl<cmp::Eq, json::Value> {};
 
 template<>
-struct Impl<cmp::PartialEq<json::Value>, json::Value>
-    : DefaultInImpl<cmp::PartialEq<json::Value>, json::Value> {
+struct Impl<cmp::PartialEq<json::Value>, json::Value> : ImplBase<json::Value> {
     auto eq(const json::Value& other) const noexcept -> bool {
         auto& value = this->self();
         if (value.tag() != other.tag()) return false;

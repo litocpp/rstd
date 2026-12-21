@@ -12,7 +12,7 @@ namespace alloc::string
 {
 
 /// An immutable UTF-8 string with inline bytes or a shared heap buffer.
-export class [[safety::owner]] SmallStr : public rstd::DefaultInClass<SmallStr, Clone> {
+export class [[safety::owner]] SmallStr : public Clone::Members<SmallStr> {
     using Shared                            = ::alloc::sync::Arc<u8[]>;
     static constexpr rstd::uint8_t heap_tag = 255;
 
@@ -141,7 +141,7 @@ public:
 /// A growable UTF-8 string with a configurable inline byte capacity.
 export template<rstd::size_t N = SmallStr::inline_capacity, typename A = ::alloc::Global>
 class [[safety::owner]]
-SmallString : public rstd::DefaultInClass<SmallString<N, A>, Clone> {
+SmallString : public Clone::Members<SmallString<N, A>> {
     using Buffer       = ::alloc::vec::SmallVec<u8, N, A>;
     using ReserveError = ::alloc::collections::TryReserveError;
     Buffer bytes_;

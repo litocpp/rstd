@@ -28,6 +28,31 @@ struct [[pmacro::attr("rstd::Trait")]] Duplicate {
     constexpr auto duplicate() const -> Self;
     constexpr void copy_from(const Self& source);
 };
+
+struct [[pmacro::attr("rstd::Trait")]] Numbers {
+    typename Item;
+    typename Value = rstd::Option<Item>;
+    requires rstd::mtp::same_as<Item, int>;
+
+    auto next() -> rstd::Option<Item>;
+    auto first_or(Item fallback) -> Item { return next().unwrap_or(fallback); }
+};
+
+struct [[pmacro::attr("rstd::Trait")]] Cursor {
+    typename Item;
+    typename Error;
+    typename Index = int;
+    requires sizeof(typename Error::Code) == sizeof(int);
+
+    auto get(Index index) const -> rstd::Result<Item, Error>;
+    auto next() -> rstd::Result<Item, Error>;
+};
+
+template<typename T>
+struct [[pmacro::attr("rstd::Trait")]] Compare {
+    constexpr auto eq(const T& other) const noexcept -> bool;
+    constexpr auto ne(const T& other) const noexcept -> bool { return ! eq(other); }
+};
 } // namespace trait_macro
 
 export struct [[pmacro::attr("rstd::Trait")]] Source {

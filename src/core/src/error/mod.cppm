@@ -8,10 +8,14 @@ export namespace rstd::error
 {
 
 template<typename Self, typename Delegate>
-    requires Impled<Self, fmt::Debug, fmt::Display>
 auto Error::Api<Self, Delegate>::source() const noexcept [[clang::lifetimebound]]
 -> Option<ErrorRef> {
-    return trait_call<0>(this);
+    if constexpr (mtp::checking_trait_api<Delegate>)
+        rstd::unreachable();
+    else if constexpr (trait_uses_default<0, Api>())
+        return None();
+    else
+        return trait_call<0>(this);
 }
 
 template<typename T>
@@ -51,12 +55,6 @@ auto downcast_mut(mut_ref<dyn<Error>> value [[clang::lifetimebound]]) noexcept
 
 namespace rstd
 {
-
-template<typename Self>
-    requires mtp::trait_default_tag<Self>
-struct Impl<error::Error, Self> : ImplBase<Self> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
 
 template<>
 struct Impl<fmt::Display, error::ErrorRef> : ImplBase<error::ErrorRef> {

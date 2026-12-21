@@ -101,9 +101,7 @@ struct Impl<fmt::Debug, ffi::FromBytesWithNulError> : ImplBase<ffi::FromBytesWit
 };
 
 template<>
-struct Impl<error::Error, ffi::FromBytesWithNulError> : ImplBase<ffi::FromBytesWithNulError> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, ffi::FromBytesWithNulError> {};
 
 template<>
 struct Impl<fmt::Display, ffi::FromBytesUntilNulError> : ImplBase<ffi::FromBytesUntilNulError> {
@@ -122,9 +120,7 @@ struct Impl<fmt::Debug, ffi::FromBytesUntilNulError> : ImplBase<ffi::FromBytesUn
 };
 
 template<>
-struct Impl<error::Error, ffi::FromBytesUntilNulError> : ImplBase<ffi::FromBytesUntilNulError> {
-    auto source() const noexcept -> Option<error::ErrorRef> { return None(); }
-};
+struct Impl<error::Error, ffi::FromBytesUntilNulError> {};
 
 template<>
 struct Impl<Sized, CStr> {

@@ -141,6 +141,13 @@ consteval auto constexpr_const_receiver() -> bool {
 
 static_assert(constexpr_mutable_receiver());
 static_assert(constexpr_const_receiver());
+static_assert([] {
+    ConstexprReceiver value { 4 };
+    auto              view = rstd::trait_view<ConstexprReceiverTrait>(value);
+    view.write(7);
+    const auto& borrowed = value;
+    return rstd::trait_view<ConstexprReceiverTrait>(borrowed).read() == 7;
+}());
 
 TEST(Trait, TypedReceiverPreservesMutableAndConstAccess) {
     ConstexprReceiver value { 7 };
@@ -220,6 +227,10 @@ TEST(Trait, PlainInClassWithoutExternalImpl) {
     rstd::as<DisplayTrait>(value).display(direct);
     EXPECT_EQ(direct.str(), "plain(42)");
 
+    std::ostringstream via_view;
+    rstd::trait_view<DisplayTrait>(value).display(via_view);
+    EXPECT_EQ(via_view.str(), "plain(42)");
+
     auto               dynamic = rstd::dyn<DisplayTrait>::from_ref(value);
     std::ostringstream via_dyn;
     dynamic->display(via_dyn);
@@ -236,6 +247,10 @@ TEST(Trait, ExternalImplOverridesPlainInClass) {
     std::ostringstream via_trait;
     rstd::as<DisplayTrait>(value).display(via_trait);
     EXPECT_EQ(via_trait.str(), "external");
+
+    std::ostringstream via_view;
+    rstd::trait_view<DisplayTrait>(value).display(via_view);
+    EXPECT_EQ(via_view.str(), "external");
 
     auto               dynamic = rstd::dyn<DisplayTrait>::from_ref(value);
     std::ostringstream via_dyn;
@@ -373,23 +388,71 @@ struct rstd::Impl<rstd::clone::Clone, InClass> : rstd::DefaultInImpl<rstd::clone
     constexpr auto clone() const -> InClass { return this->self().clone(); }
 };
 
-struct NotClone {
+struct CloneOnly {
     int a;
-    NotClone()                                   = default;
-    NotClone(const NotClone&)                    = delete;
-    NotClone(NotClone&&)                         = default;
-    auto operator=(const NotClone&) -> NotClone& = delete;
-    auto operator=(NotClone&&) -> NotClone&      = default;
+    CloneOnly()                                    = default;
+    CloneOnly(const CloneOnly&)                    = delete;
+    CloneOnly(CloneOnly&&)                         = default;
+    auto operator=(const CloneOnly&) -> CloneOnly& = delete;
+    auto operator=(CloneOnly&&) -> CloneOnly&      = default;
 
-    auto clone() const -> NotClone {
-        NotClone o {};
+    auto clone() const -> CloneOnly {
+        CloneOnly o {};
         o.a = a;
         return o;
     }
 };
 
 static_assert(rstd::Impled<InClassDef, rstd::clone::Clone>);
-static_assert(! rstd::Impled<NotClone, rstd::clone::Clone>);
+static_assert(rstd::Impled<CloneOnly, rstd::clone::Clone>);
+
+struct MissingClone : rstd::clone::Clone::Members<MissingClone> {
+    MissingClone(const MissingClone&) = delete;
+};
+static_assert(! rstd::Impled<MissingClone, rstd::clone::Clone>);
+
+struct NonAssignableClone {
+    NonAssignableClone(const NonAssignableClone&)                    = delete;
+    auto operator=(const NonAssignableClone&) -> NonAssignableClone& = delete;
+    auto clone() const -> NonAssignableClone;
+};
+static_assert(! rstd::Impled<NonAssignableClone, rstd::clone::Clone>);
+
+struct BadNe {
+    auto eq(const int&) const noexcept -> bool;
+    auto ne(const int&) const -> bool;
+};
+static_assert(! rstd::Impled<BadNe, rstd::cmp::PartialEq<int>>);
+
+struct PlainEq {
+    int            value;
+    constexpr auto eq(const int& rhs) const noexcept -> bool { return value == rhs; }
+};
+struct CustomNe {
+    int* calls;
+    auto eq(const int&) const noexcept -> bool { return true; }
+    auto ne(const int&) const noexcept -> bool {
+        ++*calls;
+        return false;
+    }
+};
+
+TEST(Trait, DefaultWithoutBase) {
+    CloneOnly value, source;
+    source.a = 42;
+    rstd::as<rstd::clone::Clone>(value).clone_from(source);
+    EXPECT_EQ(value.a, 42);
+    using Compare = rstd::cmp::PartialEq<int>;
+    PlainEq plain { 5 };
+    EXPECT_TRUE(rstd::as<Compare>(plain).ne(4));
+    EXPECT_FALSE(rstd::dyn<Compare>::from_ref(plain)->ne(5));
+
+    int      calls = 0;
+    CustomNe custom { &calls };
+    EXPECT_FALSE(rstd::as<Compare>(custom).ne(1));
+    EXPECT_FALSE(rstd::dyn<Compare>::from_ref(custom)->ne(2));
+    EXPECT_EQ(calls, 2);
+}
 
 constexpr auto constexpr_default_clone_from() -> bool {
     int       value  = 1;

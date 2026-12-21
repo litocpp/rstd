@@ -259,8 +259,7 @@ public:
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, async::FrameAllocator>
-    : DefaultInImpl<alloc::Allocator, async::FrameAllocator> {
+struct Impl<alloc::Allocator, async::FrameAllocator> : ImplBase<async::FrameAllocator> {
     auto allocate(alloc::Layout layout) const { return this->self().allocate(layout); }
     auto allocate_zeroed(alloc::Layout layout) const {
         return this->self().allocate_zeroed(layout);
@@ -275,8 +274,7 @@ struct Impl<alloc::AllocatorClone, async::FrameAllocator> {};
 template<>
 struct Impl<alloc::ThreadSafeAllocator, async::FrameAllocator> {};
 template<>
-struct Impl<clone::Clone, async::FrameAllocator>
-    : DefaultInImpl<clone::Clone, async::FrameAllocator> {
+struct Impl<clone::Clone, async::FrameAllocator> : ImplBase<async::FrameAllocator> {
     auto clone() const -> async::FrameAllocator { return this->self().clone(); }
 };
 } // namespace rstd

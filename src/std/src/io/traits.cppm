@@ -1,3 +1,6 @@
+module;
+#include <rstd/macro.hpp>
+
 export module rstd.io:traits;
 export import rstd.io.error;
 export import rstd.core;
@@ -18,28 +21,61 @@ export using error::ErrorKind;
 // ── Read ──────────────────────────────────────────────────────────────────
 /// Trait for objects that can be read from.
 /// Implement at least one of read(mut_ref<u8[]>) and read_buf(BorrowedCursor).
-/// Inherit DefaultInImpl or DefaultInClass to obtain the other method.
 /// read requires initialized storage; read_buf permits an uninitialized tail.
 ///   - Returns Ok with no progress at EOF or on an empty buffer.
 ///   - May fill less than the available capacity, including before returning an error.
 ///   - EINTR is the caller's responsibility to retry.
 export struct Read {
-    using Trait                  = Read;
-    static constexpr bool direct = false;
+    using Trait                          = Read;
+    static constexpr bool direct         = false;
+    static constexpr bool use_trait_view = true;
 
     template<typename Self, typename Delegate = void>
     struct Api {
         using Trait = Read;
+
         /// Advances the cursor by the bytes written, including partial progress on error.
-        auto read_buf(BorrowedCursor buf) -> Result<empty> {
-            return trait_call<0>(this, rstd::move(buf));
+        auto read_buf(BorrowedCursor cursor) -> Result<empty>
+            requires(! mtp::readonly_trait_view<Delegate>)
+        {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<0, Api>()) {
+                auto result = read(cursor.ensure_init());
+                if (result.is_err()) return Err(result.unwrap_err_unchecked());
+                if (! cursor.advance(*result))
+                    return Err(Error::from_kind(ErrorKind { ErrorKind::InvalidData }));
+                return Ok(empty {});
+            } else {
+                return trait_call<0>(this, rstd::move(cursor));
+            }
         }
         /// On error the initialized slice may contain partial data, but no count is returned.
-        auto read(mut_ref<u8[]> buf) -> Result<usize> { return trait_call<1>(this, buf); }
+        auto read(mut_ref<u8[]> buf) -> Result<usize>
+            requires(! mtp::readonly_trait_view<Delegate>)
+        {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<1, Api>()) {
+                auto buffer = BorrowedBuf::from_initialized(buf);
+                auto result = read_buf(buffer.unfilled());
+                if (result.is_err()) return Err(result.unwrap_err_unchecked());
+                return Ok(buffer.len());
+            } else {
+                return trait_call<1>(this, buf);
+            }
+        }
     };
 
-    template<typename T>
-    using Funcs = TraitFuncs<&T::read_buf, &T::read>;
+private:
+    RSTD_DETAIL_TRAIT_SLOT(read_buf)
+    RSTD_DETAIL_TRAIT_SLOT(read)
+
+public:
+    template<class T>
+        requires(! mtp::same_as<decltype(read_slot<T>()), TraitDefault> ||
+                 ! mtp::same_as<decltype(read_buf_slot<T>()), TraitDefault>)
+    using Funcs = TraitFuncs<read_buf_slot<T>(), read_slot<T>()>;
 };
 
 // ── Write ─────────────────────────────────────────────────────────────────
@@ -102,8 +138,9 @@ export struct Seek {
 
 /// Trait for positional reads that do not modify a shared cursor.
 export struct ReadAt {
-    using Trait                  = ReadAt;
-    static constexpr bool direct = false;
+    using Trait                          = ReadAt;
+    static constexpr bool direct         = false;
+    static constexpr bool use_trait_view = true;
 
     template<typename Self, typename Delegate = void>
     struct Api {
@@ -112,12 +149,25 @@ export struct ReadAt {
             return trait_call<0>(this, rstd::move(buf), offset);
         }
         auto read_at(mut_ref<u8[]> buf, u64 offset) const -> Result<usize> {
-            return trait_call<1>(this, buf, offset);
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<1, Api>()) {
+                auto buffer = BorrowedBuf::from_initialized(buf);
+                auto result = read_buf_at(buffer.unfilled(), offset);
+                if (result.is_err()) return Err(result.unwrap_err_unchecked());
+                return Ok(buffer.len());
+            } else {
+                return trait_call<1>(this, buf, offset);
+            }
         }
     };
 
+private:
+    RSTD_DETAIL_TRAIT_SLOT(read_at)
+
+public:
     template<typename T>
-    using Funcs = TraitFuncs<&T::read_buf_at, &T::read_at>;
+    using Funcs = TraitFuncs<&T::read_buf_at, read_at_slot<T>()>;
 };
 
 /// Trait for positional writes that do not modify a shared cursor.
@@ -348,41 +398,6 @@ auto write_all_at(const W& w, slice<u8> buf, u64 offset) -> Result<empty> {
 
 namespace rstd
 {
-template<typename Tag>
-    requires mtp::trait_default_tag<Tag>
-struct Impl<io::Read, Tag> : ImplBase<Tag> {
-    auto read(mut_ref<u8[]> bytes) -> io::Result<usize> {
-        auto&& reader = as_impl<io::Read>(this->self());
-        using Source  = mtp::rm_cvf<decltype(reader)>;
-        static_assert(! mtp::same_as<decltype(&Source::read_buf), decltype(&Impl::read_buf)>,
-                      "Read requires an implementation of read or read_buf");
-        auto buffer = io::BorrowedBuf::from_initialized(bytes);
-        auto result = reader.read_buf(buffer.unfilled());
-        if (result.is_err()) return Err(result.unwrap_err_unchecked());
-        return Ok(buffer.len());
-    }
-    auto read_buf(io::BorrowedCursor cursor) -> io::Result<empty> {
-        auto&& reader = as_impl<io::Read>(this->self());
-        using Source  = mtp::rm_cvf<decltype(reader)>;
-        static_assert(! mtp::same_as<decltype(&Source::read), decltype(&Impl::read)>,
-                      "Read requires an implementation of read or read_buf");
-        auto result = reader.read(cursor.ensure_init());
-        if (result.is_err()) return Err(result.unwrap_err_unchecked());
-        if (! cursor.advance(*result))
-            return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::InvalidData }));
-        return Ok(empty {});
-    }
-};
-template<typename T>
-struct Impl<io::ReadAt, default_tag<T>> : ImplBase<T> {
-    auto read_at(mut_ref<u8[]> bytes, u64 offset) const -> io::Result<usize> {
-        auto buffer = io::BorrowedBuf::from_initialized(bytes);
-        auto result = as_impl<io::ReadAt>(this->self()).read_buf_at(buffer.unfilled(), offset);
-        if (result.is_err()) return Err(result.unwrap_err_unchecked());
-        return Ok(buffer.len());
-    }
-};
-
 template<typename T>
     requires Impled<T, io::Read> && Impled<T, io::Seek>
 struct Impl<io::ReadSeek, T> : ImplBase<T> {

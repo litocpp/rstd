@@ -1,3 +1,6 @@
+module;
+#include <rstd/macro.hpp>
+
 export module rstd.core:cmp;
 import :num.types;
 export import :trait;
@@ -9,15 +12,30 @@ export namespace rstd::cmp
 /// comparison and be transitive wherever the corresponding comparisons exist.
 template<typename Rhs>
 struct PartialEq {
-    template<typename Self, typename = void>
+    static constexpr bool use_trait_view = true;
+
+    template<typename Self, typename Delegate = void>
     struct Api {
         using Trait = PartialEq;
-        auto eq(const Rhs& other) const noexcept -> bool { return trait_call<0>(this, other); }
-        auto ne(const Rhs& other) const noexcept -> bool { return trait_call<1>(this, other); }
+        constexpr auto eq(const Rhs& other) const noexcept -> bool {
+            return trait_call<0>(this, other);
+        }
+        constexpr auto ne(const Rhs& other) const noexcept -> bool {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<1, Api>())
+                return ! eq(other);
+            else
+                return trait_call<1>(this, other);
+        }
     };
 
+private:
+    RSTD_DETAIL_TRAIT_SLOT(ne)
+
+public:
     template<typename T>
-    using Funcs = TraitFuncs<&T::eq, &T::ne>;
+    using Funcs = TraitFuncs<&T::eq, ne_slot<T>()>;
 };
 
 /// Marks a reflexive PartialEq<Self>. Equal hash keys must also hash alike.
@@ -38,20 +56,58 @@ template<typename Rhs>
 struct PartialOrd {
     using SuperTraits = TraitList<PartialEq<Rhs>>;
 
-    template<typename Self, typename = void>
+    static constexpr bool use_trait_view = true;
+
+    template<typename Self, typename Delegate = void>
     struct Api {
         using Trait = PartialOrd;
-        auto partial_cmp(const Rhs& other) const noexcept -> partial_ordering {
+        constexpr auto partial_cmp(const Rhs& other) const noexcept -> partial_ordering {
             return trait_call<0>(this, other);
         }
-        auto lt(const Rhs& other) const noexcept -> bool { return trait_call<1>(this, other); }
-        auto le(const Rhs& other) const noexcept -> bool { return trait_call<2>(this, other); }
-        auto gt(const Rhs& other) const noexcept -> bool { return trait_call<3>(this, other); }
-        auto ge(const Rhs& other) const noexcept -> bool { return trait_call<4>(this, other); }
+        constexpr auto lt(const Rhs& other) const noexcept -> bool {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<1, Api>())
+                return partial_cmp(other) < 0;
+            else
+                return trait_call<1>(this, other);
+        }
+        constexpr auto le(const Rhs& other) const noexcept -> bool {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<2, Api>())
+                return partial_cmp(other) <= 0;
+            else
+                return trait_call<2>(this, other);
+        }
+        constexpr auto gt(const Rhs& other) const noexcept -> bool {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<3, Api>())
+                return partial_cmp(other) > 0;
+            else
+                return trait_call<3>(this, other);
+        }
+        constexpr auto ge(const Rhs& other) const noexcept -> bool {
+            if constexpr (mtp::checking_trait_api<Delegate>)
+                rstd::unreachable();
+            else if constexpr (trait_uses_default<4, Api>())
+                return partial_cmp(other) >= 0;
+            else
+                return trait_call<4>(this, other);
+        }
     };
 
+private:
+    RSTD_DETAIL_TRAIT_SLOT(lt)
+    RSTD_DETAIL_TRAIT_SLOT(le)
+    RSTD_DETAIL_TRAIT_SLOT(gt)
+    RSTD_DETAIL_TRAIT_SLOT(ge)
+
+public:
     template<typename T>
-    using Funcs = TraitFuncs<&T::partial_cmp, &T::lt, &T::le, &T::gt, &T::ge>;
+    using Funcs =
+        TraitFuncs<&T::partial_cmp, lt_slot<T>(), le_slot<T>(), gt_slot<T>(), ge_slot<T>()>;
 };
 
 /// A total order consistent with Eq and PartialOrd<Self>.
@@ -71,39 +127,9 @@ struct Ord {
     using Funcs = TraitFuncs<&T::cmp>;
 };
 
-} // namespace rstd::cmp
-
-namespace rstd
-{
-template<typename Rhs, typename Tag>
-    requires mtp::trait_default_tag<Tag>
-struct Impl<cmp::PartialEq<Rhs>, Tag> : ImplBase<Tag> {
-    constexpr auto ne(const Rhs& other) const noexcept -> bool {
-        return ! as_impl<cmp::PartialEq<Rhs>>(this->self()).eq(other);
-    }
-};
-
-template<typename Rhs, typename Tag>
-    requires mtp::trait_default_tag<Tag>
-struct Impl<cmp::PartialOrd<Rhs>, Tag> : ImplBase<Tag> {
-    constexpr auto lt(const Rhs& other) const noexcept -> bool { return order(other) < 0; }
-    constexpr auto le(const Rhs& other) const noexcept -> bool { return order(other) <= 0; }
-    constexpr auto gt(const Rhs& other) const noexcept -> bool { return order(other) > 0; }
-    constexpr auto ge(const Rhs& other) const noexcept -> bool { return order(other) >= 0; }
-
-private:
-    constexpr auto order(const Rhs& other) const noexcept -> partial_ordering {
-        return as_impl<cmp::PartialOrd<Rhs>>(this->self()).partial_cmp(other);
-    }
-};
-} // namespace rstd
-
-export namespace rstd::cmp
-{
-
 /// Explicit adapters for types whose native operators define their comparisons.
 template<typename T, typename U = T>
-struct PartialEqFromOperator : DefaultInImpl<PartialEq<U>, T> {
+struct PartialEqFromOperator : ImplBase<T> {
     constexpr auto eq(const U& other) const noexcept -> bool
         requires requires(const T& a) {
             { bool(a == other) } noexcept;
@@ -114,7 +140,7 @@ struct PartialEqFromOperator : DefaultInImpl<PartialEq<U>, T> {
 };
 
 template<typename T, typename U = T>
-struct PartialOrdFromOperator : DefaultInImpl<PartialOrd<U>, T> {
+struct PartialOrdFromOperator : ImplBase<T> {
     constexpr auto partial_cmp(const U& other) const noexcept -> partial_ordering
         requires requires(const T& a) {
             { partial_ordering(a <=> other) } noexcept;

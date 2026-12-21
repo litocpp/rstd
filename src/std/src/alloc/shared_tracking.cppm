@@ -134,7 +134,7 @@ namespace rstd
 {
 template<typename A>
 struct Impl<clone::Clone, alloc::SharedTrackingAllocator<A>>
-    : DefaultInImpl<clone::Clone, alloc::SharedTrackingAllocator<A>> {
+    : ImplBase<alloc::SharedTrackingAllocator<A>> {
     auto clone() const -> alloc::SharedTrackingAllocator<A> { return this->self().clone(); }
 };
 } // namespace rstd

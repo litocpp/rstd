@@ -8,7 +8,7 @@ export namespace rstd::iter
 {
 
 template<typename I>
-class Chunks : public DefaultInClass<Chunks<I>, Iterator> {
+class Chunks : public Iterator::Members<Chunks<I>> {
     I     source_;
     usize width_;
     bool  done_ = false;

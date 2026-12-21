@@ -12,7 +12,7 @@ concept SharedValueComparable =
     cmp::NothrowEqualityComparable<SharedValue<T>>;
 
 template<typename Owner, typename T>
-struct SharedOwnerPartialEq : DefaultInImpl<cmp::PartialEq<Owner>, Owner> {
+struct SharedOwnerPartialEq : ImplBase<Owner> {
     auto eq(const Owner& other) const noexcept -> bool {
         const auto& left = this->self();
         if (! left || ! other) return ! left && ! other;

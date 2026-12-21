@@ -147,8 +147,7 @@ public:
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, alloc::FixedBufferAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::FixedBufferAllocator> {
+struct Impl<alloc::Allocator, alloc::FixedBufferAllocator> : ImplBase<alloc::FixedBufferAllocator> {
     auto allocate(alloc::Layout layout) const { return this->self().allocate(layout); }
     [[unsafe]]
     auto grow(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const {

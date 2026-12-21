@@ -301,8 +301,7 @@ struct Impl<fmt::Debug, ::alloc::string::FromUtf8Error> : ImplBase<::alloc::stri
 };
 
 template<>
-struct Impl<error::Error, ::alloc::string::FromUtf8Error>
-    : DefaultInImpl<error::Error, ::alloc::string::FromUtf8Error> {};
+struct Impl<error::Error, ::alloc::string::FromUtf8Error> {};
 
 } // namespace rstd
 
@@ -392,14 +391,14 @@ struct Impl<T, A> : ImplBase<A> {
 };
 
 template<mtp::same_as<cmp::PartialEq<String>> T, mtp::same_as<String> A>
-struct Impl<T, A> : DefaultInImpl<T, A> {
+struct Impl<T, A> : ImplBase<A> {
     auto eq(const String& other) const noexcept -> bool {
         return this->self().equal_bytes(other.data(), other.size());
     }
 };
 
 template<>
-struct Impl<cmp::PartialEq<ref<str>>, String> : DefaultInImpl<cmp::PartialEq<ref<str>>, String> {
+struct Impl<cmp::PartialEq<ref<str>>, String> : ImplBase<String> {
     auto eq(const ref<str>& other) const noexcept -> bool { return this->self().as_str() == other; }
 };
 
@@ -417,7 +416,7 @@ template<>
 struct Impl<cmp::Ord, String> : cmp::OrdFromOperator<String> {};
 
 template<mtp::same_as<cmp::PartialEq<char const*>> T, mtp::same_as<String> A>
-struct Impl<T, A> : DefaultInImpl<T, A> {
+struct Impl<T, A> : ImplBase<A> {
     using Rhs = char const*;
     auto eq(const Rhs& other) const noexcept -> bool {
         if (! other) return false;

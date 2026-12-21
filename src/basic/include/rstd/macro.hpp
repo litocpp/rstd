@@ -51,6 +51,16 @@
 #define RSTD_ATTR_NO_UNIQUE_ADDRESS [[no_unique_address]]
 #endif
 
+// Use named selectors so a method table has the same identity across module partitions.
+#define RSTD_DETAIL_TRAIT_SLOT(name)                                               \
+    template<class T>                                                              \
+    static consteval auto name##_slot() {                                          \
+        if constexpr (requires { { &T::name } -> ::rstd::mtp::trait_override; })   \
+            return &T::name;                                                       \
+        else                                                                       \
+            return ::rstd::TraitDefault {};                                        \
+    }
+
 // Opt in separately so USE_TRAIT does not suppress implicit equality for a defaulted <=>.
 #define RSTD_PARTIAL_EQ()                                                        \
     template<typename RstdRhs>                                                   \

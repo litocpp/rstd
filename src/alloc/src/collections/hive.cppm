@@ -258,7 +258,7 @@ private:
 
     template<bool Mutable>
     class [[safety::borrowed]]
-    Iter : public rstd::DefaultInClass<Iter<Mutable>, rstd::iter::Iterator> {
+    Iter : public rstd::iter::Iterator::Members<Iter<Mutable>> {
         using Borrow = rstd::mtp::cond<Mutable, mut_ref<T>, ref<T>>;
         struct Cursor {
             Block* block;

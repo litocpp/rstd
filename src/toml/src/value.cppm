@@ -14,7 +14,7 @@ export auto operator==(const Value& left, const Value& right) noexcept -> bool;
 export using Array = ::alloc::vec::Vec<Value>;
 export using Table = ::alloc::collections::BTreeMap<::alloc::string::String, Value>;
 
-export class Value : public rstd::DefaultInClass<Value, rstd::clone::Clone> {
+export class Value : public rstd::clone::Clone::Members<Value> {
     RSTD_ENUM(Value,
               (Integer, (rstd::i64 value;)),
               (Float, (rstd::f64 value;)),
@@ -200,8 +200,7 @@ namespace rstd
 {
 
 template<>
-struct Impl<cmp::PartialEq<toml::Value>, toml::Value>
-    : DefaultInImpl<cmp::PartialEq<toml::Value>, toml::Value> {
+struct Impl<cmp::PartialEq<toml::Value>, toml::Value> : ImplBase<toml::Value> {
     auto eq(const toml::Value& other) const noexcept -> bool {
         const auto& value = this->self();
         if (value.tag() != other.tag()) return false;

@@ -155,7 +155,7 @@ namespace rstd
 
 template<>
 struct Impl<alloc::Allocator, alloc::VirtualMemoryAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::VirtualMemoryAllocator> {
+    : ImplBase<alloc::VirtualMemoryAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().allocate(layout);
     }
@@ -168,34 +168,6 @@ struct Impl<alloc::Allocator, alloc::VirtualMemoryAllocator>
     [[unsafe]]
     void deallocate(void* pointer, alloc::Layout layout) const noexcept {
         [[unsafe]] { this->self().deallocate(pointer, layout); }
-    }
-
-    // Keep imported dyn entries on this Impl to avoid Windows Clang IRGen crashes.
-    [[unsafe]]
-    auto grow(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        [[unsafe]] {
-            return DefaultInImpl<alloc::Allocator, alloc::VirtualMemoryAllocator>::grow(
-                pointer, old_layout, new_layout);
-        }
-    }
-
-    [[unsafe]]
-    auto grow_zeroed(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        [[unsafe]] {
-            return DefaultInImpl<alloc::Allocator, alloc::VirtualMemoryAllocator>::grow_zeroed(
-                pointer, old_layout, new_layout);
-        }
-    }
-
-    [[unsafe]]
-    auto shrink(void* pointer, alloc::Layout old_layout, alloc::Layout new_layout) const
-        -> Result<alloc::Allocation, alloc::AllocError> {
-        [[unsafe]] {
-            return DefaultInImpl<alloc::Allocator, alloc::VirtualMemoryAllocator>::shrink(
-                pointer, old_layout, new_layout);
-        }
     }
 };
 

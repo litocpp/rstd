@@ -433,8 +433,7 @@ private:
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, alloc::SharedPoolAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::SharedPoolAllocator> {
+struct Impl<alloc::Allocator, alloc::SharedPoolAllocator> : ImplBase<alloc::SharedPoolAllocator> {
     auto allocate(alloc::Layout l) const { return this->self().allocate(l); }
     [[unsafe]]
     auto grow(void* p, alloc::Layout old_layout, alloc::Layout new_layout) const {
@@ -459,8 +458,7 @@ struct Impl<alloc::AllocatorClone, alloc::SharedPoolAllocator> {};
 template<>
 struct Impl<alloc::ThreadSafeAllocator, alloc::SharedPoolAllocator> {};
 template<>
-struct Impl<clone::Clone, alloc::SharedPoolAllocator>
-    : DefaultInImpl<clone::Clone, alloc::SharedPoolAllocator> {
+struct Impl<clone::Clone, alloc::SharedPoolAllocator> : ImplBase<alloc::SharedPoolAllocator> {
     auto clone() const -> alloc::SharedPoolAllocator { return this->self().clone(); }
 };
 } // namespace rstd

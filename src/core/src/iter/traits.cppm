@@ -1,3 +1,6 @@
+module;
+#include <rstd/macro.hpp>
+
 export module rstd.core:iter.traits;
 import :num.types;
 export import :num.nonzero;
@@ -9,7 +12,7 @@ export import :try_;
 namespace rstd::iter
 {
 
-// Adapter types live in :iter.adapters; the default-method Impl below needs their
+// Adapter types live in :iter.adapters; Iterator::Api needs their
 // names to spell its return types, so forward declare them here.
 template<class I, class F>
 struct Map;
@@ -76,16 +79,90 @@ concept valid_item = ! mtp::is_ref<T>;
 export template<valid_item T>
 using checked_item_t = T;
 
+template<class>
+struct NextItem {};
+
+template<valid_item T>
+struct NextItem<Option<T>> {
+    using type = T;
+};
+
+template<class X>
+using next_item_t = typename NextItem<decltype(mtp::declval<X&>().next())>::type;
+
+template<class X>
+concept declares_item = requires { typename X::Item; };
+
+// This structural check selects the generic Impl, so it cannot query Iterator itself.
+export template<class X>
+concept has_next = (! mtp::is_ref<X>) && requires { typename next_item_t<X>; } &&
+                   (! declares_item<X> || mtp::same_as<typename X::Item, next_item_t<X>>);
+
+/// Trait for types that produce a sequence of values via `next()`.
+///
+/// Required: `next() -> Option<Item>`. The Item alias is optional and must agree
+/// with next() if provided. `size_hint()` has a default. Every other
+/// method lives in Api and can be inherited through Iterator::Members<Self>.
+export struct Iterator {
+    static constexpr bool use_trait_view = true;
+
+    template<class Self, class Delegate = void>
+        requires(mtp::member_api<Delegate> || has_next<mtp::trait_owner_t<Iterator, Self>>)
+    struct Api;
+
+    template<class Self>
+    using Members = Api<Self, mtp::member_delegate>;
+
+private:
+    RSTD_DETAIL_TRAIT_SLOT(size_hint)
+
+public:
+    template<class T>
+    using Funcs = TraitFuncs<&T::next, size_hint_slot<T>()>;
+};
+
+/// The item returned by the selected Iterator implementation.
+export template<class X>
+using item_of = typename trait_api_t<Iterator, X>::Item;
+
+template<class X>
+struct MemberIterator : ImplBase<X> {
+    using Item = next_item_t<X>;
+    constexpr auto next() -> Option<Item> { return this->self().next(); }
+    constexpr auto size_hint() const -> SizeHint
+        requires requires(const X& x) {
+            { &X::size_hint } -> mtp::trait_override;
+            x.size_hint();
+        }
+    {
+        return this->self().size_hint();
+    }
+};
+
+template<class I>
+concept forwards_member_next =
+    has_next<I> &&
+    mtp::is_base_of<MemberIterator<mtp::rm_cvf<I>>, mtp::trait_owner_t<Iterator, mtp::rm_cvf<I>>>;
+
+template<class I>
+constexpr auto iterator_next(I& iterator) -> Option<item_of<I>> {
+    // for_range can borrow a const source whose member next() is itself const.
+    if constexpr (forwards_member_next<I>)
+        return iterator.next();
+    else
+        return as<Iterator>(iterator).next();
+}
+
 export template<class I>
 class IteratorLoop {
-    using Item = typename I::Item;
+    using Item = item_of<I>;
 
     I*           iterator_;
     Option<Item> item_;
 
 public:
     constexpr explicit IteratorLoop(I& iterator [[clang::lifetimebound]])
-        : iterator_(rstd::addressof(iterator)), item_(iterator_->next()) {}
+        : iterator_(rstd::addressof(iterator)), item_(iterator_next(*iterator_)) {}
 
     IteratorLoop(const IteratorLoop&)                    = delete;
     auto operator=(const IteratorLoop&) -> IteratorLoop& = delete;
@@ -96,22 +173,10 @@ public:
         return loop.item_.is_none();
     }
 
-    constexpr void operator++() & { item_ = iterator_->next(); }
+    constexpr void operator++() & { item_ = iterator_next(*iterator_); }
 
     constexpr auto operator*() & -> Item { return item_.take().unwrap(); }
 };
-
-/// A type is iterable when it exposes the complete `Iterator` required API.
-export template<class X>
-concept has_next = requires(X& x) {
-    typename X::Item;
-    requires valid_item<typename X::Item>;
-    requires mtp::same_as<decltype(x.next()), Option<typename X::Item>>;
-};
-
-/// `Item` of an iterator type.
-export template<class X>
-using item_of = typename X::Item;
 
 namespace details
 {
@@ -178,25 +243,6 @@ constexpr auto for_range(I& iterator [[clang::lifetimebound]]) -> IteratorLoopRa
     return IteratorLoopRange<I>(iterator);
 }
 
-/// Trait for types that produce a sequence of values via `next()`.
-///
-/// Required: `next() -> Option<Item>`. `size_hint()` has a default. Every other
-/// method is a provided default (see the `default_tag` Impl below) and can be
-/// inherited in-class through `DefaultInClass<Self, Iterator>`.
-export struct Iterator {
-    template<typename Self, typename = void>
-    struct Api {
-        using Trait = Iterator;
-        using Item  = checked_item_t<typename Self::Item>;
-
-        constexpr auto next() -> Option<Item> { return trait_call<0>(this); }
-        constexpr auto size_hint() const -> SizeHint { return trait_call<1>(this); }
-    };
-
-    template<class T>
-    using Funcs = TraitFuncs<&T::next, &T::size_hint>;
-};
-
 /// Build a collection of `A` from an iterator. The actual `from_iter` is a static
 /// template on the Impl (generic over the source iterator), so it is not part of
 /// `Funcs` and is called directly by `collect`.
@@ -237,41 +283,54 @@ struct Product {
 
 /// Trait for types convertible into an iterator.
 export struct IntoIterator {
-    template<typename Self, typename = void>
-        requires requires { typename Impl<IntoIterator, mtp::rm_cvf<Self>>::IntoIter; }
+    template<typename Self, typename Delegate = void>
+        requires requires {
+            requires(! mtp::is_ref<typename Impl<IntoIterator, mtp::rm_cvf<Self>>::IntoIter>);
+            typename item_of<typename Impl<IntoIterator, mtp::rm_cvf<Self>>::IntoIter>;
+        }
     struct Api {
         using Trait    = IntoIterator;
         using IntoIter = typename Impl<IntoIterator, mtp::rm_cvf<Self>>::IntoIter;
-        using Item     = checked_item_t<typename IntoIter::Item>;
-        constexpr auto into_iter() -> IntoIter { return trait_call<0>(this); }
+        using Item     = item_of<IntoIter>;
+        constexpr auto into_iter() -> IntoIter
+            requires(! mtp::readonly_trait_view<Delegate>)
+        {
+            return trait_call<0>(this);
+        }
     };
     template<class T>
     using Funcs = TraitFuncs<&T::into_iter>;
 };
 
-export template<typename T>
-using into_iter_t = typename Impl<IntoIterator, mtp::rm_cvf<T>>::IntoIter;
+template<class I>
+class InferredIterator;
+
+template<class I>
+using complete_iter_t =
+    mtp::cond<forwards_member_next<I> && declares_item<I>, I, InferredIterator<I>>;
 
 export template<typename T>
-concept into_iterable = requires { typename Impl<IntoIterator, mtp::rm_cvf<T>>::IntoIter; } &&
-                        has_next<typename Impl<IntoIterator, mtp::rm_cvf<T>>::IntoIter>;
+using into_iter_t = complete_iter_t<typename trait_api_t<IntoIterator, T>::IntoIter>;
+
+export template<typename T>
+concept into_iterable = requires { typename into_iter_t<T>; } && has_next<into_iter_t<T>>;
 
 export template<typename T>
     requires(! mtp::is_ref<T>) && into_iterable<T>
 constexpr auto into_iter(T&& value) -> into_iter_t<T> {
-    return as<IntoIterator>(value).into_iter();
+    return into_iter_t<T>(as<IntoIterator>(value).into_iter());
 }
 
 /// Build `B` from any source that explicitly implements `IntoIterator`.
 export template<typename B, typename Source>
     requires(! mtp::is_ref<Source>) && into_iterable<Source> &&
             requires(into_iter_t<Source> iterator) {
-                Impl<FromIterator<typename into_iter_t<Source>::Item>, B>::from_iter(
+                Impl<FromIterator<item_of<into_iter_t<Source>>>, B>::from_iter(
                     rstd::move(iterator));
             }
 constexpr auto from_iter(Source&& source) -> B {
     auto iterator = iter::into_iter(rstd::forward<Source>(source));
-    using Item    = typename decltype(iterator)::Item;
+    using Item    = item_of<decltype(iterator)>;
     return Impl<FromIterator<Item>, B>::from_iter(rstd::move(iterator));
 }
 
@@ -279,12 +338,12 @@ constexpr auto from_iter(Source&& source) -> B {
 export template<typename B, typename Source>
     requires(! mtp::is_ref<Source>) && into_iterable<Source> &&
             requires(B& collection, into_iter_t<Source> iterator) {
-                Impl<Extend<typename into_iter_t<Source>::Item>, B>::extend(collection,
-                                                                            rstd::move(iterator));
+                Impl<Extend<item_of<into_iter_t<Source>>>, B>::extend(collection,
+                                                                      rstd::move(iterator));
             }
 constexpr void extend(B& collection, Source&& source) {
     auto iterator = iter::into_iter(rstd::forward<Source>(source));
-    using Item    = typename decltype(iterator)::Item;
+    using Item    = item_of<decltype(iterator)>;
     Impl<Extend<Item>, B>::extend(collection, rstd::move(iterator));
 }
 
@@ -298,12 +357,16 @@ constexpr void extend_one(B& collection, A&& item) {
 
 /// Iterators that can also yield elements from the back.
 export struct DoubleEndedIterator {
-    template<typename Self, typename = void>
+    template<typename Self, typename Delegate = void>
         requires Impled<Self, Iterator>
     struct Api {
         using Trait = DoubleEndedIterator;
-        using Item  = typename Self::Item;
-        constexpr auto next_back() -> Option<Item> { return trait_call<0>(this); }
+        using Item  = item_of<Self>;
+        constexpr auto next_back() -> Option<Item>
+            requires(! mtp::readonly_trait_view<Delegate>)
+        {
+            return trait_call<0>(this);
+        }
     };
     template<class T>
     using Funcs = TraitFuncs<&T::next_back>;
@@ -344,27 +407,55 @@ export struct TrustedLen {
     using Funcs = TraitFuncs<>;
 };
 
+// Give next-only sources the ordinary owning iterator interface after into_iter().
+template<class I>
+class InferredIterator : public Iterator::Members<InferredIterator<I>> {
+    I source_;
+
+public:
+    using Item                                = item_of<I>;
+    static constexpr bool PROVEN_DOUBLE_ENDED = Impled<I, DoubleEndedIterator>;
+    static constexpr bool PROVEN_EXACT_SIZE   = Impled<I, ExactSizeIterator>;
+    static constexpr bool PROVEN_FUSED        = Impled<I, FusedIterator>;
+    static constexpr bool PROVEN_TRUSTED_LEN  = Impled<I, TrustedLen>;
+
+    constexpr explicit InferredIterator(I&& source): source_(rstd::move(source)) {}
+    constexpr auto next() -> Option<Item> { return iterator_next(source_); }
+    constexpr auto size_hint() const -> SizeHint { return as<Iterator>(source_).size_hint(); }
+    constexpr auto next_back() -> Option<Item>
+        requires PROVEN_DOUBLE_ENDED
+    {
+        return as<DoubleEndedIterator>(source_).next_back();
+    }
+    constexpr auto len() const -> usize
+        requires PROVEN_EXACT_SIZE
+    {
+        return as<ExactSizeIterator>(source_).len();
+    }
+};
+
 template<has_next I>
 struct IteratorDriver {
     template<typename B, typename F>
     static constexpr auto fold(I& iterator, B init, F& function) -> B {
         B accumulator = rstd::move(init);
-        for (auto item = iterator.next(); item.is_some(); item = iterator.next())
-            accumulator = function(rstd::move(accumulator), rstd::forward<typename I::Item>(*item));
+        for (auto item = iterator_next(iterator); item.is_some(); item = iterator_next(iterator))
+            accumulator = function(rstd::move(accumulator), rstd::forward<item_of<I>>(*item));
         return accumulator;
     }
 
     template<typename B, typename F>
     static constexpr auto try_fold(I& iterator, B init, F& function)
-        -> decltype(function(rstd::move(init), rstd::forward<typename I::Item>(*iterator.next()))) {
-        using R =
-            decltype(function(rstd::move(init), rstd::forward<typename I::Item>(*iterator.next())));
+        -> decltype(function(rstd::move(init),
+                             rstd::forward<item_of<I>>(*iterator_next(iterator)))) {
+        using R = decltype(function(rstd::move(init),
+                                    rstd::forward<item_of<I>>(*iterator_next(iterator))));
         static_assert(try_::TrySource<R>);
         static_assert(mtp::same_as<try_::output_t<R>, B>);
 
         B accumulator = rstd::move(init);
-        for (auto item = iterator.next(); item.is_some(); item = iterator.next()) {
-            auto result = function(rstd::move(accumulator), rstd::forward<typename I::Item>(*item));
+        for (auto item = iterator_next(iterator); item.is_some(); item = iterator_next(iterator)) {
+            auto result = function(rstd::move(accumulator), rstd::forward<item_of<I>>(*item));
             if (! try_::is_success(result)) {
                 return try_::from_residual<R>(try_::take_residual(rstd::move(result)));
             }
@@ -393,19 +484,19 @@ struct IteratorTraversal {
     static constexpr auto advance(I& iterator, usize n)
         -> Result<empty, num::nonzero::NonZero<usize>> {
         for (usize advanced; advanced < n; ++advanced)
-            if (iterator.next().is_none())
+            if (iterator_next(iterator).is_none())
                 return Err(num::nonzero::NonZero<usize>::make_unchecked(n - advanced));
         return Ok(empty {});
     }
     static constexpr auto count(I& iterator) -> usize {
         usize count;
-        while (iterator.next().is_some()) ++count;
+        while (iterator_next(iterator).is_some()) ++count;
         return count;
     }
-    static constexpr auto last(I& iterator) -> Option<typename I::Item> {
-        auto last = iterator.next();
+    static constexpr auto last(I& iterator) -> Option<item_of<I>> {
+        auto last = iterator_next(iterator);
         if (last.is_none()) return last;
-        for (auto item = iterator.next(); item.is_some(); item = iterator.next())
+        for (auto item = iterator_next(iterator); item.is_some(); item = iterator_next(iterator))
             last = rstd::move(item);
         return last;
     }
@@ -426,7 +517,7 @@ constexpr auto double_ended_advance_by(I& iterator, usize n)
 
 template<typename I>
     requires Impled<I, DoubleEndedIterator>
-constexpr auto double_ended_nth(I& iterator, usize n) -> Option<typename I::Item> {
+constexpr auto double_ended_nth(I& iterator, usize n) -> Option<item_of<I>> {
     auto advanced = double_ended_advance_by(iterator, n);
     if (advanced.is_err()) return None();
     return as<DoubleEndedIterator>(iterator).next_back();
@@ -436,17 +527,17 @@ template<typename I, typename B, typename F>
     requires Impled<I, DoubleEndedIterator>
 constexpr auto double_ended_try_fold(I& iterator, B init, F& function) -> decltype(function(
     rstd::move(init),
-    rstd::forward<typename I::Item>(*as<DoubleEndedIterator>(iterator).next_back()))) {
+    rstd::forward<item_of<I>>(*as<DoubleEndedIterator>(iterator).next_back()))) {
     using R = decltype(function(
         rstd::move(init),
-        rstd::forward<typename I::Item>(*as<DoubleEndedIterator>(iterator).next_back())));
+        rstd::forward<item_of<I>>(*as<DoubleEndedIterator>(iterator).next_back())));
     static_assert(try_::TrySource<R>);
     static_assert(mtp::same_as<try_::output_t<R>, B>);
 
     B    accumulator = rstd::move(init);
     auto backwards   = as<DoubleEndedIterator>(iterator);
     for (auto item = backwards.next_back(); item.is_some(); item = backwards.next_back()) {
-        auto result = function(rstd::move(accumulator), rstd::forward<typename I::Item>(*item));
+        auto result = function(rstd::move(accumulator), rstd::forward<item_of<I>>(*item));
         if (! try_::is_success(result)) {
             return try_::from_residual<R>(try_::take_residual(rstd::move(result)));
         }
@@ -461,7 +552,7 @@ constexpr auto double_ended_fold(I& iterator, B init, F& function) -> B {
     B    accumulator = rstd::move(init);
     auto backwards   = as<DoubleEndedIterator>(iterator);
     for (auto item = backwards.next_back(); item.is_some(); item = backwards.next_back())
-        accumulator = function(rstd::move(accumulator), rstd::forward<typename I::Item>(*item));
+        accumulator = function(rstd::move(accumulator), rstd::forward<item_of<I>>(*item));
     return accumulator;
 }
 
@@ -479,8 +570,8 @@ struct ReverseIteratorDriver {
 
 template<typename I, typename Pred>
     requires Impled<I, DoubleEndedIterator>
-constexpr auto double_ended_find(I& iterator, Pred& predicate) -> Option<typename I::Item> {
-    using Item = typename I::Item;
+constexpr auto double_ended_find(I& iterator, Pred& predicate) -> Option<item_of<I>> {
+    using Item = item_of<I>;
     using Flow = ops::ControlFlow<Item>;
     auto step  = [&predicate](empty, Item item) -> Flow {
         if (predicate(item)) return Flow::Break(rstd::move(item));
@@ -495,9 +586,9 @@ template<typename I, typename Pred>
     requires Impled<I, DoubleEndedIterator> && Impled<I, ExactSizeIterator>
 constexpr auto double_ended_position(I& iterator, Pred& predicate) -> Option<usize> {
     using Flow = ops::ControlFlow<usize, usize>;
-    auto step  = [&predicate](usize index, typename I::Item item) -> Flow {
+    auto step  = [&predicate](usize index, item_of<I> item) -> Flow {
         --index;
-        if (predicate(rstd::forward<typename I::Item>(item))) return Flow::Break(index);
+        if (predicate(rstd::forward<item_of<I>>(item))) return Flow::Break(index);
         return Flow::Continue(index);
     };
     auto result =
@@ -507,41 +598,28 @@ constexpr auto double_ended_position(I& iterator, Pred& predicate) -> Option<usi
 }
 
 template<typename I, typename U>
-concept EqualityComparableItems =
-    (! mtp::is_ref<U>) && into_iterable<U> &&
-    cmp::EqualityComparable<typename I::Item, typename into_iter_t<U>::Item>;
+concept EqualityComparableItems = (! mtp::is_ref<U>) && into_iterable<U> &&
+                                  cmp::EqualityComparable<item_of<I>, item_of<into_iter_t<U>>>;
 
 template<typename I, typename U>
-concept PartiallyOrderedItems =
-    (! mtp::is_ref<U>) && into_iterable<U> &&
-    cmp::PartiallyOrdered<typename I::Item, typename into_iter_t<U>::Item>;
+concept PartiallyOrderedItems = (! mtp::is_ref<U>) && into_iterable<U> &&
+                                cmp::PartiallyOrdered<item_of<I>, item_of<into_iter_t<U>>>;
 
 } // namespace rstd::iter
 
 namespace rstd
 {
 
-// Generic Iterator Impl: any type with a member next() implements the trait.
-// It keeps provided methods on the external Impl path because Impl has priority over in-class.
 template<class X>
     requires iter::has_next<X>
-struct Impl<iter::Iterator, X> : DefaultInImpl<iter::Iterator, X> {
-    constexpr auto next() { return this->self().next(); }
-    constexpr auto size_hint() const -> iter::SizeHint {
-        if constexpr (requires(const X& x) { x.size_hint(); }) {
-            return this->self().size_hint();
-        } else {
-            return DefaultInImpl<iter::Iterator, X>::size_hint();
-        }
-    }
-};
+struct Impl<iter::Iterator, X> : iter::MemberIterator<X> {};
 
 template<class X>
-    requires iter::has_next<X>
+    requires iter::has_next<X> && Impled<X, iter::Iterator>
 struct Impl<iter::IntoIterator, X> : ImplBase<X> {
-    using IntoIter = X;
+    using IntoIter = iter::complete_iter_t<X>;
 
-    constexpr auto into_iter() -> IntoIter { return rstd::move(this->self()); }
+    constexpr auto into_iter() -> IntoIter { return IntoIter(rstd::move(this->self())); }
 };
 
 // Capability forwarding is opt-in: the iterator owner must explicitly publish each proof.
@@ -566,18 +644,46 @@ template<class X>
     requires iter::has_next<X> && requires { requires X::PROVEN_TRUSTED_LEN; }
 struct Impl<iter::TrustedLen, X> : ImplBase<X> {};
 
-// All provided Iterator methods. Pulled in-class by DefaultInClass<Self, Iterator>
-// so iterators get them as members and chaining needs no as<>().
-//
-// Item-dependent signatures use deduced `auto` returns: DefaultInClass instantiates
-// this Impl while `Self` is still incomplete, so `typename Self::Item` may only appear
-// inside method bodies (instantiated lazily on call), never in a member's declaration.
-template<typename Tag>
-    requires mtp::trait_default_tag<Tag>
-struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
-    using Self = mtp::trait_default_self_t<Tag>;
+} // namespace rstd
 
-    constexpr auto size_hint() const -> iter::SizeHint { return { usize(), rstd::None() }; }
+namespace rstd::iter
+{
+// A member base is instantiated before Self declares its next() and Item.
+template<class Self, class Delegate>
+struct IteratorTypes {
+    using Item = next_item_t<mtp::trait_owner_t<Iterator, Self>>;
+    using Next = Option<Item>;
+};
+
+template<class Self>
+struct IteratorTypes<Self, mtp::member_delegate> {
+    using Next = void;
+};
+
+template<class Self, class Delegate>
+    requires(mtp::member_api<Delegate> || has_next<mtp::trait_owner_t<Iterator, Self>>)
+struct Iterator::Api : IteratorTypes<Self, Delegate> {
+    using Trait = Iterator;
+
+private:
+    constexpr decltype(auto) self() noexcept { return trait_self(this); }
+    constexpr decltype(auto) self() const noexcept { return trait_self(this); }
+
+public:
+    constexpr auto next() -> typename IteratorTypes<Self, Delegate>::Next
+        requires(! mtp::member_api<Delegate> && ! mtp::readonly_trait_view<Delegate>)
+    {
+        return trait_call<0>(this);
+    }
+
+    constexpr auto size_hint() const -> SizeHint {
+        if constexpr (mtp::checking_trait_api<Delegate>)
+            rstd::unreachable();
+        else if constexpr (trait_uses_default<1, Api>())
+            return { usize(), rstd::None() };
+        else
+            return trait_call<1>(this);
+    }
 
     constexpr auto begin() & -> iter::IteratorLoop<Self> {
         return iter::IteratorLoop<Self>(this->self());
@@ -594,12 +700,12 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto last() && { return iter::IteratorTraversal<Self>::last(this->self()); }
 
     constexpr auto nth(usize n) & {
-        using Return = Option<typename Self::Item>;
+        using Return = Option<iter::item_of<Self>>;
         if (iter::IteratorTraversal<Self>::advance(this->self(), n).is_err()) return Return(None());
-        return this->self().next();
+        return iter::iterator_next(this->self());
     }
 
-    constexpr auto nth(usize n) && { return static_cast<Impl&>(*this).nth(n); }
+    constexpr auto nth(usize n) && { return static_cast<Api&>(*this).nth(n); }
 
     template<typename B, typename F>
     constexpr auto fold(B init, F f) && -> B {
@@ -608,8 +714,8 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr auto reduce(F f) && {
-        using Item = typename Self::Item;
-        auto first = this->self().next();
+        using Item = iter::item_of<Self>;
+        auto first = iter::iterator_next(this->self());
         if (first.is_none()) return first;
         auto step = [&f](Option<Item> accumulator, Item item) {
             return Some<Item>(f(rstd::forward<Item>(*accumulator), rstd::forward<Item>(item)));
@@ -619,8 +725,8 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr void for_each(F f) && {
-        auto step = [&f](empty, typename Self::Item item) {
-            f(rstd::forward<typename Self::Item>(item));
+        auto step = [&f](empty, iter::item_of<Self> item) {
+            f(rstd::forward<iter::item_of<Self>>(item));
             return empty {};
         };
         (void)iter::iterator_fold(this->self(), empty {}, step);
@@ -629,21 +735,21 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename S = void>
     constexpr auto sum() && {
         using Target = mtp::
-            cond<mtp::same_as<S, void>, iter::details::aggregate_item_t<typename Self::Item>, S>;
-        return Impl<iter::Sum<typename Self::Item>, Target>::sum(rstd::move(this->self()));
+            cond<mtp::same_as<S, void>, iter::details::aggregate_item_t<iter::item_of<Self>>, S>;
+        return Impl<iter::Sum<iter::item_of<Self>>, Target>::sum(rstd::move(this->self()));
     }
 
     template<typename P = void>
     constexpr auto product() && {
         using Target = mtp::
-            cond<mtp::same_as<P, void>, iter::details::aggregate_item_t<typename Self::Item>, P>;
-        return Impl<iter::Product<typename Self::Item>, Target>::product(rstd::move(this->self()));
+            cond<mtp::same_as<P, void>, iter::details::aggregate_item_t<iter::item_of<Self>>, P>;
+        return Impl<iter::Product<iter::item_of<Self>>, Target>::product(rstd::move(this->self()));
     }
 
     template<typename Pred>
     constexpr auto all(Pred pred) & -> bool {
-        auto step = [&pred](empty, typename Self::Item item) {
-            if (pred(rstd::forward<typename Self::Item>(item)))
+        auto step = [&pred](empty, iter::item_of<Self> item) {
+            if (pred(rstd::forward<iter::item_of<Self>>(item)))
                 return ops::ControlFlow<bool, empty>::Continue();
             else
                 return ops::ControlFlow<bool, empty>::Break(false);
@@ -653,13 +759,13 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename Pred>
     constexpr auto all(Pred pred) && -> bool {
-        return static_cast<Impl&>(*this).all(rstd::move(pred));
+        return static_cast<Api&>(*this).all(rstd::move(pred));
     }
 
     template<typename Pred>
     constexpr auto any(Pred pred) & -> bool {
-        auto step = [&pred](empty, typename Self::Item item) {
-            if (pred(rstd::forward<typename Self::Item>(item)))
+        auto step = [&pred](empty, iter::item_of<Self> item) {
+            if (pred(rstd::forward<iter::item_of<Self>>(item)))
                 return ops::ControlFlow<bool, empty>::Break(true);
             else
                 return ops::ControlFlow<bool, empty>::Continue();
@@ -669,12 +775,12 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename Pred>
     constexpr auto any(Pred pred) && -> bool {
-        return static_cast<Impl&>(*this).any(rstd::move(pred));
+        return static_cast<Api&>(*this).any(rstd::move(pred));
     }
 
     template<typename Pred>
     constexpr auto find(Pred pred) & {
-        using Item = typename Self::Item;
+        using Item = iter::item_of<Self>;
         using Flow = ops::ControlFlow<Item>;
         auto step  = [&pred](empty, Item item) -> Flow {
             if (pred(item)) return Flow::Break(rstd::move(item));
@@ -687,12 +793,12 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename Pred>
     constexpr auto find(Pred pred) && {
-        return static_cast<Impl&>(*this).find(rstd::move(pred));
+        return static_cast<Api&>(*this).find(rstd::move(pred));
     }
 
     template<typename F>
     constexpr auto find_map(F f) & {
-        using Item = typename Self::Item;
+        using Item = iter::item_of<Self>;
         using R    = decltype(f(mtp::declval<Item>()));
         using Flow = ops::ControlFlow<R>;
         auto step  = [&f](empty, Item item) -> Flow {
@@ -707,34 +813,37 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr auto find_map(F f) && {
-        return static_cast<Impl&>(*this).find_map(rstd::move(f));
+        return static_cast<Api&>(*this).find_map(rstd::move(f));
     }
 
     template<typename Pred>
     constexpr auto position(Pred pred) & -> Option<usize> {
         usize i;
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next(), ++i)
-            if (pred(rstd::forward<typename Self::Item>(*x))) return rstd::Some(i);
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self()), ++i)
+            if (pred(rstd::forward<iter::item_of<Self>>(*x))) return rstd::Some(i);
         return rstd::None();
     }
 
     template<typename Pred>
     constexpr auto position(Pred pred) && -> Option<usize> {
-        return static_cast<Impl&>(*this).position(rstd::move(pred));
+        return static_cast<Api&>(*this).position(rstd::move(pred));
     }
 
     constexpr auto min() && {
-        auto best = this->self().next();
+        auto best = iter::iterator_next(this->self());
         if (best.is_none()) return best;
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next())
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self()))
             if (rstd::cmp::less(*x, *best)) best = rstd::move(x);
         return best;
     }
 
     constexpr auto max() && {
-        auto best = this->self().next();
+        auto best = iter::iterator_next(this->self());
         if (best.is_none()) return best;
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next())
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self()))
             if (! rstd::cmp::less(*x, *best)) best = rstd::move(x);
         return best;
     }
@@ -745,22 +854,22 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     template<typename S = Self>
-    constexpr auto single() && -> Result<typename S::Item, iter::SingleError> {
-        auto first = this->self().next();
+    constexpr auto single() && -> Result<iter::item_of<S>, iter::SingleError> {
+        auto first = iter::iterator_next(this->self());
         if (first.is_none()) return Err(iter::SingleError::Empty);
-        if (this->self().next().is_some()) return Err(iter::SingleError::Multiple);
-        return Ok<typename S::Item>(rstd::forward<typename S::Item>(*first));
+        if (iter::iterator_next(this->self()).is_some()) return Err(iter::SingleError::Multiple);
+        return Ok<iter::item_of<S>>(rstd::forward<iter::item_of<S>>(*first));
     }
 
     template<typename S = Self>
-    constexpr auto default_if_empty(typename S::Item fallback) && -> iter::DefaultIfEmpty<Self> {
+    constexpr auto default_if_empty(iter::item_of<S> fallback) && -> iter::DefaultIfEmpty<Self> {
         return iter::DefaultIfEmpty<Self>(rstd::move(this->self()),
-                                          rstd::forward<typename S::Item>(fallback));
+                                          rstd::forward<iter::item_of<S>>(fallback));
     }
 
     template<typename B>
     constexpr auto try_collect() & {
-        using R = try_::change_output_t<typename Self::Item, B>;
+        using R = try_::change_output_t<iter::item_of<Self>, B>;
         return iter::process_successes<R>(this->self(), [](auto values) {
             return iter::from_iter<B>(rstd::move(values));
         });
@@ -768,7 +877,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename B>
     constexpr auto try_collect() && {
-        return static_cast<Impl&>(*this).template try_collect<B>();
+        return static_cast<Api&>(*this).template try_collect<B>();
     }
 
     template<typename B>
@@ -780,8 +889,9 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename Pred>
     constexpr auto is_partitioned(Pred predicate) && -> bool {
         bool tail = false;
-        for (auto item = this->self().next(); item.is_some(); item = this->self().next()) {
-            if (predicate(rstd::forward<typename Self::Item>(*item))) {
+        for (auto item = iter::iterator_next(this->self()); item.is_some();
+             item      = iter::iterator_next(this->self())) {
+            if (predicate(rstd::forward<iter::item_of<Self>>(*item))) {
                 if (tail) return false;
             } else {
                 tail = true;
@@ -792,11 +902,12 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr auto try_find(F predicate) & {
-        using Item = typename Self::Item;
+        using Item = iter::item_of<Self>;
         using R    = decltype(predicate(mtp::declval<const mtp::rm_ref<Item>&>()));
         static_assert(mtp::same_as<try_::output_t<R>, bool>);
         using Found = try_::change_output_t<R, Option<Item>>;
-        for (auto item = this->self().next(); item.is_some(); item = this->self().next()) {
+        for (auto item = iter::iterator_next(this->self()); item.is_some();
+             item      = iter::iterator_next(this->self())) {
             const auto& observed = *item;
             auto        result   = predicate(observed);
             if (! try_::is_success(result))
@@ -809,16 +920,16 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr auto try_find(F predicate) && {
-        return static_cast<Impl&>(*this).try_find(rstd::move(predicate));
+        return static_cast<Api&>(*this).try_find(rstd::move(predicate));
     }
 
     template<typename F>
     constexpr auto try_reduce(F function) & {
-        using Item = typename Self::Item;
+        using Item = iter::item_of<Self>;
         using R    = decltype(function(mtp::declval<Item>(), mtp::declval<Item>()));
         static_assert(mtp::same_as<try_::output_t<R>, Item>);
         using Reduced = try_::change_output_t<R, Option<Item>>;
-        auto first    = this->self().next();
+        auto first    = iter::iterator_next(this->self());
         if (first.is_none()) return try_::from_output<Reduced>(rstd::move(first));
         auto step = [&function](Option<Item> accumulator, Item item) -> Reduced {
             auto result = function(rstd::forward<Item>(*accumulator), rstd::forward<Item>(item));
@@ -832,7 +943,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr auto try_reduce(F function) && {
-        return static_cast<Impl&>(*this).try_reduce(rstd::move(function));
+        return static_cast<Api&>(*this).try_reduce(rstd::move(function));
     }
 
     template<typename B, typename F>
@@ -842,28 +953,29 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename B, typename F>
     constexpr auto try_fold(B init, F f) && {
-        return static_cast<Impl&>(*this).try_fold(rstd::move(init), rstd::move(f));
+        return static_cast<Api&>(*this).try_fold(rstd::move(init), rstd::move(f));
     }
 
     template<typename F>
     constexpr auto try_for_each(F f) & {
-        auto step = [&f](empty, typename Self::Item item) {
-            return f(rstd::forward<typename Self::Item>(item));
+        auto step = [&f](empty, iter::item_of<Self> item) {
+            return f(rstd::forward<iter::item_of<Self>>(item));
         };
         return iter::iterator_try_fold(this->self(), empty {}, step);
     }
 
     template<typename F>
     constexpr auto try_for_each(F f) && {
-        return static_cast<Impl&>(*this).try_for_each(rstd::move(f));
+        return static_cast<Api&>(*this).try_for_each(rstd::move(f));
     }
 
     template<typename F>
     constexpr auto min_by_key(F f) && {
-        auto best = this->self().next();
+        auto best = iter::iterator_next(this->self());
         if (best.is_none()) return best;
         auto bestk = f(*best);
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self())) {
             auto k = f(*x);
             if (rstd::cmp::less(k, bestk)) {
                 bestk = rstd::move(k);
@@ -875,10 +987,11 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename F>
     constexpr auto max_by_key(F f) && {
-        auto best = this->self().next();
+        auto best = iter::iterator_next(this->self());
         if (best.is_none()) return best;
         auto bestk = f(*best);
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self())) {
             auto k = f(*x);
             if (! rstd::cmp::less(k, bestk)) {
                 bestk = rstd::move(k);
@@ -892,10 +1005,10 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename U>
         requires iter::EqualityComparableItems<Self, U>
     constexpr auto eq(U&& source) && -> bool {
-        return static_cast<Impl&&>(*this).eq_by(rstd::forward<U>(source),
-                                                [](const auto& a, const auto& b) {
-                                                    return rstd::cmp::eq(a, b);
-                                                });
+        return static_cast<Api&&>(*this).eq_by(rstd::forward<U>(source),
+                                               [](const auto& a, const auto& b) {
+                                                   return rstd::cmp::eq(a, b);
+                                               });
     }
 
     template<typename U, typename F>
@@ -903,11 +1016,11 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto eq_by(U&& source, F equal) && -> bool {
         auto other = iter::into_iter(rstd::forward<U>(source));
         for (;;) {
-            auto a = this->self().next();
-            auto b = other.next();
+            auto a = iter::iterator_next(this->self());
+            auto b = iter::iterator_next(other);
             if (a.is_none() || b.is_none()) return a.is_none() && b.is_none();
-            if (! equal(rstd::forward<typename Self::Item>(*a),
-                        rstd::forward<typename decltype(other)::Item>(*b)))
+            if (! equal(rstd::forward<iter::item_of<Self>>(*a),
+                        rstd::forward<iter::item_of<decltype(other)>>(*b)))
                 return false;
         }
     }
@@ -915,23 +1028,23 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename U, typename F>
         requires(! mtp::is_ref<U>) && iter::into_iterable<U>
     constexpr auto ne_by(U&& source, F equal) && -> bool {
-        return ! static_cast<Impl&&>(*this).eq_by(rstd::forward<U>(source), rstd::move(equal));
+        return ! static_cast<Api&&>(*this).eq_by(rstd::forward<U>(source), rstd::move(equal));
     }
 
     template<typename U>
         requires iter::EqualityComparableItems<Self, U>
     constexpr auto ne(U&& other) && -> bool {
-        return ! static_cast<Impl&&>(*this).eq(rstd::forward<U>(other));
+        return ! static_cast<Api&&>(*this).eq(rstd::forward<U>(other));
     }
 
     // Lexicographic ordering against another IntoIterator source.
     template<typename U, class S = Self>
         requires(! mtp::is_ref<U>) && iter::into_iterable<U> &&
-                requires(const typename S::Item& a, const typename iter::into_iter_t<U>::Item& b) {
+                requires(const iter::item_of<S>& a, const iter::item_of<iter::into_iter_t<U>>& b) {
                     { rstd::cmp::compare_three_way(a, b) } -> mtp::same_as<rstd::strong_ordering>;
                 }
     constexpr auto cmp(U&& source) && -> rstd::strong_ordering {
-        return static_cast<Impl&&>(*this).cmp_by(
+        return static_cast<Api&&>(*this).cmp_by(
             rstd::forward<U>(source), [](const auto& a, const auto& b) -> rstd::strong_ordering {
                 return rstd::cmp::compare_three_way(a, b);
             });
@@ -942,13 +1055,13 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto cmp_by(U&& source, F compare) && -> rstd::strong_ordering {
         auto other = iter::into_iter(rstd::forward<U>(source));
         for (;;) {
-            auto a = this->self().next();
-            auto b = other.next();
+            auto a = iter::iterator_next(this->self());
+            auto b = iter::iterator_next(other);
             if (a.is_none() && b.is_none()) return rstd::strong_ordering::equal;
             if (a.is_none()) return rstd::strong_ordering::less;
             if (b.is_none()) return rstd::strong_ordering::greater;
-            auto order = compare(rstd::forward<typename Self::Item>(*a),
-                                 rstd::forward<typename decltype(other)::Item>(*b));
+            auto order = compare(rstd::forward<iter::item_of<Self>>(*a),
+                                 rstd::forward<iter::item_of<decltype(other)>>(*b));
             static_assert(mtp::same_as<decltype(order), rstd::strong_ordering>);
             if (order != 0) return order;
         }
@@ -957,7 +1070,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename U>
         requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto partial_cmp(U&& source) && -> rstd::partial_ordering {
-        return static_cast<Impl&&>(*this).partial_cmp_by(
+        return static_cast<Api&&>(*this).partial_cmp_by(
             rstd::forward<U>(source), [](const auto& a, const auto& b) -> rstd::partial_ordering {
                 return rstd::cmp::partial_cmp(a, b);
             });
@@ -968,14 +1081,14 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto partial_cmp_by(U&& source, F compare) && -> rstd::partial_ordering {
         auto other = iter::into_iter(rstd::forward<U>(source));
         for (;;) {
-            auto a = this->self().next();
-            auto b = other.next();
+            auto a = iter::iterator_next(this->self());
+            auto b = iter::iterator_next(other);
             if (a.is_none() && b.is_none()) return rstd::partial_ordering::equivalent;
             if (a.is_none()) return rstd::partial_ordering::less;
             if (b.is_none()) return rstd::partial_ordering::greater;
             rstd::partial_ordering order =
-                compare(rstd::forward<typename Self::Item>(*a),
-                        rstd::forward<typename decltype(other)::Item>(*b));
+                compare(rstd::forward<iter::item_of<Self>>(*a),
+                        rstd::forward<iter::item_of<decltype(other)>>(*b));
             if (order != 0) return order;
         }
     }
@@ -983,30 +1096,31 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename U>
         requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto lt(U&& other) && -> bool {
-        return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) < 0;
+        return static_cast<Api&&>(*this).partial_cmp(rstd::forward<U>(other)) < 0;
     }
     template<typename U>
         requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto le(U&& other) && -> bool {
-        return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) <= 0;
+        return static_cast<Api&&>(*this).partial_cmp(rstd::forward<U>(other)) <= 0;
     }
     template<typename U>
         requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto gt(U&& other) && -> bool {
-        return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) > 0;
+        return static_cast<Api&&>(*this).partial_cmp(rstd::forward<U>(other)) > 0;
     }
     template<typename U>
         requires iter::PartiallyOrderedItems<Self, U>
     constexpr auto ge(U&& other) && -> bool {
-        return static_cast<Impl&&>(*this).partial_cmp(rstd::forward<U>(other)) >= 0;
+        return static_cast<Api&&>(*this).partial_cmp(rstd::forward<U>(other)) >= 0;
     }
 
     // compare(a, b) -> strong_ordering; returns the minimum (first on ties).
     template<typename F>
     constexpr auto min_by(F compare) && {
-        auto best = this->self().next();
+        auto best = iter::iterator_next(this->self());
         if (best.is_none()) return best;
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next())
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self()))
             if (compare(*best, *x) == rstd::strong_ordering::greater) best = rstd::move(x);
         return best;
     }
@@ -1014,9 +1128,10 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     // compare(a, b) -> strong_ordering; returns the maximum (last on ties).
     template<typename F>
     constexpr auto max_by(F compare) && {
-        auto best = this->self().next();
+        auto best = iter::iterator_next(this->self());
         if (best.is_none()) return best;
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next())
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self()))
             if (compare(*best, *x) != rstd::strong_ordering::greater) best = rstd::move(x);
         return best;
     }
@@ -1032,7 +1147,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     template<typename Pred>
         requires Impled<Self, iter::DoubleEndedIterator> && Impled<Self, iter::ExactSizeIterator>
     constexpr auto rposition(Pred pred) && -> Option<usize> {
-        return static_cast<Impl&>(*this).rposition(rstd::move(pred));
+        return static_cast<Api&>(*this).rposition(rstd::move(pred));
     }
 
     constexpr auto advance_back_by(usize n) & -> Result<empty, num::nonzero::NonZero<usize>>
@@ -1044,7 +1159,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto advance_back_by(usize n) && -> Result<empty, num::nonzero::NonZero<usize>>
         requires Impled<Self, iter::DoubleEndedIterator>
     {
-        return static_cast<Impl&>(*this).advance_back_by(n);
+        return static_cast<Api&>(*this).advance_back_by(n);
     }
 
     constexpr auto nth_back(usize n) &
@@ -1056,7 +1171,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto nth_back(usize n) &&
         requires Impled<Self, iter::DoubleEndedIterator>
     {
-        return static_cast<Impl&>(*this).nth_back(n);
+        return static_cast<Api&>(*this).nth_back(n);
     }
 
     template<typename B, typename F>
@@ -1070,7 +1185,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto try_rfold(B init, F f) &&
         requires Impled<Self, iter::DoubleEndedIterator>
     {
-        return static_cast<Impl&>(*this).try_rfold(rstd::move(init), rstd::move(f));
+        return static_cast<Api&>(*this).try_rfold(rstd::move(init), rstd::move(f));
     }
 
     template<typename B, typename F>
@@ -1091,7 +1206,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto rfind(Pred pred) &&
         requires Impled<Self, iter::DoubleEndedIterator>
     {
-        return static_cast<Impl&>(*this).rfind(rstd::move(pred));
+        return static_cast<Api&>(*this).rfind(rstd::move(pred));
     }
 
     constexpr auto advance_by(usize n) & -> Result<empty, num::nonzero::NonZero<usize>> {
@@ -1099,7 +1214,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     constexpr auto advance_by(usize n) && -> Result<empty, num::nonzero::NonZero<usize>> {
-        return static_cast<Impl&>(*this).advance_by(n);
+        return static_cast<Api&>(*this).advance_by(n);
     }
 
     constexpr auto is_empty() const& -> bool
@@ -1109,16 +1224,17 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     constexpr auto is_sorted() && -> bool {
-        return static_cast<Impl&&>(*this).is_sorted_by([](const auto& a, const auto& b) {
+        return static_cast<Api&&>(*this).is_sorted_by([](const auto& a, const auto& b) {
             return rstd::cmp::less_equal(a, b);
         });
     }
 
     template<typename F>
     constexpr auto is_sorted_by(F ordered) && -> bool {
-        auto prev = this->self().next();
+        auto prev = iter::iterator_next(this->self());
         if (prev.is_none()) return true;
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self())) {
             if (! ordered(*prev, *x)) return false;
             prev = rstd::move(x);
         }
@@ -1128,10 +1244,11 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     // key(item) -> comparable; checks the keys are non-decreasing.
     template<typename F>
     constexpr auto is_sorted_by_key(F key) && -> bool {
-        auto first = this->self().next();
+        auto first = iter::iterator_next(this->self());
         if (first.is_none()) return true;
         auto prev = key(*first);
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self())) {
             auto k = key(*x);
             if (! rstd::cmp::less_equal(prev, k)) return false;
             prev = rstd::move(k);
@@ -1143,11 +1260,12 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto partition(Pred pred) && -> rstd::tuple<B, B> {
         B yes {};
         B no {};
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self())) {
             if (pred(*x))
-                iter::extend_one(yes, rstd::forward<typename Self::Item>(*x));
+                iter::extend_one(yes, rstd::forward<iter::item_of<Self>>(*x));
             else
-                iter::extend_one(no, rstd::forward<typename Self::Item>(*x));
+                iter::extend_one(no, rstd::forward<iter::item_of<Self>>(*x));
         }
         return { rstd::move(yes), rstd::move(no) };
     }
@@ -1156,7 +1274,8 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     constexpr auto unzip() && -> rstd::tuple<CA, CB> {
         CA a {};
         CB b {};
-        for (auto x = this->self().next(); x.is_some(); x = this->self().next()) {
+        for (auto x = iter::iterator_next(this->self()); x.is_some();
+             x      = iter::iterator_next(this->self())) {
             iter::extend_one(a, rstd::move(x->template get<0>()));
             iter::extend_one(b, rstd::move(x->template get<1>()));
         }
@@ -1227,7 +1346,7 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
 
     template<typename U, class S = Self>
         requires(! mtp::is_ref<U>) && iter::into_iterable<U> &&
-                mtp::same_as<typename iter::into_iter_t<U>::Item, typename S::Item>
+                mtp::same_as<iter::item_of<iter::into_iter_t<U>>, iter::item_of<S>>
     constexpr auto chain(U&& source) && -> iter::Chain<Self, iter::into_iter_t<U>> {
         auto other = iter::into_iter(rstd::forward<U>(source));
         return iter::Chain<Self, decltype(other)>(rstd::move(this->self()), rstd::move(other));
@@ -1244,27 +1363,27 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     template<class S = Self>
-        requires(! mtp::is_ref<typename S::Item>) && iter::into_iterable<typename S::Item>
+        requires(! mtp::is_ref<iter::item_of<S>>) && iter::into_iterable<iter::item_of<S>>
     constexpr auto flatten() && -> iter::Flatten<Self> {
         return iter::Flatten<Self>(rstd::move(this->self()));
     }
 
-    template<typename F, class S = Self, class Mapped = mtp::invoke_result_t<F&, typename S::Item>>
+    template<typename F, class S = Self, class Mapped = mtp::invoke_result_t<F&, iter::item_of<S>>>
         requires(! mtp::is_ref<Mapped>) && iter::into_iterable<Mapped>
     constexpr auto flat_map(F f) && -> iter::FlatMap<Self, F> {
         return iter::FlatMap<Self, F>(rstd::move(this->self()), rstd::move(f));
     }
 
     template<class S = Self>
-        requires iter::details::borrowed_item<typename S::Item> &&
-                 Impled<iter::details::observed_item_t<typename S::Item>, clone::Clone>
+        requires iter::details::borrowed_item<iter::item_of<S>> &&
+                 Impled<iter::details::observed_item_t<iter::item_of<S>>, clone::Clone>
     constexpr auto cloned() && -> iter::Cloned<Self> {
         return iter::Cloned<Self>(rstd::move(this->self()));
     }
 
     template<class S = Self>
-        requires iter::details::borrowed_item<typename S::Item> &&
-                 mtp::copy<iter::details::observed_item_t<typename S::Item>>
+        requires iter::details::borrowed_item<iter::item_of<S>> &&
+                 mtp::copy<iter::details::observed_item_t<iter::item_of<S>>>
     constexpr auto copied() && -> iter::Copied<Self> {
         return iter::Copied<Self>(rstd::move(this->self()));
     }
@@ -1290,8 +1409,8 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 
     template<class S = Self>
-        requires Impled<typename S::Item, clone::Clone>
-    constexpr auto intersperse(typename S::Item sep) && -> iter::Intersperse<Self> {
+        requires Impled<iter::item_of<S>, clone::Clone>
+    constexpr auto intersperse(iter::item_of<S> sep) && -> iter::Intersperse<Self> {
         return iter::Intersperse<Self>(rstd::move(this->self()), rstd::move(sep));
     }
 
@@ -1301,4 +1420,4 @@ struct Impl<iter::Iterator, Tag> : ImplBase<Tag> {
     }
 };
 
-} // namespace rstd
+} // namespace rstd::iter

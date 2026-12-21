@@ -304,7 +304,10 @@ namespace rstd::mtp
 
 /// Compile-time type tag for `T`.
 export template<typename T>
-inline constexpr type_identity<T> type_c {};
+using type_tag = ::type_identity<T>;
+
+export template<typename T>
+inline constexpr type_tag<T> type_c {};
 
 /// \name type modifier
 /// @{

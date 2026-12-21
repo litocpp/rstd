@@ -212,7 +212,7 @@ namespace rstd
 {
 
 template<>
-struct Impl<Clone, CString> : DefaultInImpl<Clone, CString> {
+struct Impl<Clone, CString> : ImplBase<CString> {
     auto clone() const -> CString { return this->self().clone(); }
 };
 
@@ -238,8 +238,7 @@ struct Impl<fmt::Debug, ::alloc::ffi::NulError> : ImplBase<::alloc::ffi::NulErro
 };
 
 template<>
-struct Impl<error::Error, ::alloc::ffi::NulError>
-    : DefaultInImpl<error::Error, ::alloc::ffi::NulError> {};
+struct Impl<error::Error, ::alloc::ffi::NulError> {};
 
 template<>
 struct Impl<fmt::Display, ::alloc::ffi::FromVecWithNulError>
@@ -263,8 +262,7 @@ struct Impl<fmt::Debug, ::alloc::ffi::FromVecWithNulError>
 };
 
 template<>
-struct Impl<error::Error, ::alloc::ffi::FromVecWithNulError>
-    : DefaultInImpl<error::Error, ::alloc::ffi::FromVecWithNulError> {};
+struct Impl<error::Error, ::alloc::ffi::FromVecWithNulError> {};
 
 template<>
 struct Impl<fmt::Display, ::alloc::ffi::IntoStringError> : ImplBase<::alloc::ffi::IntoStringError> {

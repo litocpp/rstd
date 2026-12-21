@@ -13,7 +13,7 @@ export template<typename K>
 using HashSetIter = HashMapKeys<K, rstd::empty>;
 
 export template<typename K, typename A = ::alloc::Global>
-class HashSetIntoIter : public rstd::DefaultInClass<HashSetIntoIter<K, A>, rstd::iter::Iterator> {
+class HashSetIntoIter : public rstd::iter::Iterator::Members<HashSetIntoIter<K, A>> {
     HashMapIntoIter<K, rstd::empty, A> inner;
 
 public:

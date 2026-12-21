@@ -11,7 +11,7 @@ using query_key_t =
     decltype(mtp::declval<F&>()(mtp::declval<const mtp::rm_ref<typename I::Item>&>()));
 
 template<typename L, typename R, typename LF, typename RF, typename S, typename Eq, int Mode>
-class SetOperation : public DefaultInClass<SetOperation<L, R, LF, RF, S, Eq, Mode>, Iterator> {
+class SetOperation : public Iterator::Members<SetOperation<L, R, LF, RF, S, Eq, Mode>> {
     using Key = query_key_t<L, LF>;
     L                                         left_;
     R                                         right_;

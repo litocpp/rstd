@@ -65,8 +65,7 @@ namespace rstd
 {
 
 template<>
-struct Impl<alloc::Allocator, alloc::SharedPageAllocator>
-    : DefaultInImpl<alloc::Allocator, alloc::SharedPageAllocator> {
+struct Impl<alloc::Allocator, alloc::SharedPageAllocator> : ImplBase<alloc::SharedPageAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().lock_pages()->allocate(layout);
     }
