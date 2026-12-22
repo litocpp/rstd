@@ -8,10 +8,10 @@ using rstd::slice_::RangeIndex;
 export namespace alloc::collections
 {
 
-template<typename T>
+template<typename T, typename A = ::alloc::Global>
 class [[safety::owner]] VecDeque {
-    Vec<T> front_;
-    Vec<T> back_;
+    Vec<T, A> front_;
+    Vec<T, A> back_;
 
     template<typename SliceIter>
     class [[safety::borrowed]] RangeIter
@@ -69,6 +69,12 @@ class [[safety::owner]] VecDeque {
     }
 
 public:
+    VecDeque() = default;
+
+    explicit VecDeque(A allocator)
+        requires rstd::Impled<A, rstd::alloc::AllocatorClone>
+        : front_(rstd::alloc::clone_allocator(allocator)), back_(rstd::move(allocator)) {}
+
     auto len() const -> usize { return front_.len() + back_.len(); }
     auto is_empty() const -> bool { return front_.is_empty() && back_.is_empty(); }
 
