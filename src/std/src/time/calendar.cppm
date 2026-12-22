@@ -17,9 +17,9 @@ constexpr auto rem_euclid(rstd::int64_t value, rstd::int64_t divisor) noexcept -
     return remainder < 0 ? remainder + divisor : remainder;
 }
 
-constexpr auto days_in_month(rstd::int32_t year, rstd::uint8_t month) noexcept -> rstd::uint8_t {
+constexpr auto days_in_month(bool leap, rstd::uint8_t month) noexcept -> rstd::uint8_t {
     switch (month) {
-    case 2: return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28;
+    case 2: return leap ? 29 : 28;
     case 4:
     case 6:
     case 9:
@@ -100,6 +100,11 @@ struct IndeterminateOffset {
         -> bool = default;
 };
 
+constexpr auto is_leap_year(i32 year) noexcept -> bool {
+    auto const y = year.to_primitive();
+    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+}
+
 class Month {
 public:
     enum Value : rstd::uint8_t
@@ -130,6 +135,10 @@ public:
 
     constexpr auto number() const noexcept -> u8 { return u8(static_cast<rstd::uint8_t>(value_)); }
 
+    constexpr auto days_in(i32 year) const noexcept -> u8 {
+        return u8(calendar_detail::days_in_month(is_leap_year(year), number().to_primitive()));
+    }
+
     friend constexpr auto operator==(Month, Month) noexcept -> bool = default;
     friend constexpr auto operator<=>(Month, Month) noexcept        = default;
 
@@ -149,12 +158,30 @@ constexpr auto days_from_calendar_date(i32 year, Month month, u8 day) noexcept
     if (month_number < 1 || month_number > 12) {
         return Err(ComponentRange::unconditional("month"_str));
     }
-    auto const maximum = calendar_detail::days_in_month(year.to_primitive(), month_number);
-    if (day == u8() || day > u8(maximum)) {
+    if (day == u8() || day > month.days_in(year)) {
         return Err(ComponentRange::conditional("day"_str));
     }
     return Ok(i64(
         calendar_detail::days_from_civil(year.to_primitive(), month_number, day.to_primitive())));
+}
+
+constexpr auto days_from_calendar_date(i64 year, Month month, u8 day) noexcept
+    -> Result<i64, ComponentRange> {
+    if (year >= i64(i32::MIN.to_primitive()) && year <= i64(i32::MAX.to_primitive()))
+        return days_from_calendar_date(i32(year.to_primitive()), month, day);
+
+    // Keep both terms on the same side of the epoch, including at the i64 day limits.
+    auto const anchor = year < i64() ? i64(1969) : i64(1970);
+    auto const delta  = year.checked_sub(anchor);
+    if (! delta) return Err(ComponentRange::unconditional("days"_str));
+    auto const within = anchor + *delta % i64(400);
+    auto       days   = days_from_calendar_date(i32(within.to_primitive()), month, day);
+    if (! days) return Err(days.unwrap_err());
+    auto const cycles = (*delta / i64(400)).checked_mul(i64(146'097));
+    if (! cycles) return Err(ComponentRange::unconditional("days"_str));
+    auto const result = cycles->checked_add(*days);
+    if (! result) return Err(ComponentRange::unconditional("days"_str));
+    return Ok(*result);
 }
 
 constexpr auto calendar_date_from_days(i64 days) noexcept -> Result<CalendarDate, ComponentRange> {

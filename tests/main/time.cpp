@@ -269,6 +269,20 @@ TEST(Time, CalendarDateCoversI32YearRange) {
     EXPECT_TRUE(days_from_calendar_date(i32::MAX, Month::February, u8(29)).is_err());
 }
 
+TEST(Time, WideCalendarYears) {
+    EXPECT_EQ(Month(Month::February).days_in(i32(-400)), u8(29));
+    EXPECT_EQ(Month(Month::February).days_in(i32(-100)), u8(28));
+    for (auto cycles : { i64(-50'000'000'000'000), i64(50'000'000'000'000) }) {
+        auto year = i64(1970) + cycles * i64(400);
+        auto days = days_from_calendar_date(year, Month::January, u8(1));
+        ASSERT_TRUE(days.is_ok());
+        EXPECT_EQ(*days, cycles * i64(146'097));
+        EXPECT_TRUE(days_from_calendar_date(year, Month::February, u8(29)).is_err());
+    }
+    for (auto year : { i64::MIN, i64::MAX })
+        EXPECT_TRUE(days_from_calendar_date(year, Month::January, u8(1)).is_err());
+}
+
 TEST(Time, CalendarDateRejectsUnrepresentableDays) {
     auto minimum = days_from_calendar_date(i32::MIN, Month::January, u8(1)).unwrap();
     auto maximum = days_from_calendar_date(i32::MAX, Month::December, u8(31)).unwrap();
