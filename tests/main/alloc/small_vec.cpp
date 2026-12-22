@@ -27,8 +27,7 @@ struct SmallVecAllocator {
 } // namespace
 
 template<>
-struct rstd::Impl<rstd::alloc::Allocator, SmallVecAllocator>
-    : rstd::DefaultInImpl<rstd::alloc::Allocator, SmallVecAllocator> {
+struct rstd::Impl<rstd::alloc::Allocator, SmallVecAllocator> : rstd::ImplBase<SmallVecAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         auto& counts = *this->self().counts;
         ++counts.attempts;
@@ -73,7 +72,7 @@ struct MoveOnlyValue {
     }
 };
 
-struct CloneValue : rstd::DefaultInClass<CloneValue, rstd::clone::Clone> {
+struct CloneValue : rstd::clone::Clone::Members<CloneValue> {
     int  value;
     int* clones;
 

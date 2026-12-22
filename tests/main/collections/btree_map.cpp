@@ -67,8 +67,7 @@ static_assert(! ConcreteCloneable<BTreeMap<MoveOnlyKey, i32>>);
 namespace rstd
 {
 template<>
-struct Impl<cmp::PartialEq<TraitTreeKey>, TraitTreeKey>
-    : DefaultInImpl<cmp::PartialEq<TraitTreeKey>, TraitTreeKey> {
+struct Impl<cmp::PartialEq<TraitTreeKey>, TraitTreeKey> : ImplBase<TraitTreeKey> {
     auto eq(const TraitTreeKey& other) const noexcept -> bool {
         return this->self().id == other.id;
     }
@@ -78,8 +77,7 @@ template<>
 struct Impl<cmp::Eq, TraitTreeKey> {};
 
 template<>
-struct Impl<cmp::PartialOrd<TraitTreeKey>, TraitTreeKey>
-    : DefaultInImpl<cmp::PartialOrd<TraitTreeKey>, TraitTreeKey> {
+struct Impl<cmp::PartialOrd<TraitTreeKey>, TraitTreeKey> : ImplBase<TraitTreeKey> {
     auto partial_cmp(const TraitTreeKey& other) const noexcept -> partial_ordering {
         return this->self().id <=> other.id;
     }

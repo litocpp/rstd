@@ -29,7 +29,7 @@ struct DropCounter {
     }
 };
 
-struct InClassOnlyClone : DefaultInClass<InClassOnlyClone, clone::Clone> {
+struct InClassOnlyClone : clone::Clone::Members<InClassOnlyClone> {
     int value;
 
     explicit InClassOnlyClone(int v): value(v) {}

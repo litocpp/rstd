@@ -94,7 +94,7 @@ TEST(Slice, SwapBoundsAndMoveOnly) {
 namespace
 {
 
-struct CloneOnly : rstd::DefaultInClass<CloneOnly, rstd::clone::Clone> {
+struct CloneOnly : rstd::clone::Clone::Members<CloneOnly> {
     int  value;
     int* clone_froms;
 

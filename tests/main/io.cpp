@@ -170,7 +170,7 @@ struct ShortRead {
 };
 
 template<>
-struct rstd::Impl<io::Read, ShortRead> : rstd::DefaultInImpl<io::Read, ShortRead> {
+struct rstd::Impl<io::Read, ShortRead> : rstd::ImplBase<ShortRead> {
     auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
         auto& self = this->self();
         if (buf.capacity() == usize() || self.position == self.bytes.len()) return Ok(empty {});
@@ -183,14 +183,14 @@ struct rstd::Impl<io::Read, ShortRead> : rstd::DefaultInImpl<io::Read, ShortRead
 };
 
 template<>
-struct rstd::Impl<io::ReadAt, MemReadAt> : rstd::DefaultInImpl<io::ReadAt, MemReadAt> {
+struct rstd::Impl<io::ReadAt, MemReadAt> : rstd::ImplBase<MemReadAt> {
     auto read_buf_at(io::BorrowedCursor buf, u64 offset) const -> io::Result<empty> {
         return this->self().read_buf_at(rstd::move(buf), offset);
     }
 };
 
 template<>
-struct rstd::Impl<io::Read, MemRead> : rstd::DefaultInImpl<io::Read, MemRead> {
+struct rstd::Impl<io::Read, MemRead> : rstd::ImplBase<MemRead> {
     auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
         auto& self = this->self();
         usize n    = rstd::min(buf.capacity(), self.len - self.pos);

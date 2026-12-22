@@ -22,8 +22,7 @@ namespace rstd
 {
 
 template<>
-struct Impl<alloc::Allocator, ::SharedArenaTestUpstream>
-    : DefaultInImpl<alloc::Allocator, ::SharedArenaTestUpstream> {
+struct Impl<alloc::Allocator, ::SharedArenaTestUpstream> : ImplBase<::SharedArenaTestUpstream> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         ++this->self().state->allocations;
         this->self().state->bytes += layout.size();

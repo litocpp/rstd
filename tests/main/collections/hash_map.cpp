@@ -103,7 +103,7 @@ namespace rstd
 
 template<bool Reflexive>
 struct Impl<cmp::PartialEq<TraitHashKey<Reflexive>>, TraitHashKey<Reflexive>>
-    : DefaultInImpl<cmp::PartialEq<TraitHashKey<Reflexive>>, TraitHashKey<Reflexive>> {
+    : ImplBase<TraitHashKey<Reflexive>> {
     auto eq(const TraitHashKey<Reflexive>& other) const noexcept -> bool {
         return (Reflexive || other.id != i32()) && this->self().id == other.id;
     }

@@ -52,7 +52,7 @@ struct Impl<fmt::Display, ReactorFailureLeaf> : ImplBase<ReactorFailureLeaf> {
 template<>
 struct Impl<fmt::Debug, ReactorFailureLeaf> : Impl<fmt::Display, ReactorFailureLeaf> {};
 template<>
-struct Impl<error::Error, ReactorFailureLeaf> : DefaultInImpl<error::Error, ReactorFailureLeaf> {};
+struct Impl<error::Error, ReactorFailureLeaf> {};
 
 template<>
 struct Impl<fmt::Display, ReactorFailureContext> : ImplBase<ReactorFailureContext> {

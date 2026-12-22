@@ -159,7 +159,7 @@ namespace rstd
 
 template<typename A>
     requires mtp::is_base_of<::VecTestAllocator, A>
-struct Impl<alloc::Allocator, A> : DefaultInImpl<alloc::Allocator, A> {
+struct Impl<alloc::Allocator, A> : ImplBase<A> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         if (this->self().state->fail) return Err(alloc::AllocError {});
         ++this->self().state->allocations;
@@ -252,7 +252,7 @@ struct SelfPointing {
     }
 };
 
-struct HintedCollectIterator : rstd::DefaultInClass<HintedCollectIterator, rstd::iter::Iterator> {
+struct HintedCollectIterator : rstd::iter::Iterator::Members<HintedCollectIterator> {
     using Item = int;
 
     int  current;
@@ -293,7 +293,7 @@ struct CollectMoveOnly {
     }
 };
 
-struct CloneTracked : rstd::DefaultInClass<CloneTracked, rstd::clone::Clone> {
+struct CloneTracked : rstd::clone::Clone::Members<CloneTracked> {
     int  value;
     int* clones;
     int* clone_froms;
@@ -2180,7 +2180,7 @@ TEST(Vec, ExtendOrdinaryIteratorPreservesUnknownHintsAndSideEffects) {
     EXPECT_EQ(filtered[2_usize], i32(4));
 }
 
-struct OverflowExtendIterator : rstd::DefaultInClass<OverflowExtendIterator, rstd::iter::Iterator> {
+struct OverflowExtendIterator : rstd::iter::Iterator::Members<OverflowExtendIterator> {
     using Item                               = int;
     static constexpr bool PROVEN_TRUSTED_LEN = true;
     auto next() -> Option<int> { rstd::panic { "consumed before length validation" }; }

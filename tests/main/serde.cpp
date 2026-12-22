@@ -614,8 +614,7 @@ struct rstd::Impl<rstd::fmt::Debug, DomainError> : rstd::ImplBase<DomainError> {
 };
 
 template<>
-struct rstd::Impl<rstd::error::Error, DomainError>
-    : rstd::DefaultInImpl<rstd::error::Error, DomainError> {};
+struct rstd::Impl<rstd::error::Error, DomainError> {};
 
 static_assert(rstd::serde::Serializable<Person>);
 static_assert(rstd::serde::Deserializable<Person>);

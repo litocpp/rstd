@@ -7,7 +7,7 @@ using namespace rstd::prelude;
 namespace
 {
 
-struct CloneOnly : DefaultInClass<CloneOnly, Clone> {
+struct CloneOnly : Clone::Members<CloneOnly> {
     int  value;
     int* clones;
 

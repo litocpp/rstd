@@ -43,8 +43,7 @@ struct Reading {
     int value;
 };
 
-struct Inline : DefaultInClass<Inline, cmp::PartialEq<Inline>>,
-                DefaultInClass<Inline, cmp::PartialOrd<Inline>> {
+struct Inline : cmp::PartialEq<Inline>::Members<Inline>, cmp::PartialOrd<Inline>::Members<Inline> {
     int value;
     constexpr explicit Inline(int value): value(value) {}
     constexpr auto eq(const Inline& rhs) const noexcept -> bool { return value == rhs.value; }
@@ -79,7 +78,7 @@ struct Impl<cmp::Eq, comparisons::MarkerOnly> {};
 
 template<>
 struct Impl<cmp::PartialOrd<comparisons::MissingEq>, comparisons::MissingEq>
-    : DefaultInImpl<cmp::PartialOrd<comparisons::MissingEq>, comparisons::MissingEq> {
+    : ImplBase<comparisons::MissingEq> {
     auto partial_cmp(const comparisons::MissingEq&) const noexcept -> partial_ordering {
         return partial_ordering::equivalent;
     }
@@ -87,7 +86,7 @@ struct Impl<cmp::PartialOrd<comparisons::MissingEq>, comparisons::MissingEq>
 
 template<>
 struct Impl<cmp::PartialEq<comparisons::MissingOrder>, comparisons::MissingOrder>
-    : DefaultInImpl<cmp::PartialEq<comparisons::MissingOrder>, comparisons::MissingOrder> {
+    : ImplBase<comparisons::MissingOrder> {
     auto eq(const comparisons::MissingOrder&) const noexcept -> bool { return true; }
 };
 template<>
@@ -101,7 +100,7 @@ struct Impl<cmp::Ord, comparisons::MissingOrder> : ImplBase<comparisons::Missing
 
 template<>
 struct Impl<cmp::PartialEq<comparisons::TraitOnly>, comparisons::TraitOnly>
-    : DefaultInImpl<cmp::PartialEq<comparisons::TraitOnly>, comparisons::TraitOnly> {
+    : ImplBase<comparisons::TraitOnly> {
     constexpr auto eq(const comparisons::TraitOnly& other) const noexcept -> bool {
         return self().value == other.value;
     }
@@ -110,7 +109,7 @@ template<>
 struct Impl<cmp::Eq, comparisons::TraitOnly> {};
 template<>
 struct Impl<cmp::PartialOrd<comparisons::TraitOnly>, comparisons::TraitOnly>
-    : DefaultInImpl<cmp::PartialOrd<comparisons::TraitOnly>, comparisons::TraitOnly> {
+    : ImplBase<comparisons::TraitOnly> {
     constexpr auto partial_cmp(const comparisons::TraitOnly& other) const noexcept
         -> partial_ordering {
         return self().value <=> other.value;
@@ -124,13 +123,11 @@ struct Impl<cmp::Ord, comparisons::TraitOnly> : ImplBase<comparisons::TraitOnly>
 };
 
 template<>
-struct Impl<cmp::PartialEq<int>, comparisons::Reading>
-    : DefaultInImpl<cmp::PartialEq<int>, comparisons::Reading> {
+struct Impl<cmp::PartialEq<int>, comparisons::Reading> : ImplBase<comparisons::Reading> {
     constexpr auto eq(const int& other) const noexcept -> bool { return self().value == other; }
 };
 template<>
-struct Impl<cmp::PartialOrd<int>, comparisons::Reading>
-    : DefaultInImpl<cmp::PartialOrd<int>, comparisons::Reading> {
+struct Impl<cmp::PartialOrd<int>, comparisons::Reading> : ImplBase<comparisons::Reading> {
     constexpr auto partial_cmp(const int& other) const noexcept -> partial_ordering {
         return self().value <=> other;
     }

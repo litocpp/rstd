@@ -19,8 +19,7 @@ struct Counted {
 namespace rstd
 {
 template<>
-struct Impl<clone::Clone, derive_tests::clones::Counted>
-    : DefaultInImpl<clone::Clone, derive_tests::clones::Counted> {
+struct Impl<clone::Clone, derive_tests::clones::Counted> : ImplBase<derive_tests::clones::Counted> {
     auto clone() const -> derive_tests::clones::Counted { return { this->self().value + 1 }; }
 };
 } // namespace rstd

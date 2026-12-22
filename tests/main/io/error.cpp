@@ -41,7 +41,7 @@ struct Impl<fmt::Debug, OwnedCause> : ImplBase<OwnedCause> {
     }
 };
 template<>
-struct Impl<error::Error, OwnedCause> : DefaultInImpl<error::Error, OwnedCause> {};
+struct Impl<error::Error, OwnedCause> {};
 
 template<>
 struct Impl<fmt::Display, ContextCause> : ImplBase<ContextCause> {

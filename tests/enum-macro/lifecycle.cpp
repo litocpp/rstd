@@ -219,9 +219,9 @@ TEST(EnumMacroLifecycle, AssignsWithinAndAcrossVariantsAndHandlesSelfAssignment)
         EXPECT_EQ(other.as_External().value, 3);
         same = rstd::move(source);
         EXPECT_EQ(Tracked::move_assigns, 1);
-        auto* alias = &same;
-        same        = *alias;
-        same        = rstd::move(*alias);
+        auto& alias = same;
+        same        = alias;
+        same        = rstd::move(alias);
         EXPECT_TRUE(same.is_External());
     }
     EXPECT_EQ(Tracked::live, 0);
@@ -291,7 +291,7 @@ namespace rstd
 {
 template<>
 struct Impl<clone::Clone, enum_macro::lifecycle::CloneCounted>
-    : DefaultInImpl<clone::Clone, enum_macro::lifecycle::CloneCounted> {
+    : ImplBase<enum_macro::lifecycle::CloneCounted> {
     auto clone() const -> enum_macro::lifecycle::CloneCounted { return { this->self().value + 1 }; }
 };
 } // namespace rstd

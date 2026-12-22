@@ -550,7 +550,7 @@ struct SliceCloneCounts {
     int throw_on_clone {};
 };
 
-struct alignas(64) SliceCloneValue : rstd::DefaultInClass<SliceCloneValue, rstd::clone::Clone> {
+struct alignas(64) SliceCloneValue : rstd::clone::Clone::Members<SliceCloneValue> {
     SliceCloneCounts& counts;
     int               value;
     bool              cloned {};

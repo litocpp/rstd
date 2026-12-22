@@ -32,7 +32,7 @@ auto layout(usize bytes, usize align = usize(16)) -> Layout {
 } // namespace
 
 template<>
-struct rstd::Impl<Allocator, TestAllocator> : rstd::DefaultInImpl<Allocator, TestAllocator> {
+struct rstd::Impl<Allocator, TestAllocator> : rstd::ImplBase<TestAllocator> {
     auto allocate(Layout value) const -> Result<Allocation, AllocError> {
         if (this->self().fail) return Err(AllocError {});
         auto result = rstd::as<Allocator>(::alloc::GLOBAL).allocate(value);

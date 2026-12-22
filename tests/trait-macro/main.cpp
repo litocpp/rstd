@@ -12,10 +12,10 @@ struct Local {
     constexpr auto eq(const int& other) const noexcept -> bool { return n == other; }
 };
 
-struct Inherited : rstd::DefaultInClass<Inherited, Compare<int>> {
+struct Inherited : Compare<int>::Members<Inherited> {
     constexpr auto eq(const int& other) const noexcept -> bool { return other == 7; }
 };
-struct MissingRequired : rstd::DefaultInClass<MissingRequired, Compare<int>> {};
+struct MissingRequired : Compare<int>::Members<MissingRequired> {};
 
 static_assert(rstd::Impled<Inherited, Compare<int>>);
 static_assert(! rstd::Impled<MissingRequired, Compare<int>>);

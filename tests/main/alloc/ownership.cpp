@@ -55,12 +55,11 @@ struct Impl<alloc::AllocatorClone, OwnershipAllocator> {};
 template<>
 struct Impl<alloc::TransferableAllocator, OwnershipAllocator> {};
 template<>
-struct Impl<clone::Clone, OwnershipAllocator> : DefaultInImpl<clone::Clone, OwnershipAllocator> {
+struct Impl<clone::Clone, OwnershipAllocator> : ImplBase<OwnershipAllocator> {
     auto clone() const -> OwnershipAllocator { return this->self().clone(); }
 };
 template<>
-struct Impl<alloc::Allocator, OwnershipAllocator>
-    : DefaultInImpl<alloc::Allocator, OwnershipAllocator> {
+struct Impl<alloc::Allocator, OwnershipAllocator> : ImplBase<OwnershipAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         auto& state = *this->self().state;
         ++state.allocation_attempts;
@@ -508,7 +507,7 @@ struct alignas(512) AlignedAllocator {
 template<>
 struct rstd::Impl<rstd::alloc::ThreadSafeAllocator, AlignedAllocator> {};
 template<>
-struct rstd::Impl<Allocator, AlignedAllocator> : rstd::DefaultInImpl<Allocator, AlignedAllocator> {
+struct rstd::Impl<Allocator, AlignedAllocator> : rstd::ImplBase<AlignedAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         return this->self().owner.allocate(layout);
     }
@@ -750,8 +749,7 @@ struct ThrowCloneValue {
     }
 };
 template<>
-struct rstd::Impl<rstd::clone::Clone, ThrowCloneValue>
-    : rstd::DefaultInImpl<rstd::clone::Clone, ThrowCloneValue> {
+struct rstd::Impl<rstd::clone::Clone, ThrowCloneValue> : rstd::ImplBase<ThrowCloneValue> {
     auto clone() const -> ThrowCloneValue { return this->self().clone(); }
 };
 TEST(AllocationOwnership, ConstructionExceptionsReleaseBoxArcAndRcStorage) {
@@ -812,7 +810,7 @@ struct InPlaceAllocator {
     OwnershipAllocator owner;
 };
 template<>
-struct rstd::Impl<Allocator, InPlaceAllocator> : rstd::DefaultInImpl<Allocator, InPlaceAllocator> {
+struct rstd::Impl<Allocator, InPlaceAllocator> : rstd::ImplBase<InPlaceAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         return rstd::as<Allocator>(this->self().owner).allocate(layout);
     }
@@ -837,8 +835,7 @@ struct ZeroStorageAllocator {
     int* live;
 };
 template<>
-struct rstd::Impl<Allocator, ZeroStorageAllocator>
-    : rstd::DefaultInImpl<Allocator, ZeroStorageAllocator> {
+struct rstd::Impl<Allocator, ZeroStorageAllocator> : rstd::ImplBase<ZeroStorageAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         auto physical = layout;
         if (physical.size() == usize())
@@ -970,7 +967,7 @@ struct AllocationDropReader {
 namespace rstd
 {
 template<>
-struct Impl<io::Read, AllocationReader> : DefaultInImpl<io::Read, AllocationReader> {
+struct Impl<io::Read, AllocationReader> : ImplBase<AllocationReader> {
     auto read_buf(io::BorrowedCursor buffer) -> io::Result<empty> {
         auto& reader = this->self();
         auto  call   = reader.calls++;
@@ -1013,7 +1010,7 @@ struct Impl<io::Write, AllocationWriter> : ImplBase<AllocationWriter> {
     auto flush() -> io::Result<empty> { return Ok(empty {}); }
 };
 template<>
-struct Impl<io::Read, AllocationDropReader> : DefaultInImpl<io::Read, AllocationDropReader> {
+struct Impl<io::Read, AllocationDropReader> : ImplBase<AllocationDropReader> {
     auto read_buf(io::BorrowedCursor) -> io::Result<empty> { return Ok(empty {}); }
 };
 } // namespace rstd
@@ -1431,8 +1428,7 @@ struct AllocationReadAt {
     rstd::slice<u8> bytes;
 };
 template<>
-struct rstd::Impl<rstd::io::ReadAt, AllocationReadAt>
-    : rstd::DefaultInImpl<rstd::io::ReadAt, AllocationReadAt> {
+struct rstd::Impl<rstd::io::ReadAt, AllocationReadAt> : rstd::ImplBase<AllocationReadAt> {
     auto read_buf_at(rstd::io::BorrowedCursor target, u64 offset) const -> rstd::io::Result<empty> {
         const auto bytes = this->self().bytes;
         if (offset >= u64(bytes.len().to_primitive())) return Ok(empty {});

@@ -76,6 +76,6 @@ TEST(EnumMacroTemplate, PreservesNestedTypeCommasAndFunctionPointerTypeIds) {
     auto function = ComplexTypes::Function(+[](int value) {
         return value + 2;
     });
-    EXPECT_EQ(function.as_Function().field_0(5), 7);
+    [[unsafe]] { EXPECT_EQ(function.as_Function().field_0(5), 7); }
 }
 } // namespace enum_macro::templates

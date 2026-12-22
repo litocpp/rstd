@@ -368,7 +368,7 @@ struct InClass {
     constexpr auto clone() const -> InClass { return { a }; }
 };
 
-struct InClassDef : rstd::DefaultInClass<InClassDef, rstd::clone::Clone> {
+struct InClassDef : rstd::clone::Clone::Members<InClassDef> {
     int a;
     constexpr InClassDef()                                     = default;
     InClassDef(const InClassDef&)                              = delete;
@@ -384,7 +384,7 @@ struct InClassDef : rstd::DefaultInClass<InClassDef, rstd::clone::Clone> {
 };
 
 template<>
-struct rstd::Impl<rstd::clone::Clone, InClass> : rstd::DefaultInImpl<rstd::clone::Clone, InClass> {
+struct rstd::Impl<rstd::clone::Clone, InClass> : rstd::ImplBase<InClass> {
     constexpr auto clone() const -> InClass { return this->self().clone(); }
 };
 
@@ -509,13 +509,13 @@ TEST(Trait, InClass) {
     }
 }
 
-struct EqOnly : rstd::DefaultInClass<EqOnly, rstd::cmp::PartialEq<EqOnly>> {
+struct EqOnly : rstd::cmp::PartialEq<EqOnly>::Members<EqOnly> {
     int a;
     explicit EqOnly(int v): a(v) {}
     auto eq(const EqOnly& other) const noexcept -> bool { return a == other.a; }
 };
 
-struct RequiredIter : rstd::DefaultInClass<RequiredIter, rstd::iter::Iterator> {
+struct RequiredIter : rstd::iter::Iterator::Members<RequiredIter> {
     using Item = int;
 
     int left;
@@ -531,15 +531,14 @@ struct RequiredIter : rstd::DefaultInClass<RequiredIter, rstd::iter::Iterator> {
 static_assert(rstd::Impled<EqOnly, rstd::cmp::PartialEq<EqOnly>>);
 static_assert(rstd::Impled<RequiredIter, rstd::iter::Iterator>);
 
-struct OverrideEq : rstd::DefaultInClass<OverrideEq, rstd::cmp::PartialEq<OverrideEq>> {
+struct OverrideEq : rstd::cmp::PartialEq<OverrideEq>::Members<OverrideEq> {
     int a;
     explicit OverrideEq(int v): a(v) {}
     auto eq(const OverrideEq& other) const noexcept -> bool { return a == other.a; }
 };
 
 template<>
-struct rstd::Impl<rstd::cmp::PartialEq<OverrideEq>, OverrideEq>
-    : rstd::DefaultInImpl<rstd::cmp::PartialEq<OverrideEq>, OverrideEq> {
+struct rstd::Impl<rstd::cmp::PartialEq<OverrideEq>, OverrideEq> : rstd::ImplBase<OverrideEq> {
     auto eq(const OverrideEq&) const noexcept -> bool { return false; }
 };
 

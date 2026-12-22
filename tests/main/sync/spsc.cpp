@@ -17,7 +17,7 @@ struct TestAllocator {
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, TestAllocator> : DefaultInImpl<alloc::Allocator, TestAllocator> {
+struct Impl<alloc::Allocator, TestAllocator> : ImplBase<TestAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         auto* stats = this->self().stats;
         ++stats->allocations;

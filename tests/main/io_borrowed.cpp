@@ -20,7 +20,7 @@ struct BorrowedTestReader {
     bool        interrupt_first {};
 };
 template<>
-struct rstd::Impl<io::Read, BorrowedTestReader> : DefaultInImpl<io::Read, BorrowedTestReader> {
+struct rstd::Impl<io::Read, BorrowedTestReader> : ImplBase<BorrowedTestReader> {
     auto read_buf(io::BorrowedCursor cursor) -> io::Result<empty> {
         auto& self         = this->self();
         self.capacity_seen = cursor.capacity();
@@ -52,7 +52,7 @@ struct BorrowedTestAt {
     mutable usize calls {};
 };
 template<>
-struct rstd::Impl<io::ReadAt, BorrowedTestAt> : DefaultInImpl<io::ReadAt, BorrowedTestAt> {
+struct rstd::Impl<io::ReadAt, BorrowedTestAt> : ImplBase<BorrowedTestAt> {
     auto read_buf_at(io::BorrowedCursor cursor, u64 offset) const -> io::Result<empty> {
         constexpr auto input = "abcdefgh"_bytes;
         if (offset >= u64(8)) return Ok(empty {});
@@ -348,8 +348,7 @@ struct UninitializedIoReader {
     bool read = false;
 };
 template<>
-struct rstd::Impl<io::Read, UninitializedIoReader>
-    : DefaultInImpl<io::Read, UninitializedIoReader> {
+struct rstd::Impl<io::Read, UninitializedIoReader> : ImplBase<UninitializedIoReader> {
     auto read_buf(io::BorrowedCursor cursor) -> io::Result<empty> {
         if (this->self().read) return Ok(empty {});
         auto bytes = cursor.as_uninit();
@@ -394,21 +393,21 @@ struct rstd::Impl<io::Read, InitializedOnlyReader> : ImplBase<InitializedOnlyRea
     }
 };
 
-struct NoReadEntry : DefaultInClass<NoReadEntry, io::Read> {};
+struct NoReadEntry : io::Read::Members<NoReadEntry> {};
 struct EmptyReadImpl {};
 template<>
 struct rstd::Impl<io::Read, EmptyReadImpl> {};
 static_assert(! Impled<NoReadEntry, io::Read>);
 static_assert(! Impled<EmptyReadImpl, io::Read>);
 
-struct InClassReadOnly : DefaultInClass<InClassReadOnly, io::Read> {
+struct InClassReadOnly : io::Read::Members<InClassReadOnly> {
     auto read(mut_ref<u8[]> bytes) -> io::Result<usize> {
         if (bytes.is_empty()) return Ok(usize());
         bytes[usize()] = u8('r');
         return Ok(usize(1));
     }
 };
-struct InClassReadBufOnly : DefaultInClass<InClassReadBufOnly, io::Read> {
+struct InClassReadBufOnly : io::Read::Members<InClassReadBufOnly> {
     auto read_buf(io::BorrowedCursor cursor) -> io::Result<empty> {
         if (cursor.capacity() != usize()) cursor.append("b"_bytes);
         return Ok(empty {});
@@ -471,7 +470,7 @@ TEST(IoBorrowed, InClassDefaultsSupportEitherEntryPoint) {
     EXPECT_EQ(bytes[1], byte('!'));
 }
 
-struct DualEntryReader : DefaultInClass<DualEntryReader, io::Read> {
+struct DualEntryReader : io::Read::Members<DualEntryReader> {
     usize read_calls {}, read_buf_calls {};
     auto  read(mut_ref<u8[]> bytes) -> io::Result<usize> {
         ++read_calls;

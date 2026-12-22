@@ -16,7 +16,7 @@ struct RangeMetadata {
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, ::RangeMetadata> : DefaultInImpl<alloc::Allocator, ::RangeMetadata> {
+struct Impl<alloc::Allocator, ::RangeMetadata> : ImplBase<::RangeMetadata> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         ++this->self().state->calls;
         if (this->self().state->fail) return Err(alloc::AllocError {});

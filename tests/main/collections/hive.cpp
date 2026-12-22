@@ -45,7 +45,7 @@ struct alignas(128) PinnedValue {
 } // namespace
 
 template<>
-struct rstd::Impl<Allocator, HiveAllocator> : rstd::DefaultInImpl<Allocator, HiveAllocator> {
+struct rstd::Impl<Allocator, HiveAllocator> : rstd::ImplBase<HiveAllocator> {
     auto allocate(Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         auto& log = *this->self().log;
         if (log.remaining == 0) return Err(alloc::AllocError {});

@@ -11,7 +11,7 @@ struct Impl<fmt::Display, MissingDebug> : ImplBase<MissingDebug> {
 };
 
 template<>
-struct Impl<error::Error, MissingDebug> : DefaultInImpl<error::Error, MissingDebug> {};
+struct Impl<error::Error, MissingDebug> {};
 
 } // namespace rstd
 

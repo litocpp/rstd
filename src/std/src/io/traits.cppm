@@ -67,6 +67,9 @@ export struct Read {
         }
     };
 
+    template<class Self>
+    using Members = Api<Self, mtp::member_delegate>;
+
 private:
     RSTD_DETAIL_TRAIT_SLOT(read_buf)
     RSTD_DETAIL_TRAIT_SLOT(read)

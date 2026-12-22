@@ -34,7 +34,7 @@ struct MoveOnly {
     auto operator=(MoveOnly&&) -> MoveOnly&      = default;
 };
 
-struct HintedIterator : rstd::DefaultInClass<HintedIterator, iter::Iterator> {
+struct HintedIterator : iter::Iterator::Members<HintedIterator> {
     using Item = int;
 
     auto next() -> rstd::Option<int> {

@@ -14,8 +14,7 @@ struct OptionEqOnly {
 };
 
 template<>
-struct rstd::Impl<cmp::PartialEq<int>, OptionEqOnly>
-    : DefaultInImpl<cmp::PartialEq<int>, OptionEqOnly> {
+struct rstd::Impl<cmp::PartialEq<int>, OptionEqOnly> : ImplBase<OptionEqOnly> {
     constexpr auto eq(const int& other) const noexcept -> bool {
         return this->self().value == other;
     }
@@ -244,13 +243,13 @@ TEST(Option, Reference) {
     EXPECT_EQ(value, 140);
 }
 
-struct CloneType : DefaultInClass<CloneType, clone::Clone> {
+struct CloneType : clone::Clone::Members<CloneType> {
     int value;
     explicit CloneType(int v): value(v) {}
     auto clone() const -> CloneType { return CloneType { value }; }
 };
 
-struct InClassOnlyClone : DefaultInClass<InClassOnlyClone, clone::Clone> {
+struct InClassOnlyClone : clone::Clone::Members<InClassOnlyClone> {
     int value;
 
     explicit InClassOnlyClone(int v): value(v) {}

@@ -92,7 +92,7 @@ TEST(Copy, ExplicitMarkerEnablesSliceCopy) {
     EXPECT_EQ(destination[1].value, 7);
 }
 
-struct B : rstd::DefaultInClass<B, rstd::clone::Clone> {
+struct B : rstd::clone::Clone::Members<B> {
     int a;
 
     B(int v): a(v) {}

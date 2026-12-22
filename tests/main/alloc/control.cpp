@@ -54,7 +54,7 @@ namespace rstd
 template<>
 struct Impl<alloc::ThreadSafeAllocator, ControlSource> {};
 template<>
-struct Impl<Allocator, ControlSource> : DefaultInImpl<Allocator, ControlSource> {
+struct Impl<Allocator, ControlSource> : ImplBase<ControlSource> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         auto state = this->self().domain->data.lock().unwrap();
         ++state->counts.attempts;

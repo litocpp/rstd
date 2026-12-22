@@ -36,8 +36,7 @@ namespace rstd
 {
 
 template<>
-struct Impl<alloc::Allocator, ::ArenaTestUpstream>
-    : DefaultInImpl<alloc::Allocator, ::ArenaTestUpstream> {
+struct Impl<alloc::Allocator, ::ArenaTestUpstream> : ImplBase<::ArenaTestUpstream> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         auto& state = *this->self().state;
         if (++state.attempts == state.fail_at) return Err(alloc::AllocError {});
@@ -76,8 +75,7 @@ struct Impl<alloc::Allocator, ::ArenaTestUpstream>
 };
 
 template<>
-struct Impl<alloc::Allocator, ::ArenaFailingUpstream>
-    : DefaultInImpl<alloc::Allocator, ::ArenaFailingUpstream> {
+struct Impl<alloc::Allocator, ::ArenaFailingUpstream> : ImplBase<::ArenaFailingUpstream> {
     auto allocate(alloc::Layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return Err(alloc::AllocError {});
     }

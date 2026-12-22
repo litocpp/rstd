@@ -30,6 +30,9 @@ struct PartialEq {
         }
     };
 
+    template<class Self>
+    using Members = Api<Self, mtp::member_delegate>;
+
 private:
     RSTD_DETAIL_TRAIT_SLOT(ne)
 
@@ -97,6 +100,9 @@ struct PartialOrd {
                 return trait_call<4>(this, other);
         }
     };
+
+    template<class Self>
+    using Members = Api<Self, mtp::member_delegate>;
 
 private:
     RSTD_DETAIL_TRAIT_SLOT(lt)

@@ -36,8 +36,7 @@ template<>
 struct Impl<alloc::TransferableAllocator, ::FrameLayoutAllocator> {};
 
 template<>
-struct Impl<alloc::Allocator, ::FrameLayoutAllocator>
-    : DefaultInImpl<alloc::Allocator, ::FrameLayoutAllocator> {
+struct Impl<alloc::Allocator, ::FrameLayoutAllocator> : ImplBase<::FrameLayoutAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         if (self().record->reject_allocation) rstd::panic { "unexpected frame allocator call" };
         auto allocation = as<Allocator>(::alloc::GLOBAL).allocate(layout);

@@ -17,8 +17,7 @@ struct LinearMetadata {
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, ::LinearMetadata>
-    : DefaultInImpl<alloc::Allocator, ::LinearMetadata> {
+struct Impl<alloc::Allocator, ::LinearMetadata> : ImplBase<::LinearMetadata> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         auto& state = *this->self().state;
         ++state.calls;

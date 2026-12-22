@@ -100,7 +100,7 @@ struct Impl<fmt::Display, MissingDebug> : ImplBase<MissingDebug> {
 };
 
 template<>
-struct Impl<error::Error, MissingDebug> : DefaultInImpl<error::Error, MissingDebug> {};
+struct Impl<error::Error, MissingDebug> {};
 
 template<>
 struct Impl<fmt::Debug, MissingDisplay> : ImplBase<MissingDisplay> {
@@ -108,7 +108,7 @@ struct Impl<fmt::Debug, MissingDisplay> : ImplBase<MissingDisplay> {
 };
 
 template<>
-struct Impl<error::Error, MissingDisplay> : DefaultInImpl<error::Error, MissingDisplay> {};
+struct Impl<error::Error, MissingDisplay> {};
 
 template<>
 struct Impl<fmt::Display, NotAnError> : ImplBase<NotAnError> {
@@ -135,7 +135,7 @@ struct Impl<fmt::Debug, MoveOnlyError> : ImplBase<MoveOnlyError> {
 };
 
 template<>
-struct Impl<error::Error, MoveOnlyError> : DefaultInImpl<error::Error, MoveOnlyError> {};
+struct Impl<error::Error, MoveOnlyError> {};
 
 template<>
 struct Impl<any::Any, AnySpoof> : ImplBase<AnySpoof> {
@@ -155,7 +155,7 @@ struct Impl<fmt::Debug, EmptyError> : ImplBase<EmptyError> {
 };
 
 template<>
-struct Impl<error::Error, EmptyError> : DefaultInImpl<error::Error, EmptyError> {};
+struct Impl<error::Error, EmptyError> {};
 
 template<>
 struct Impl<fmt::Display, AlignedError> : ImplBase<AlignedError> {
@@ -172,7 +172,7 @@ struct Impl<fmt::Debug, AlignedError> : ImplBase<AlignedError> {
 };
 
 template<>
-struct Impl<error::Error, AlignedError> : DefaultInImpl<error::Error, AlignedError> {};
+struct Impl<error::Error, AlignedError> {};
 
 } // namespace rstd
 

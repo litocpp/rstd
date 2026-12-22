@@ -15,7 +15,7 @@ using namespace rstd::literals;
 namespace
 {
 
-struct ExternalDoubleEnded : DefaultInClass<ExternalDoubleEnded, iter::Iterator> {
+struct ExternalDoubleEnded : iter::Iterator::Members<ExternalDoubleEnded> {
     using Item = i32;
 
     i32 front;
@@ -82,7 +82,7 @@ struct MemberOnlyIntoIterable {
     auto into_iter() && { return iter::once(1_i32); }
 };
 
-struct NonFused : DefaultInClass<NonFused, iter::Iterator> {
+struct NonFused : iter::Iterator::Members<NonFused> {
     using Item = i32;
     int call {};
 
@@ -93,7 +93,7 @@ struct NonFused : DefaultInClass<NonFused, iter::Iterator> {
     }
 };
 
-struct NonFusedDoubleEnded : DefaultInClass<NonFusedDoubleEnded, iter::Iterator> {
+struct NonFusedDoubleEnded : iter::Iterator::Members<NonFusedDoubleEnded> {
     using Item                                = i32;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     int                   front_calls {};

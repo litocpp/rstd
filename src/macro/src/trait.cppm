@@ -475,18 +475,24 @@ struct Expansion {
         for (std::size_t i = 0; i < decl.methods.size(); ++i)
             if (auto result = emit_method(decl, i, params[i]); ! result)
                 return std::unexpected(result.error());
+        std::string member_base;
+        if (defaults && name != "Members" &&
+            std::ranges::find(decl.types, "Members", &Associated::name) == decl.types.end())
+            member_base =
+                "template<class Self> using Members = Api<Self, ::rstd::mtp::member_delegate>;";
         return std::format(
             "struct {0} {{ using Trait = {0}; {1}"
             "template<class Self, class rstd_trait_delegate = void> {2} struct Api {{ using Trait "
             "= {0};"
-            "{3} private: friend {0}; {4} }};"
+            "{3} private: friend {0}; {4} }};{6}"
             "template<class rstd_trait_impl> using Funcs = ::rstd::TraitFuncs<{5}>; }};",
             name,
             members,
             constraint,
             api,
             helpers,
-            slots);
+            slots,
+            member_base);
     }
 };
 

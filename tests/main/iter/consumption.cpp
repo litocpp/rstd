@@ -150,7 +150,7 @@ TEST(IterConsumption, AdaptersMatchPullStateAndCallbackOrder) {
     }
 }
 
-struct ConsumptionGaps : rstd::DefaultInClass<ConsumptionGaps, iter::Iterator> {
+struct ConsumptionGaps : iter::Iterator::Members<ConsumptionGaps> {
     using Item                                = i32;
     static constexpr bool PROVEN_DOUBLE_ENDED = true;
     int                   front               = 0;
@@ -215,7 +215,7 @@ TEST(IterConsumption, MutableByteCopyAndCloneDriversReturnValues) {
     });
 }
 
-struct ConsumptionClone : rstd::DefaultInClass<ConsumptionClone, rstd::clone::Clone> {
+struct ConsumptionClone : rstd::clone::Clone::Members<ConsumptionClone> {
     i32  value;
     int* clones;
     ConsumptionClone(i32 v, int* count): value(v), clones(count) {}
