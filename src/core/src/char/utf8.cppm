@@ -65,22 +65,11 @@ constexpr auto encode_utf8(char32_t c, byte* buf) noexcept -> usize {
     return encode_utf8_scalar(c, buf);
 }
 
-/// Decodes one UTF-8 code point from the start of a byte sequence.
-///
-/// \param ptr  Pointer to a live, readable range of at least `len` bytes.
-/// \param len  Number of available bytes.
-/// \return `{code_point, bytes_consumed}`.
-///         On invalid/incomplete sequence, returns `{REPLACEMENT, 1}` (skip one byte).
-[[unsafe]]
-constexpr auto decode_utf8(const byte* ptr, usize len) noexcept -> rstd::tuple<char32_t, usize> {
-    auto const available = len.to_primitive();
-    if (available == 0) return { REPLACEMENT, usize() };
-
-    auto read = [ptr](rstd::size_t index) constexpr {
-        [[unsafe]] { return u8::from_byte(ptr[index]).to_primitive(); }
-    };
-    auto const b0 = read(0);
-
+/// Decodes one scalar. next(u8&) supplies each continuation byte.
+/// A zero width indicates an invalid or incomplete sequence.
+template<class Next>
+constexpr auto try_decode_utf8(u8 first, Next next) noexcept -> tuple<char32_t, usize> {
+    auto const b0 = first.to_primitive();
     // 1-byte (ASCII)
     if (b0 <= 0x7F) {
         return { char32_t(b0), usize(1) };
@@ -100,27 +89,48 @@ constexpr auto decode_utf8(const byte* ptr, usize len) noexcept -> rstd::tuple<c
         cp      = b0 & 0x07;
     } else {
         // Invalid leading byte (continuation or 0xFE/0xFF).
-        return { REPLACEMENT, usize(1) };
+        return { REPLACEMENT, usize() };
     }
-
-    if (seq_len > available) return { REPLACEMENT, usize(1) };
 
     // Consume continuation bytes.
     for (rstd::size_t i = 1; i < seq_len; ++i) {
-        auto const b = read(i);
-        if ((b & 0xC0) != 0x80) return { REPLACEMENT, usize(1) };
+        u8 byte {};
+        if (! next(byte)) return { REPLACEMENT, usize() };
+        auto const b = byte.to_primitive();
+        if ((b & 0xC0) != 0x80) return { REPLACEMENT, usize() };
         cp = (cp << 6) | (b & 0x3F);
     }
 
     // Reject overlong encodings.
-    if (seq_len == 2 && cp < 0x80) return { REPLACEMENT, usize(1) };
-    if (seq_len == 3 && cp < 0x800) return { REPLACEMENT, usize(1) };
-    if (seq_len == 4 && cp < 0x10000) return { REPLACEMENT, usize(1) };
+    if (seq_len == 2 && cp < 0x80) return { REPLACEMENT, usize() };
+    if (seq_len == 3 && cp < 0x800) return { REPLACEMENT, usize() };
+    if (seq_len == 4 && cp < 0x10000) return { REPLACEMENT, usize() };
 
     // Reject surrogates and out-of-range.
-    if (! is_scalar(cp)) return { REPLACEMENT, usize(1) };
+    if (! is_scalar(cp)) return { REPLACEMENT, usize() };
 
     return { cp, usize(seq_len) };
+}
+
+/// Decodes one UTF-8 code point from the start of a byte sequence.
+///
+/// \param ptr  Pointer to a live, readable range of at least `len` bytes.
+/// \param len  Number of available bytes.
+/// \return `{code_point, bytes_consumed}`.
+///         On invalid/incomplete sequence, returns `{REPLACEMENT, 1}` (skip one byte).
+[[unsafe]]
+constexpr auto decode_utf8(const byte* ptr, usize len) noexcept -> rstd::tuple<char32_t, usize> {
+    if (len == usize()) return { REPLACEMENT, usize() };
+    auto read = [ptr](rstd::size_t index) constexpr {
+        [[unsafe]] { return u8::from_byte(ptr[index]); }
+    };
+    rstd::size_t pos = 1;
+    auto [cp, width] = try_decode_utf8(read(0), [&](u8& value) {
+        if (pos >= len.to_primitive()) return false;
+        value = read(pos++);
+        return true;
+    });
+    return { cp, width == usize() ? usize(1) : width };
 }
 
 /// Returns `true` if the byte is a UTF-8 continuation byte (10xxxxxx).

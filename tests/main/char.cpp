@@ -301,3 +301,39 @@ TEST(Char, Utf16ToUtf8Replacement) {
         EXPECT_EQ(out[i + usize(2)], u8(0xbd));
     }
 }
+
+TEST(Char, StrictScalarDecoding) {
+    using namespace rstd;
+    const array<u16, 2> invalid { u16(0xd800), u16(65) };
+    auto [replacement, consumed] = try_decode_utf16(invalid.as_slice());
+    EXPECT_TRUE(replacement == REPLACEMENT && consumed == usize());
+    const array<u16, 1> valid { u16(0xfffd) };
+    auto [scalar, width] = try_decode_utf16(valid.as_slice());
+    EXPECT_TRUE(scalar == REPLACEMENT && width == usize(1));
+    const array<u16, 2> pair { u16(0xd800), u16(0xdc00) };
+    auto [joined, units] = try_decode_utf16(pair.as_slice());
+    EXPECT_TRUE(joined == U'\U00010000' && units == usize(2));
+}
+
+TEST(Char, PercentTriplets) {
+    using namespace rstd;
+    for (unsigned n = 0; n < 256; ++n) {
+        auto triplet = ascii::percent_encode(u8(n));
+        EXPECT_TRUE(ascii::percent_decode(triplet.as_slice()).unwrap() == u8(n));
+    }
+    const array<u16, 3> nonascii { u16('%'), u16(0x141), u16('F') };
+    EXPECT_TRUE(ascii::percent_decode(nonascii.as_slice()).is_none());
+    auto read = [](ref<str> text) {
+        return ascii::percent_decode_utf8(text.as_bytes());
+    };
+    auto [cp, count] = read("%f0%9f%98%80%FF"_str).unwrap();
+    EXPECT_TRUE(cp == U'😀' && count == usize(12));
+    auto [replacement, width] = read("%EF%BF%BD"_str).unwrap();
+    EXPECT_TRUE(replacement == REPLACEMENT && width == usize(9));
+    EXPECT_TRUE(! read("%"_str));
+    EXPECT_TRUE(! read("%C0%80"_str));
+    EXPECT_TRUE(! read("%ED%A0%80"_str));
+    EXPECT_TRUE(! read("%F4%90%80%80"_str));
+    EXPECT_TRUE(! read("%e4%b8"_str));
+    EXPECT_TRUE(! read("%e4%41%80"_str));
+}

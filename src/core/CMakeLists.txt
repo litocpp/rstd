@@ -143,4 +143,5 @@ target_sources(
          src/char/utf8.cppm
          src/char/utf16.cppm
          src/unicode.cppm
-         src/ascii.cppm)
+         src/ascii.cppm
+         src/ascii/percent.cppm)
