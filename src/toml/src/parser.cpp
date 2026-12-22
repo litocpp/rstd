@@ -1,7 +1,7 @@
 module rstd.toml;
 import :parser;
 import rstd.alloc;
-import rstd.parse.core;
+import rstd.parse.cursor;
 
 using ::alloc::boxed::Box;
 using ::alloc::collections::BTreeMap;
@@ -110,10 +110,29 @@ public:
 private:
     void consume_horizontal() noexcept { rstd::parse::skip_while(cursor_, is_horizontal); }
 
+    auto consume_newline() noexcept -> bool {
+        if (peek() == u8('\n')) {
+            take();
+            return true;
+        }
+        return peek() == u8('\r') && rstd::parse::consume_literal(cursor_, "\r\n"_str);
+    }
+
+    auto consume_continuation() noexcept -> bool {
+        auto trial = rstd::parse::attempt(cursor_);
+        consume_horizontal();
+        if (! consume_newline()) return false;
+        trial.commit();
+        do {
+            consume_horizontal();
+        } while (consume_newline());
+        return true;
+    }
+
     auto consume_comment() noexcept -> Option<Error> {
         if (eof() || peek() != u8('#')) return None();
         while (! eof() && peek() != u8('\n')) {
-            if (peek() == u8('\r') && peek(usize(1)) == u8('\n')) return None();
+            if (rstd::parse::starts_with(cursor_, "\r\n"_str)) return None();
             if ((peek() < u8(0x20) && peek() != u8('\t')) || peek() == u8(0x7f)) {
                 return Some(error(TomlErrorCode::UnexpectedCharacter));
             }
@@ -123,37 +142,18 @@ private:
     }
 
     auto consume_trivia() noexcept -> Option<Error> {
-        for (;;) {
+        do {
             consume_horizontal();
             if (auto failure = consume_comment(); failure.is_some()) return failure;
-            if (eof()) return None();
-            if (peek() == u8('\n')) {
-                take();
-                continue;
-            }
-            if (peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-                take();
-                take();
-                continue;
-            }
-            return None();
-        }
+        } while (consume_newline());
+        return None();
     }
 
     [[nodiscard]]
     auto finish_line() -> Option<Error> {
         consume_horizontal();
         if (auto failure = consume_comment(); failure.is_some()) return failure;
-        if (eof()) return None();
-        if (peek() == u8('\n')) {
-            take();
-            return None();
-        }
-        if (peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-            take();
-            take();
-            return None();
-        }
+        if (eof() || consume_newline()) return None();
         return Some(error(TomlErrorCode::ExpectedLineEnd));
     }
 
@@ -175,19 +175,9 @@ private:
 
     [[nodiscard]]
     auto parse_basic_string(bool allow_multiline = true) -> Result<String, Error> {
-        const bool multiline =
-            allow_multiline && peek(usize(1)) == u8('"') && peek(usize(2)) == u8('"');
         take();
-        if (multiline) {
-            take();
-            take();
-            if (! eof() && peek() == u8('\n'))
-                take();
-            else if (! eof() && peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-                take();
-                take();
-            }
-        }
+        const bool multiline = allow_multiline && rstd::parse::consume_literal(cursor_, "\"\""_str);
+        if (multiline) (void)consume_newline();
 
         auto output = Bytes::make();
         while (! eof()) {
@@ -213,35 +203,7 @@ private:
             if (peek() == u8('\\')) {
                 take();
                 if (eof()) return Err(error(TomlErrorCode::UnexpectedEnd));
-                usize continuation {};
-                while (is_horizontal(peek(continuation))) ++continuation;
-                const auto continuation_line =
-                    peek(continuation) == u8('\n') ||
-                    (peek(continuation) == u8('\r') && peek(continuation + usize(1)) == u8('\n'));
-                if (multiline && continuation_line) {
-                    while (is_horizontal(peek())) take();
-                    if (peek() == u8('\r')) {
-                        take();
-                        if (eof() || peek() != u8('\n')) {
-                            return Err(error(TomlErrorCode::InvalidString));
-                        }
-                    }
-                    take();
-                    for (;;) {
-                        while (! eof() && is_horizontal(peek())) take();
-                        if (! eof() && peek() == u8('\n')) {
-                            take();
-                            continue;
-                        }
-                        if (! eof() && peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-                            take();
-                            take();
-                            continue;
-                        }
-                        break;
-                    }
-                    continue;
-                }
+                if (multiline && consume_continuation()) continue;
                 const auto escaped = take();
                 switch (escaped.to_primitive()) {
                 case 'b': output.push(u8('\b')); break;
@@ -278,13 +240,7 @@ private:
             if (! multiline && (peek() == u8('\n') || peek() == u8('\r'))) {
                 return Err(error(TomlErrorCode::InvalidString));
             }
-            if (multiline && peek() == u8('\n')) {
-                output.push(take());
-                continue;
-            }
-            if (multiline && peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-                take();
-                take();
+            if (multiline && consume_newline()) {
                 output.push(u8('\n'));
                 continue;
             }
@@ -298,19 +254,9 @@ private:
 
     [[nodiscard]]
     auto parse_literal_string(bool allow_multiline = true) -> Result<String, Error> {
-        const bool multiline =
-            allow_multiline && peek(usize(1)) == u8('\'') && peek(usize(2)) == u8('\'');
         take();
-        if (multiline) {
-            take();
-            take();
-            if (! eof() && peek() == u8('\n'))
-                take();
-            else if (! eof() && peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-                take();
-                take();
-            }
-        }
+        const bool multiline = allow_multiline && rstd::parse::consume_literal(cursor_, "''"_str);
+        if (multiline) (void)consume_newline();
 
         auto output = Bytes::make();
         while (! eof()) {
@@ -333,13 +279,7 @@ private:
             if (! multiline && (peek() == u8('\n') || peek() == u8('\r'))) {
                 return Err(error(TomlErrorCode::InvalidString));
             }
-            if (multiline && peek() == u8('\n')) {
-                output.push(take());
-                continue;
-            }
-            if (multiline && peek() == u8('\r') && peek(usize(1)) == u8('\n')) {
-                take();
-                take();
+            if (multiline && consume_newline()) {
                 output.push(u8('\n'));
                 continue;
             }

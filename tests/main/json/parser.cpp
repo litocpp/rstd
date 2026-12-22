@@ -197,6 +197,29 @@ TEST(JsonParser, ClassifiesTruncatedInputAsEof) {
     expect_eof_error(R"("\u00)"_str);
 }
 
+TEST(JsonReader, CommentMarkersMatchAsciiUnitsAndPreserveOffsets) {
+    const auto comments = rstd::json::ParseOptions { .allow_comments = true };
+    for (auto text : { "/*a**/0//x\n"_str, "/*/"_str, "/0"_str, "0/"_str }) {
+        Vec<u16> units;
+        for (auto byte : text.as_bytes()) units.push(rstd::as_cast<u16>(byte));
+        rstd::json::Reader bytes(text, comments);
+        rstd::json::Reader wide(units.as_slice(), comments);
+        auto               left  = bytes.skip_value();
+        auto               right = wide.skip_value();
+        ASSERT_EQ(left.is_ok(), right.is_ok());
+        EXPECT_EQ(bytes.position(), wide.position());
+        if (left.is_err()) {
+            auto a = left.unwrap_err();
+            auto b = right.unwrap_err();
+            EXPECT_EQ(a.code(), b.code());
+            EXPECT_EQ(a.offset(), b.offset());
+        } else {
+            EXPECT_EQ(bytes.finish().is_ok(), wide.finish().is_ok());
+            EXPECT_EQ(bytes.position(), wide.position());
+        }
+    }
+}
+
 TEST(JsonParser, EnforcesRecursionLimitAtContainerStart) {
     auto accepted = ::alloc::string::String::make();
     for (usize i {}; i < usize(127); ++i) accepted.push_ascii(u8('['));

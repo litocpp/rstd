@@ -1,7 +1,7 @@
 module rstd.json;
 import :parser;
 import :reader;
-import rstd.parse.core;
+import rstd.parse.cursor;
 
 using namespace rstd::prelude;
 using namespace rstd::json;

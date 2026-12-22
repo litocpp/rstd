@@ -13,10 +13,12 @@ target_sources(
          CXX_MODULES
          FILES
          src/lib.cppm
+         src/cursor/mod.cppm
+         src/cursor/source.cppm
+         src/cursor/predicate.cppm
+         src/cursor/consume.cppm
+         src/index.cppm
          src/core/mod.cppm
-         src/core/source.cppm
-         src/core/predicate.cppm
-         src/core/consume.cppm
          src/core/collection.cppm
          src/core/rule.cppm
          src/alloc/mod.cppm

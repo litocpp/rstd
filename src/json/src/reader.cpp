@@ -1,5 +1,6 @@
 module rstd.json;
 import :reader;
+import rstd.parse.cursor;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -33,12 +34,12 @@ auto Reader::eof() const noexcept -> bool {
     return utf16_ ? units_.is_eof() : cursor_.is_eof();
 }
 
-auto Reader::peek(usize ahead) const noexcept -> u16 {
+auto Reader::peek() const noexcept -> u16 {
     if (utf16_) {
-        auto value = units_.peek(ahead);
+        auto value = units_.peek();
         return value.is_none() ? u16() : value->get();
     }
-    auto value = cursor_.peek(ahead);
+    auto value = cursor_.peek();
     return value.is_none() ? u16() : rstd::as_cast<u16>(value->get());
 }
 
@@ -51,6 +52,10 @@ auto Reader::unit_at(usize offset) const noexcept -> u16 {
 }
 
 auto Reader::consume_whitespace() noexcept -> Option<Error> {
+    auto consume = [&](ref<str> marker) {
+        return utf16_ ? rstd::parse::consume_ascii_literal(units_, marker)
+                      : rstd::parse::consume_ascii_literal(cursor_, marker);
+    };
     while (! eof()) {
         switch (peek().to_primitive()) {
         case ' ':
@@ -59,26 +64,16 @@ auto Reader::consume_whitespace() noexcept -> Option<Error> {
         case '\t': take(); break;
         default:
             if (! options_.allow_comments || peek() != u16('/')) return None();
-            if (peek(usize(1)) == u16('/')) {
-                take();
-                take();
+            if (consume("//"_str)) {
                 while (! eof() && peek() != u16('\n')) take();
                 break;
             }
-            if (peek(usize(1)) == u16('*')) {
-                take();
-                take();
-                bool closed = false;
-                while (! eof()) {
-                    if (peek() == u16('*') && peek(usize(1)) == u16('/')) {
-                        take();
-                        take();
-                        closed = true;
-                        break;
-                    }
+            if (consume("/*"_str)) {
+                while (true) {
+                    if (eof()) return Some(error(ErrorCode::EofWhileParsingComment));
+                    if (peek() == u16('*') && consume("*/"_str)) break;
                     take();
                 }
-                if (! closed) return Some(error(ErrorCode::EofWhileParsingComment));
                 break;
             }
             return None();

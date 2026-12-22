@@ -189,6 +189,17 @@ TEST(TomlParser, TracksOneBasedLineColumnAndByteOffset) {
     EXPECT_EQ(error.offset(), usize(13));
 }
 
+TEST(TomlParser, MultilineCrLfAndFailedContinuationKeepOffsets) {
+    auto result =
+        parse("x = \"\"\"\r\na\\ \t\r\n \r\n b\r\n\"\"\" # ok\r\ny = '''\r\nc\r\n'''"_str);
+    ASSERT_TRUE(result.is_ok());
+    EXPECT_EQ(*member(*result, "x"_str).as_str(), "ab\n"_str);
+    EXPECT_EQ(*member(*result, "y"_str).as_str(), "c\n"_str);
+    auto bad = parse("x = \"\"\"a\\  b\"\"\""_str);
+    ASSERT_TRUE(bad.is_err());
+    EXPECT_EQ(bad.unwrap_err().offset(), usize(10));
+}
+
 TEST(TomlParser, SliceAndFromStrTraitReuseDecoder) {
     auto from_slice = rstd::toml::from_slice("x = 1\n"_bytes);
     auto from_trait = rstd::from_str<Value>("x = 1\n"_str);

@@ -6,6 +6,16 @@ using namespace rstd::prelude;
 export namespace rstd::parse
 {
 
+class RuleId {
+    ref<str> name_;
+
+public:
+    constexpr explicit RuleId(ref<str> name) noexcept: name_(name) {}
+
+    constexpr auto name() const noexcept [[clang::lifetimebound]] -> ref<str> { return name_; }
+    constexpr auto operator==(const RuleId&) const noexcept -> bool = default;
+};
+
 enum class ErrorKind : rstd::uint8_t
 {
     Expected,
@@ -51,6 +61,7 @@ class Driver {
     Cursor<T> cursor_;
     Adapter&  adapter_;
     Observer& observer_;
+    usize     mismatch_ {};
 
 public:
     using error_type = typename Adapter::error_type;
@@ -71,6 +82,7 @@ public:
     template<typename Rule>
     constexpr auto apply(Rule& rule) -> Match<typename Rule::value_type, error_type> {
         auto start = cursor_.checkpoint();
+        mismatch_  = cursor_.position();
         observer_.start(rule.id(), cursor_.position());
         auto result = rule.match(*this);
         if (result.is_err()) {
@@ -79,16 +91,27 @@ public:
             return result;
         }
         if (result->is_none()) {
+            note_mismatch(cursor_.position());
             cursor_.rewind(start);
             observer_.mismatch(rule.id(), cursor_.position());
             return result;
         }
+        mismatch_ = usize();
         observer_.success(rule.id(), cursor_.span_from(start));
         return result;
     }
 
+    /// Report a local failure offset when the rule already rewound its own cursor.
+    constexpr void note_mismatch(usize offset) noexcept {
+        if (offset > mismatch_) mismatch_ = offset;
+    }
+
+    constexpr auto mismatch_position() const noexcept -> usize {
+        return mismatch_ > cursor_.position() ? mismatch_ : cursor_.position();
+    }
+
     constexpr auto expected(RuleId rule) const -> error_type {
-        auto offset = cursor_.furthest_position();
+        auto offset = mismatch_position();
         return adapter_.expected(rule, Span { .begin = offset, .end = offset });
     }
 
@@ -144,11 +167,16 @@ public:
     template<typename Adapter, typename Observer>
     constexpr auto match(Driver<u8, Adapter, Observer>& driver)
         -> Match<Span, typename Adapter::error_type> {
-        return Ok(consume_literal(driver.cursor(), text_));
+        auto matched = try_consume_literal(driver.cursor(), text_.as_bytes());
+        if (matched.is_err()) {
+            driver.note_mismatch(matched.unwrap_err());
+            return Ok<Option<Span>>(None());
+        }
+        return Ok(Some(matched.unwrap_unchecked()));
     }
 };
 
-inline auto text(RuleId id, ref<str> value) -> TextRule {
+constexpr auto text(RuleId id, ref<str> value) -> TextRule {
     return TextRule(id, value);
 }
 
@@ -171,7 +199,7 @@ public:
     }
 };
 
-inline auto end(RuleId id) -> EndRule {
+constexpr auto end(RuleId id) -> EndRule {
     return EndRule(id);
 }
 
@@ -276,7 +304,10 @@ public:
         -> Match<value_type, typename Adapter::error_type> {
         auto left = driver.apply(left_);
         if (left.is_err() || left->is_some()) return left;
-        return driver.apply(right_);
+        auto offset = driver.mismatch_position();
+        auto right  = driver.apply(right_);
+        if (right.is_ok() && right->is_none()) driver.note_mismatch(offset);
+        return right;
     }
 };
 

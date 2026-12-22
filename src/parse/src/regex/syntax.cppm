@@ -1,5 +1,5 @@
 export module rstd.parse.regex:syntax;
-export import rstd.parse.core;
+export import rstd.parse.cursor;
 
 using namespace rstd::prelude;
 

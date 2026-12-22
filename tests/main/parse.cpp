@@ -7,6 +7,117 @@ using namespace rstd::literals;
 using namespace rstd::parse;
 using namespace rstd::prelude;
 
+template<typename T, typename Range>
+concept CanView = requires(const Cursor<T>& cursor, Range span) { cursor.view(span); };
+
+static_assert(CanView<u8, ByteSpan>);
+static_assert(! CanView<u8, Utf16Span>);
+static_assert(! CanView<int, ByteSpan>);
+static_assert(CanView<int, UnitSpan<int>>);
+
+TEST(Parse, LineIndexUsesPhysicalOffsetsAndCanBeReused) {
+    LineIndex<u8, u32> lines;
+    EXPECT_EQ(lines.line_count(), usize(1));
+    EXPECT_EQ(lines.position(usize()), SourcePosition {});
+    EXPECT_TRUE(lines.content_span({}, usize()).is_empty());
+    auto input = "中\r\n\ra\n"_str.as_bytes();
+    lines.update(input);
+    ASSERT_EQ(lines.line_count(), usize(4));
+    EXPECT_EQ(lines.line_start(usize(1)), usize(5));
+    EXPECT_EQ(lines.line_start(usize(3)), input.len());
+    EXPECT_EQ(lines.content_span(input, usize()), (ByteSpan { usize(), usize(3) }));
+    EXPECT_TRUE(lines.content_span(input, usize(1)).is_empty());
+    EXPECT_EQ(lines.content_span(input, usize(2)), (ByteSpan { usize(6), usize(7) }));
+    EXPECT_TRUE(lines.content_span(input, usize(3)).is_empty());
+    EXPECT_EQ(lines.position(usize(4)), (SourcePosition { usize(1), usize(5) }));
+    EXPECT_EQ(lines.position(input.len()), (SourcePosition { usize(4), usize(1) }));
+    EXPECT_EQ(lines.used_bytes(), usize(3 * sizeof(u32)));
+    auto             capacity = lines.retained_bytes();
+    PositionedCursor cursor { Input<u8>(input) };
+    EXPECT_EQ(cursor.text(lines.content_span(input, usize())).unwrap(), "中"_str);
+    for (usize offset {}; offset <= input.len(); ++offset) {
+        EXPECT_EQ(lines.prefix_position(input, offset), cursor.source_position());
+        (void)cursor.take();
+    }
+    lines.update("abc"_str.as_bytes());
+    EXPECT_EQ(lines.line_count(), usize(1));
+    EXPECT_EQ(lines.used_bytes(), usize());
+    EXPECT_EQ(lines.retained_bytes(), capacity);
+    EXPECT_DEATH((void)lines.line_at(usize(4)), "offset is out of bounds");
+    EXPECT_DEATH((void)lines.line_start(usize(1)), "line number is out of bounds");
+    EXPECT_DEATH((void)lines.content_span(input, usize()), "source length mismatch");
+}
+
+TEST(Parse, LfOnlyIndexAgreesWithUntrackedCursor) {
+    auto                                 text = "\r\nx\ry\n"_str;
+    TextCursor                           cursor(text_input(text));
+    LineIndex<u8, usize, LineBreaks::Lf> lines(text.as_bytes());
+    EXPECT_EQ(lines.content_span(text.as_bytes(), usize()), (ByteSpan { usize(), usize(1) }));
+    for (usize i {}; i <= text.len(); ++i) {
+        EXPECT_EQ(lines.position(i), cursor.source_position(i));
+        EXPECT_EQ(lines.prefix_position(text.as_bytes(), i), cursor.source_position(i));
+    }
+}
+
+TEST(Parse, LineIndexPreservesUtf16UnitsAndExtraTerminators) {
+    auto           units = array<u16, 8> { u16(0xd801), u16(0x2028), u16(0xdc00), u16(0x2029),
+                                           u16('\r'),   u16('\n'),   u16(0xd800), u16(0xdc00) };
+    LineIndex<u16> lines;
+    lines.update(units.as_slice(), [](u16 unit) {
+        return unit == u16(0x2028) || unit == u16(0x2029);
+    });
+    ASSERT_EQ(lines.line_count(), usize(4));
+    EXPECT_EQ(lines.content_span(units.as_slice(), usize(1)), (Utf16Span { usize(2), usize(3) }));
+    EXPECT_TRUE(lines.content_span(units.as_slice(), usize(2)).is_empty());
+    EXPECT_EQ(lines.prefix_position(units.as_slice(), usize(5)),
+              (SourcePosition { usize(4), usize(1) }));
+    EXPECT_EQ(lines.position(units.len()), (SourcePosition { usize(4), usize(3) }));
+    Cursor<u16> cursor { Input<u16>(units.as_slice()) };
+    auto        begin = cursor.checkpoint();
+    ASSERT_TRUE(cursor.advance(usize(1)));
+    auto span = cursor.unit_span_from(begin);
+    EXPECT_EQ(span.untyped(), cursor.span_from(begin));
+    EXPECT_EQ(cursor.view(span)[usize()], u16(0xd801));
+}
+
+TEST(Parse, CommitUsesFailedBranchDespiteEarlierReads) {
+    auto         id   = RuleId("part"_str);
+    auto         rule = choice(id, text(id, "abcdefx"_str), commit(id, text(id, "ax"_str)));
+    BasicAdapter adapter;
+    NoopObserver observer;
+    Driver       driver(text_input("abcdefg"_str), adapter, observer);
+    auto         result = driver.apply(rule);
+    ASSERT_TRUE(result.is_err());
+    EXPECT_EQ(result.unwrap_err().span.begin, usize(2));
+    EXPECT_EQ(driver.cursor().position(), usize());
+    EXPECT_EQ(driver.cursor().furthest_position(), usize(7));
+
+    auto probe    = lookahead(id, text(id, "abcdefg"_str));
+    auto sequence = commit(id, seq(id, rstd::move(probe), text(id, "z"_str)));
+    auto next     = driver.apply(sequence);
+    ASSERT_TRUE(next.is_err());
+    EXPECT_EQ(next.unwrap_err().span.begin, usize(1));
+
+    auto negative = commit(id, not_at(id, text(id, "abcdefg"_str)));
+    auto blocked  = driver.apply(negative);
+    ASSERT_TRUE(blocked.is_err());
+    EXPECT_EQ(blocked.unwrap_err().span.begin, usize());
+    EXPECT_EQ(driver.cursor().furthest_position(), usize(7));
+}
+
+TEST(Parse, CommitMergesOnlyAlternativesThatAllFailed) {
+    auto id     = RuleId("part"_str);
+    auto both   = commit(id, choice(id, text(id, "abcd"_str), text(id, "x"_str)));
+    auto result = parse(text_input("abc"_str), both);
+    ASSERT_TRUE(result.is_err());
+    EXPECT_EQ(result.unwrap_err().span.begin, usize(3));
+    auto prefix   = choice(id, text(id, "abcd"_str), text(id, "a"_str));
+    auto sequence = commit(id, seq(id, rstd::move(prefix), text(id, "x"_str)));
+    auto later    = parse(text_input("abc"_str), sequence);
+    ASSERT_TRUE(later.is_err());
+    EXPECT_EQ(later.unwrap_err().span.begin, usize(2));
+}
+
 TEST(Parse, CompleteInputLiteralDoesNotDistinguishTruncationFromMismatch) {
     auto rule   = text(RuleId("terminator"_str), "\r\n"_str);
     auto inputs = array<ref<str>, 3> { ""_str, "\r"_str, "\rx"_str };
@@ -506,4 +617,73 @@ TEST(Parse, FixedAndVecCollectionsPreserveTheSameGrammarResult) {
     for (rstd::usize index {}; index < fixed.len(); ++index) {
         EXPECT_EQ(fixed[index], dynamic[index]);
     }
+}
+
+static_assert([] {
+    TextCursor cursor(text_input("abc"_str));
+    {
+        auto trial = attempt(cursor);
+        if (! consume_literal(cursor, "a"_str)) return false;
+        if (! starts_with(cursor, "c"_str, usize(1))) return false;
+    }
+    return cursor.position() == usize() && cursor.furthest_position() == usize(1);
+}());
+
+TEST(Parse, PrefixLookaheadLeavesPositionAndFurthestUnchanged) {
+    PositionedCursor cursor(text_input("a\r\n中"_str));
+    EXPECT_TRUE(starts_with(cursor, "\r\n"_str, usize(1)));
+    EXPECT_TRUE(starts_with(cursor, "中"_str, usize(3)));
+    EXPECT_FALSE(starts_with(cursor, "中x"_str, usize(3)));
+    EXPECT_TRUE(starts_with(cursor, ""_str, cursor.len()));
+    EXPECT_FALSE(starts_with(cursor, ""_str, usize::MAX));
+    EXPECT_EQ(cursor.position(), usize());
+    EXPECT_EQ(cursor.furthest_position(), usize());
+    EXPECT_EQ(cursor.source_position(), SourcePosition {});
+}
+
+TEST(Parse, LiteralConsumptionKeepsUtf16CodeUnitsAndAsciiDistinct) {
+    auto        input = array<u16, 4> { u16('a'), u16('b'), u16(0xd800), u16('!') };
+    Cursor<u16> cursor(Input<u16>(input.as_slice()));
+    EXPECT_FALSE(consume_ascii_literal(cursor, "ax"_str));
+    EXPECT_EQ(cursor.position(), usize());
+    EXPECT_EQ(cursor.furthest_position(), usize(2));
+    EXPECT_TRUE(consume_ascii_literal(cursor, "ab"_str));
+    auto suffix = input.as_slice().subslice(usize(2), usize(2));
+    EXPECT_TRUE(starts_with(cursor, suffix));
+    EXPECT_FALSE(consume_literal(cursor, input.as_slice()));
+    EXPECT_EQ(cursor.position(), usize(2));
+    EXPECT_EQ(consume_literal(cursor, suffix).unwrap(), (Span { usize(2), usize(4) }));
+    EXPECT_TRUE(consume_literal(cursor, suffix).is_none());
+    EXPECT_TRUE(cursor.is_eof());
+
+    TextCursor bytes(text_input("中"_str));
+    EXPECT_FALSE(consume_ascii_literal(bytes, "中"_str));
+    EXPECT_TRUE(consume_literal(bytes, "中"_str));
+}
+
+TEST(Parse, NestedAttemptsRestoreOnlyCursorState) {
+    PositionedCursor cursor(text_input("\r\nab"_str));
+    (void)cursor.take();
+    int visits = 0;
+    {
+        auto outer = attempt(cursor);
+        (void)cursor.take();
+        {
+            auto inner = attempt(cursor);
+            ++visits;
+            ASSERT_TRUE(consume_literal(cursor, "ab"_str));
+            inner.commit();
+        }
+        EXPECT_TRUE(cursor.is_eof());
+    }
+    EXPECT_EQ(visits, 1);
+    EXPECT_EQ(cursor.position(), usize(1));
+    EXPECT_EQ(cursor.furthest_position(), cursor.len());
+    {
+        auto trial = attempt(cursor);
+        (void)cursor.take();
+        trial.commit();
+    }
+    EXPECT_EQ(cursor.position(), usize(2));
+    EXPECT_EQ(cursor.source_position(), (SourcePosition { usize(2), usize(1) }));
 }

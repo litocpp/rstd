@@ -1,4 +1,4 @@
-export module rstd.parse.core:source;
+export module rstd.parse.cursor:source;
 export import rstd.core;
 
 using namespace rstd::prelude;
@@ -6,30 +6,35 @@ using namespace rstd::prelude;
 export namespace rstd::parse
 {
 
-struct Span {
+/// A half-open range measured in input elements, without any encoding conversion.
+template<typename Unit>
+struct UnitSpan {
     usize begin {};
     usize end {};
 
     constexpr auto is_empty() const noexcept -> bool { return begin == end; }
     constexpr auto len() const noexcept -> usize { return end - begin; }
-    constexpr auto operator==(const Span&) const noexcept -> bool = default;
+    constexpr auto operator==(const UnitSpan&) const noexcept -> bool = default;
+
+    constexpr auto untyped() const noexcept -> UnitSpan<void> { return { begin, end }; }
+
+    template<typename T>
+    constexpr auto in_units() const noexcept -> UnitSpan<T>
+        requires mtp::same_as<Unit, void>
+    {
+        return { begin, end };
+    }
 };
+
+using Span      = UnitSpan<void>;
+using ByteSpan  = UnitSpan<u8>;
+using Utf16Span = UnitSpan<u16>;
 
 struct SourcePosition {
     usize line { 1 };
     usize column { 1 };
 
     constexpr auto operator==(const SourcePosition&) const noexcept -> bool = default;
-};
-
-class RuleId {
-    ref<str> name_;
-
-public:
-    constexpr explicit RuleId(ref<str> name) noexcept: name_(name) {}
-
-    constexpr auto name() const noexcept [[clang::lifetimebound]] -> ref<str> { return name_; }
-    constexpr auto operator==(const RuleId&) const noexcept -> bool = default;
 };
 
 template<typename T>
@@ -61,9 +66,10 @@ public:
         return result;
     }
 
-    constexpr auto text(Span span) const noexcept [[clang::lifetimebound]]
+    template<typename Unit = void>
+    constexpr auto text(UnitSpan<Unit> span) const noexcept [[clang::lifetimebound]]
     -> Result<ref<str>, str_::Utf8Error>
-        requires mtp::same_as<T, u8>
+        requires(mtp::same_as<T, u8> && (mtp::same_as<Unit, void> || mtp::same_as<Unit, u8>))
     {
         if (span.begin > span.end || span.end > len()) rstd::panic("invalid parse span");
         auto bytes = values_.subslice(span.begin, span.len());
@@ -185,7 +191,13 @@ public:
         return Span { .begin = checkpoint.position_, .end = position_ };
     }
 
-    constexpr auto view(Span span) const noexcept [[clang::lifetimebound]] -> slice<T> {
+    constexpr auto unit_span_from(checkpoint_type checkpoint) const noexcept -> UnitSpan<T> {
+        return span_from(checkpoint).template in_units<T>();
+    }
+
+    template<typename Unit = void>
+        requires(mtp::same_as<Unit, void> || mtp::same_as<T, Unit>)
+    constexpr auto view(UnitSpan<Unit> span) const noexcept [[clang::lifetimebound]] -> slice<T> {
         if (span.begin > span.end || span.end > len()) rstd::panic("invalid parse span");
         return input_.values().subslice(span.begin, span.len());
     }
@@ -259,9 +271,10 @@ public:
             return source_position(position_);
     }
 
-    constexpr auto text(Span span) const noexcept [[clang::lifetimebound]]
+    template<typename Unit = void>
+    constexpr auto text(UnitSpan<Unit> span) const noexcept [[clang::lifetimebound]]
     -> Result<ref<str>, str_::Utf8Error>
-        requires mtp::same_as<T, u8>
+        requires(mtp::same_as<T, u8> && (mtp::same_as<Unit, void> || mtp::same_as<Unit, u8>))
     {
         return input_.text(span);
     }

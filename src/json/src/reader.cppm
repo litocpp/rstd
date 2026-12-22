@@ -2,7 +2,7 @@ export module rstd.json:reader;
 export import :number;
 export import :error;
 export import :parser;
-import rstd.parse.core;
+import rstd.parse.cursor;
 
 using namespace rstd::prelude;
 using ::alloc::string::String;
@@ -75,7 +75,7 @@ class Reader {
     };
 
     auto eof() const noexcept -> bool;
-    auto peek(usize ahead = usize()) const noexcept -> u16;
+    auto peek() const noexcept -> u16;
     auto take() noexcept -> u16;
     auto unit_at(usize offset) const noexcept -> u16;
     auto consume_whitespace() noexcept -> Option<Error>;

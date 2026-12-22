@@ -1,5 +1,5 @@
 export module rstd.parse.core:collection;
-export import :consume;
+export import rstd.parse.cursor;
 
 using namespace rstd::prelude;
 

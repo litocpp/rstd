@@ -3,7 +3,7 @@ module;
 export module rstd:time.parse;
 export import :time.calendar;
 export import rstd.alloc;
-import rstd.parse.core;
+import rstd.parse.cursor;
 using ::alloc::string::String;
 using namespace rstd::prelude;
 using namespace rstd::literals;

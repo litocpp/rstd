@@ -1,4 +1,4 @@
-export module rstd.parse.core:predicate;
+export module rstd.parse.cursor:predicate;
 export import :source;
 
 using namespace rstd::prelude;
