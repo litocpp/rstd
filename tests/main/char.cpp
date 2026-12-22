@@ -264,3 +264,40 @@ TEST(Char, LetterCategory) {
     EXPECT_TRUE(rstd::char_::is_alphabetic(U'Ⅷ'));
     EXPECT_TRUE(rstd::char_::is_numeric(U'Ⅷ'));
 }
+
+TEST(Char, Utf16ToUtf8Boundaries) {
+    using namespace rstd;
+    const array<u16, 6>    text { u16('A'),    u16(0x00e9), u16(0x4e2d),
+                                  u16(0xd83d), u16(0xde00), u16('!') };
+    const array<u8, 11>    expected { u8(65),   u8(0xc3), u8(0xa9), u8(0xe4), u8(0xb8), u8(0xad),
+                                      u8(0xf0), u8(0x9f), u8(0x98), u8(0x80), u8(33) };
+    const array<usize, 12> consumed { 0_usize, 1_usize, 1_usize, 2_usize, 2_usize, 2_usize,
+                                      3_usize, 3_usize, 3_usize, 3_usize, 5_usize, 6_usize };
+    const array<usize, 12> produced { 0_usize, 1_usize, 1_usize, 3_usize, 3_usize,  3_usize,
+                                      6_usize, 6_usize, 6_usize, 6_usize, 10_usize, 11_usize };
+    for (usize size {}; size <= usize(11); ++size) {
+        array<u8, 12> out {};
+        const auto    result =
+            utf16_to_utf8_lossy(text.as_slice(), out.as_mut_slice().subslice(usize(), size));
+        const auto written = produced[size];
+        EXPECT_EQ(result.read, consumed[size]);
+        EXPECT_EQ(result.written, written);
+        for (usize j {}; j < written; ++j) EXPECT_EQ(out[j], expected[j]);
+        EXPECT_EQ(out[written], u8(0));
+    }
+}
+
+TEST(Char, Utf16ToUtf8Replacement) {
+    using namespace rstd;
+    const array<u16, 4> text { u16(0xdc00), u16(0xd800), u16(0), u16(0xdbff) };
+    array<u8, 10>       out {};
+    auto                result = utf16_to_utf8_lossy(text.as_slice(), out.as_mut_slice());
+    EXPECT_EQ(result.read, usize(4));
+    EXPECT_EQ(result.written, usize(10));
+    EXPECT_EQ(out[usize(6)], u8(0));
+    for (auto i : array<usize, 3> { usize(), usize(3), usize(7) }) {
+        EXPECT_EQ(out[i], u8(0xef));
+        EXPECT_EQ(out[i + usize(1)], u8(0xbf));
+        EXPECT_EQ(out[i + usize(2)], u8(0xbd));
+    }
+}
