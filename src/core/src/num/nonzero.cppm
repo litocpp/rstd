@@ -37,10 +37,8 @@ struct NonZero {
 } // namespace rstd::num::nonzero
 
 template<typename T, typename NonePayload, typename SomePayload>
-struct option_storage<rstd::num::nonzero::NonZero<T>, NonePayload, SomePayload>
-    : zero_niche_option_storage<NonePayload, SomePayload> {
-    using base = zero_niche_option_storage<NonePayload, SomePayload>;
-    using base::base;
+struct option_storage<rstd::num::nonzero::NonZero<T>, NonePayload, SomePayload> {
+    using type = zero_niche_option_storage<NonePayload, SomePayload>;
 
     static_assert(sizeof(SomePayload) == sizeof(rstd::num::nonzero::NonZero<T>));
 };

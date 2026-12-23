@@ -11,6 +11,10 @@ TEST(OsStr, FromStr) {
     rstd::ref<OsStr> s("hello"_str);
     EXPECT_EQ(s.len(), rstd::usize(5));
     EXPECT_FALSE(s.is_empty());
+    EXPECT_TRUE(s.first().unwrap().get() == rstd::byte { 'h' });
+    EXPECT_TRUE(s.last().unwrap().get() == rstd::byte { 'o' });
+    EXPECT_TRUE(s.get(s.len()).is_none());
+    EXPECT_EQ(s.get(1_usize, 3_usize).unwrap().len(), 3_usize);
 }
 
 TEST(OsStr, ToStrValid) {

@@ -41,15 +41,15 @@ struct Impl<ptr_::Pointee, ffi::OsStr> {
 
 /// A borrowed reference to a platform-native string.
 template<>
-struct [[safety::borrowed]] ref<ffi::OsStr> : ref_base<ref<ffi::OsStr>, byte[], false> {
+struct [[safety::borrowed]] ref<ffi::OsStr> {
     USE_TRAIT(ref)
 
 private:
-    friend ref_base<ref<ffi::OsStr>, byte[], false>;
     byte const* p { nullptr };
     usize       length {};
 
-public:
+#include "../encoded_view.inc"
+
     constexpr ref() noexcept = default;
     constexpr ref(ffi::os_string_platform::Slice value [[clang::lifetimebound]]) noexcept
         : p(value.as_encoded_bytes().as_raw_ptr()), length(value.as_encoded_bytes().len()) {}

@@ -306,3 +306,57 @@ TEST(Result, MoveAssignmentChangesVariantAndDropsOldPayload) {
     }
     EXPECT_EQ(drops, 2);
 }
+
+namespace
+{
+template<typename T>
+concept CanFlatten = requires(T v) { v.flatten(); };
+template<typename T>
+concept CanCopyPayload = requires(T v) { v.copied(); };
+template<typename T>
+concept CanClonePayload = requires(T v) { v.cloned(); };
+template<typename T>
+concept CanTranspose = requires(T v) { v.transpose(); };
+
+static_assert(CanFlatten<Option<Option<int>>> && ! CanFlatten<Option<int>>);
+static_assert(CanFlatten<Result<Result<int, int>, int>>);
+static_assert(! CanFlatten<Result<Result<int, long>, int>> && ! CanFlatten<Result<int, int>>);
+static_assert(CanCopyPayload<Result<const int&, int>> && CanCopyPayload<Result<int&, int>>);
+static_assert(! CanCopyPayload<Result<int, int>> && ! CanCopyPayload<Result<DropCounter&, int>>);
+static_assert(CanClonePayload<Result<const InClassOnlyClone&, int>>);
+static_assert(! CanClonePayload<Result<InClassOnlyClone, int>>);
+static_assert(CanTranspose<Option<Result<int, int>>> && ! CanTranspose<Option<int>>);
+static_assert(mtp::triv_copyable<Result<u32, u32>> && mtp::triv_move<Result<int&, int&>>);
+static_assert(mtp::triv_assign_move<Result<int, int>> && ! mtp::assign_copy<Result<int, int>>);
+static_assert(! mtp::triv_move<Result<int, DropCounter>>);
+static_assert(mtp::is_standard_layout<Result<int, int>> && mtp::is_standard_layout<Option<int>>);
+
+constexpr bool reference_moves() {
+    int                x = 1, y = 2;
+    Result<int&, int&> r = Ok<int&, int&>(x);
+    r                    = Err<int&, int&>(y);
+    if (! r.is_err() || &r.unwrap_err_unchecked() != &y) return false;
+    r = Ok<int&, int&>(y);
+    return &r.unwrap_unchecked() == &y && r.copied().unwrap() == 2;
+}
+static_assert(reference_moves());
+static_assert(Some(Some(7)).flatten().unwrap() == 7);
+static_assert(Ok<Result<int, int>, int>(Ok(4)).flatten().unwrap() == 4);
+static_assert(Some(Err<int, int>(5)).transpose().unwrap_err() == 5);
+static_assert(None<Result<int, int>>().transpose().unwrap().is_none());
+} // namespace
+
+TEST(Result, BorrowedCloneAndOptionalError) {
+    const InClassOnlyClone payload(42);
+    auto                   cloned = Ok<const InClassOnlyClone&, int>(payload).cloned();
+    ASSERT_TRUE(cloned.is_ok());
+    EXPECT_EQ(cloned.unwrap().value, 42);
+    int  calls  = 0;
+    auto result = Some(8).ok_or_else([&] {
+        return ++calls;
+    });
+    EXPECT_EQ(result.unwrap(), 8);
+    EXPECT_EQ(calls, 0);
+    auto error = None<int>().ok_or(std::make_unique<int>(9)).unwrap_err();
+    EXPECT_EQ(*error, 9);
+}

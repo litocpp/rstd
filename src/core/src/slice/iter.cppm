@@ -190,61 +190,11 @@ constexpr auto chunk_by(slice<T> source [[clang::lifetimebound]], P predicate) -
 namespace rstd
 {
 
-template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::windows(usize width) const
-    -> slice_::Windows<element_type>
-    requires mtp::DSTArray<T>
-{
-    return slice_::windows(self().deref(), width);
-}
-
-template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::chunks(usize width) const -> slice_::Chunks<element_type>
-    requires mtp::DSTArray<T>
-{
-    return slice_::chunks(self().deref(), width);
-}
-
-template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::chunks_mut(usize width)
-    -> slice_::ChunksMut<element_type>
-    requires Mutable && mtp::DSTArray<T>
-{
-    return { self(), width };
-}
-
-template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::chunks_exact(usize width) const
-    -> slice_::ChunksExact<element_type>
-    requires mtp::DSTArray<T>
-{
-    return slice_::chunks_exact(self().deref(), width);
-}
-
-template<typename Self, typename T, bool Mutable>
-constexpr auto ref_base<Self, T, Mutable>::chunks_exact_mut(usize width)
-    -> slice_::ChunksExactMut<element_type>
-    requires Mutable && mtp::DSTArray<T>
-{
-    return { self(), width };
-}
-
-template<typename Self, typename T, bool Mutable>
-template<typename P>
-constexpr auto ref_base<Self, T, Mutable>::chunk_by(P predicate) const
-    -> slice_::ChunkBy<element_type, P>
-    requires mtp::DSTArray<T>
-{
-    return { self().deref(), rstd::move(predicate) };
-}
-
-template<typename Self, typename T, bool Mutable>
-template<typename P>
-constexpr auto ref_base<Self, T, Mutable>::chunk_by_mut(P predicate)
-    -> slice_::ChunkByMut<element_type, P>
-    requires Mutable && mtp::DSTArray<T>
-{
-    return { self(), rstd::move(predicate) };
-}
+#define RSTD_VIEW ref
+#include "view_iter.inc"
+#undef RSTD_VIEW
+#define RSTD_VIEW mut_ref
+#include "view_iter.inc"
+#undef RSTD_VIEW
 
 } // namespace rstd

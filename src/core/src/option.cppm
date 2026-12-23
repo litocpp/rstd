@@ -75,7 +75,16 @@ template<rstd::size_t I>
 inline constexpr option_in_place_t<I> option_in_place {};
 
 template<typename T>
-struct option_adapter_l1 {};
+inline constexpr bool is_option_payload = false;
+
+template<typename T>
+inline constexpr bool is_option_payload<Option<T>> = true;
+
+template<typename T>
+inline constexpr bool is_result_payload = false;
+
+template<typename T, typename E>
+inline constexpr bool is_result_payload<rstd::result::Result<T, E>> = true;
 
 template<typename T>
 struct option_traits {};
@@ -108,15 +117,14 @@ struct option_traits<const Option<T>&&> : option_traits<Option<T>> {
 };
 
 template<typename T, typename NonePayload, typename SomePayload>
-struct option_storage : rstd::choice_detail::storage<NonePayload, SomePayload> {
-    using base = rstd::choice_detail::storage<NonePayload, SomePayload>;
-    using base::base;
-
-    constexpr option_storage() noexcept: base(option_in_place<0>) {}
+struct option_storage {
+    using type = rstd::choice_detail::storage<NonePayload, SomePayload>;
 };
 
 template<typename T, typename NonePayload, typename SomePayload>
 struct option_storage<T&, NonePayload, SomePayload> {
+    using type = option_storage;
+
     constexpr option_storage() noexcept = default;
 
     constexpr explicit option_storage(option_in_place_t<0>) noexcept: none_(), some_() {}
@@ -310,9 +318,6 @@ private:
     alignas(SomePayload) rstd::byte m_storage[sizeof(SomePayload)] {};
 };
 
-template<typename T>
-struct option_adapter;
-
 namespace rstd
 {
 export using option::Option;
@@ -327,10 +332,7 @@ namespace rstd::option
 /// An optional value: either `Some(T)` or `None`.
 /// \tparam T The type of the contained value.
 export template<typename T>
-class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_adapter<T> {
-    friend struct ::option_adapter<T>;
-    friend struct ::option_adapter_l1<T>;
-
+class [[clang::annotate("safety::borrow_carrier", 0)]] Option {
     using traits        = option_traits<Option<T>>;
     using union_value_t = typename traits::union_value_t;
 
@@ -339,7 +341,7 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
         union_value_t value;
     };
 
-    using rstd_enum_storage_type = option_storage<T, None_payload, Some_payload>;
+    using rstd_enum_storage_type = typename option_storage<T, None_payload, Some_payload>::type;
     rstd_enum_storage_type rstd_enum_storage_;
 
     [[nodiscard, gnu::always_inline]]
@@ -418,7 +420,7 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option : public option_ad
     {
         if (other.is_some())
             return rstd_enum_storage_type(option_in_place<1>, _get(rstd::move(other)));
-        return {};
+        return rstd_enum_storage_type(option_in_place<0>);
     }
 
     auto _clone_some() const
@@ -436,6 +438,22 @@ public:
     RSTD_PARTIAL_ORD()
 
     using value_type = T;
+
+    template<typename E>
+    auto ok_or(E err) -> result::Result<T, E>;
+
+    template<typename F, typename E = mtp::invoke_result_t<F>>
+    auto ok_or_else(F&& err) -> result::Result<T, E>;
+
+    constexpr auto flatten() -> T
+        requires is_option_payload<T>
+    {
+        if (is_some()) return _get_move(*this);
+        return None();
+    }
+
+    constexpr auto transpose()
+        requires is_result_payload<T>;
 
     template<typename U>
         requires cmp::EqualityComparable<T, U>
@@ -695,53 +713,6 @@ private:
 };
 
 } // namespace rstd::option
-
-using namespace rstd::prelude;
-
-template<typename T>
-struct option_adapter : option_adapter_l1<T> {
-    /// Transforms the `Option<T>` into a `Result<T, E>`, mapping `Some(v)` to `Ok(v)` and `None` to
-    /// `Err(err)`.
-    /// \param err The error value to use if the option is `None`.
-    /// \return `Ok(value)` if `Some`, otherwise `Err(err)`.
-    template<typename E>
-    auto ok_or(E err) -> rstd::result::Result<T, E> {
-        auto& self = static_cast<Option<T>&>(*this);
-        if (self.is_some()) {
-            return rstd::result::Ok(self._get_move(self));
-        } else {
-            return rstd::result::Err(err);
-        }
-    }
-
-    /// Transforms the `Option<T>` into a `Result<T, E>`, mapping `Some(v)` to `Ok(v)` and `None` to
-    /// `Err(err())`.
-    /// \param err A closure that produces the error value if the option is `None`.
-    /// \return `Ok(value)` if `Some`, otherwise `Err(err())`.
-    template<typename F, typename E = mtp::invoke_result_t<F>>
-    auto ok_or_else(F&& err) -> rstd::result::Result<T, E> {
-        auto& self = static_cast<Option<T>&>(*this);
-        if (self.is_some()) {
-            return rstd::result::Ok(self._get_move(self));
-        } else {
-            return rstd::result::Err(rstd::move(err)());
-        }
-    }
-};
-
-template<typename T>
-struct option_adapter_l1<Option<T>> {
-    /// Converts from `Option<Option<T>>` to `Option<T>`, flattening one level of nesting.
-    /// \return The inner `Option<T>` if `Some`, otherwise `None`.
-    constexpr auto flatten() -> Option<T> {
-        auto&& self = static_cast<Option<Option<T>>&&>(*this);
-        if (self.is_some()) {
-            return self._get_move(self);
-        } else {
-            return rstd::None();
-        }
-    }
-};
 
 namespace rstd
 {

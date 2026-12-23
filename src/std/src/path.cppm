@@ -228,15 +228,15 @@ constexpr auto Components::remaining_start() const noexcept -> rstd::size_t {
 
 /// A borrowed reference to a filesystem path.
 template<>
-struct [[safety::borrowed]] ref<path::Path> : ref_base<ref<path::Path>, byte[], false> {
+struct [[safety::borrowed]] ref<path::Path> {
     USE_TRAIT(ref)
 
 private:
-    friend ref_base<ref<path::Path>, byte[], false>;
     byte const* p { nullptr };
     usize       length {};
 
-public:
+#include "encoded_view.inc"
+
     constexpr ref() noexcept = default;
 
     /// Construct from a `ref<OsStr>`.

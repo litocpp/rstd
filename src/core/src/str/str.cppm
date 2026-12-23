@@ -321,13 +321,36 @@ template<>
 struct Impl<cmp::Ord, ref<str>> : cmp::OrdFromOperator<ref<str>> {};
 
 template<>
-struct ptr<str_::Str> : ptr_base<ptr<str_::Str>, byte[], false> {
+struct ptr<str_::Str> {
 public:
     byte const* p { nullptr };
     usize       length {};
 
-    using value_type         = byte;
-    using Self               = ptr;
+    using value_type   = byte;
+    using Self         = ptr;
+    using element_type = byte;
+    using storage_type = byte;
+    constexpr auto metadata() const noexcept -> usize { return length; }
+    constexpr auto as_raw_ptr() const noexcept -> const byte* { return p; }
+    constexpr auto as_byte_ptr() const noexcept -> const byte* { return p; }
+    constexpr auto len() const noexcept -> usize { return length; }
+    constexpr void reset() noexcept {
+        p      = nullptr;
+        length = usize();
+    }
+    constexpr operator const byte*() const noexcept { return p; }
+    [[unsafe]]
+    constexpr auto operator->() const noexcept -> const byte* {
+        return p;
+    }
+    constexpr bool operator==(std::nullptr_t) const noexcept { return p == nullptr; }
+    constexpr bool operator==(const Self& other) const noexcept { return p == other.p; }
+    constexpr auto operator<=>(const Self& other) const noexcept { return p <=> other.p; }
+    [[unsafe]]
+    constexpr auto as_ref() const noexcept -> ref<byte[]> {
+        [[unsafe]] { return ref<byte[]>::from_raw_parts(p, length); }
+    }
+
     constexpr ptr() noexcept = default;
 
     static constexpr auto from_raw_parts_unchecked(value_type* p [[clang::lifetimebound]],

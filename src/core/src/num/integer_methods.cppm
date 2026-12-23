@@ -3,25 +3,22 @@ import :num.types;
 import :option;
 import :array;
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_add(Self rhs) const noexcept
-    -> rstd::Option<Self> {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_add(Self rhs) const noexcept -> rstd::Option<Self> {
     auto [value, overflow] = add_with_overflow(value_, rhs.value_);
     if (overflow) return rstd::option::None<Self>();
     return rstd::option::Some(Self(value));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_sub(Self rhs) const noexcept
-    -> rstd::Option<Self> {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_sub(Self rhs) const noexcept -> rstd::Option<Self> {
     auto [value, overflow] = sub_with_overflow(value_, rhs.value_);
     if (overflow) return rstd::option::None<Self>();
     return rstd::option::Some(Self(value));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_mul(Self rhs) const noexcept
-    -> rstd::Option<Self> {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_mul(Self rhs) const noexcept -> rstd::Option<Self> {
     auto [value, overflow] = mul_with_overflow(value_, rhs.value_);
     if (overflow) return rstd::option::None<Self>();
     return rstd::option::Some(Self(value));
@@ -55,9 +52,8 @@ constexpr auto checked_product(T first, Factors... rest) -> Option<T> {
 }
 } // namespace rstd::num
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_div(Self rhs) const noexcept
-    -> rstd::Option<Self> {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_div(Self rhs) const noexcept -> rstd::Option<Self> {
     if (rhs.value_ == 0) return rstd::option::None<Self>();
     if constexpr (IS_SIGNED) {
         if (value_ == Self::MIN.value_ && rhs.value_ == Primitive(-1)) {
@@ -67,9 +63,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_div(Self rhs) const noe
     return rstd::option::Some(Self(Primitive(value_ / rhs.value_)));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_rem(Self rhs) const noexcept
-    -> rstd::Option<Self> {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_rem(Self rhs) const noexcept -> rstd::Option<Self> {
     if (rhs.value_ == 0) return rstd::option::None<Self>();
     if constexpr (IS_SIGNED) {
         if (value_ == Self::MIN.value_ && rhs.value_ == Primitive(-1)) {
@@ -79,8 +74,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_rem(Self rhs) const noe
     return rstd::option::Some(Self(Primitive(value_ % rhs.value_)));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_div_ceil(Self rhs) const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_div_ceil(Self rhs) const noexcept
     -> rstd::Option<Self>
     requires(! IS_SIGNED)
 {
@@ -88,8 +83,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_div_ceil(Self rhs) cons
     return rstd::option::Some(div_ceil(rhs));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_next_multiple_of(Self rhs) const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_next_multiple_of(Self rhs) const noexcept
     -> rstd::Option<Self>
     requires(! IS_SIGNED)
 {
@@ -99,44 +94,43 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_next_multiple_of(Self r
     return checked_add(Self(Primitive(rhs.value_ - remainder)));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_neg() const noexcept
-    -> rstd::Option<Self> {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_neg() const noexcept -> rstd::Option<Self> {
     auto [value, overflow] = sub_with_overflow(Primitive(0), value_);
     if (overflow) return rstd::option::None<Self>();
     return rstd::option::Some(Self(value));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
+template<typename Primitive, typename Tag>
 template<typename Shift>
     requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Shift>, U64>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_shl(Shift rhs) const noexcept
+constexpr auto Integer<Primitive, Tag>::checked_shl(Shift rhs) const noexcept
     -> rstd::Option<Self> {
     if (rhs.to_primitive() >= BIT_WIDTH) return rstd::option::None<Self>();
     return rstd::option::Some(wrapping_shl(rhs));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
+template<typename Primitive, typename Tag>
 template<typename Shift>
     requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Shift>, U64>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_shr(Shift rhs) const noexcept
+constexpr auto Integer<Primitive, Tag>::checked_shr(Shift rhs) const noexcept
     -> rstd::Option<Self> {
     if (rhs.to_primitive() >= BIT_WIDTH) return rstd::option::None<Self>();
     return rstd::option::Some(wrapping_shr(rhs));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
+template<typename Primitive, typename Tag>
 template<typename Exponent>
     requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Exponent>, U32>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_pow(Exponent rhs) const noexcept
+constexpr auto Integer<Primitive, Tag>::checked_pow(Exponent rhs) const noexcept
     -> rstd::Option<Self> {
     auto [value, overflow] = overflowing_pow(rhs);
     if (overflow) return rstd::option::None<Self>();
     return rstd::option::Some(value);
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::count_ones() const noexcept -> U32 {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::count_ones() const noexcept -> U32 {
     rstd::uint32_t count;
     if constexpr (sizeof(Primitive) <= sizeof(unsigned int)) {
         count = __builtin_popcount(static_cast<unsigned int>(to_unsigned_bits(value_)));
@@ -150,33 +144,33 @@ constexpr auto Integer<Derived, Primitive, Tag>::count_ones() const noexcept -> 
     return U32(count);
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::count_zeros() const noexcept -> U32 {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::count_zeros() const noexcept -> U32 {
     return U32(BIT_WIDTH - count_ones().to_primitive());
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::leading_zeros() const noexcept -> U32 {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::leading_zeros() const noexcept -> U32 {
     return U32(__builtin_clzg(to_unsigned_bits(value_), static_cast<int>(BIT_WIDTH)));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::leading_ones() const noexcept -> U32 {
-    return (~self()).leading_zeros();
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::leading_ones() const noexcept -> U32 {
+    return (~(*this)).leading_zeros();
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::trailing_zeros() const noexcept -> U32 {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::trailing_zeros() const noexcept -> U32 {
     return U32(__builtin_ctzg(to_unsigned_bits(value_), static_cast<int>(BIT_WIDTH)));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::trailing_ones() const noexcept -> U32 {
-    return (~self()).trailing_zeros();
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::trailing_ones() const noexcept -> U32 {
+    return (~(*this)).trailing_zeros();
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_next_power_of_two() const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_next_power_of_two() const noexcept
     -> rstd::Option<Self> {
     using UnsignedPrimitive = unsigned_primitive_t<Primitive>;
     if (value_ <= Primitive(1)) return rstd::option::Some(Self(Primitive(1)));
@@ -190,8 +184,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_next_power_of_two() con
     return rstd::option::Some(Self(from_unsigned_bits<Primitive>(result)));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_add_unsigned(Unsigned rhs) const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_add_unsigned(Unsigned rhs) const noexcept
     -> rstd::Option<Self>
     requires IS_SIGNED
 {
@@ -200,8 +194,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_add_unsigned(Unsigned r
     return rstd::option::Some(value);
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_sub_unsigned(Unsigned rhs) const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_sub_unsigned(Unsigned rhs) const noexcept
     -> rstd::Option<Self>
     requires IS_SIGNED
 {
@@ -210,8 +204,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_sub_unsigned(Unsigned r
     return rstd::option::Some(value);
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_add_signed(Signed rhs) const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_add_signed(Signed rhs) const noexcept
     -> rstd::Option<Self>
     requires(! IS_SIGNED)
 {
@@ -220,8 +214,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_add_signed(Signed rhs) 
     return rstd::option::Some(value);
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::checked_sub_signed(Signed rhs) const noexcept
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::checked_sub_signed(Signed rhs) const noexcept
     -> rstd::Option<Self>
     requires(! IS_SIGNED)
 {
@@ -230,8 +224,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::checked_sub_signed(Signed rhs) 
     return rstd::option::Some(value);
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::to_le_bytes() const noexcept -> ByteArray {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::to_le_bytes() const noexcept -> ByteArray {
     ByteArray bytes {};
     auto      bits = to_unsigned_bits(value_);
     for (rstd::size_t index = 0; index != sizeof(Primitive); ++index) {
@@ -241,8 +235,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::to_le_bytes() const noexcept ->
     return bytes;
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::to_be_bytes() const noexcept -> ByteArray {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::to_be_bytes() const noexcept -> ByteArray {
     ByteArray bytes {};
     auto      bits = to_unsigned_bits(value_);
     for (rstd::size_t index = 0; index != sizeof(Primitive); ++index) {
@@ -252,8 +246,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::to_be_bytes() const noexcept ->
     return bytes;
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::to_ne_bytes() const noexcept -> ByteArray {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::to_ne_bytes() const noexcept -> ByteArray {
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     return to_le_bytes();
 #else
@@ -261,8 +255,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::to_ne_bytes() const noexcept ->
 #endif
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::from_le_bytes(ByteArray bytes) noexcept -> Self {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::from_le_bytes(ByteArray bytes) noexcept -> Self {
     unsigned_primitive_t<Primitive> bits = 0;
     for (rstd::size_t index = sizeof(Primitive); index != 0; --index) {
         bits = unsigned_primitive_t<Primitive>((bits << 8) |
@@ -271,8 +265,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::from_le_bytes(ByteArray bytes) 
     return Self(from_unsigned_bits<Primitive>(bits));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::from_be_bytes(ByteArray bytes) noexcept -> Self {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::from_be_bytes(ByteArray bytes) noexcept -> Self {
     unsigned_primitive_t<Primitive> bits = 0;
     for (rstd::size_t index = 0; index != sizeof(Primitive); ++index) {
         bits =
@@ -281,8 +275,8 @@ constexpr auto Integer<Derived, Primitive, Tag>::from_be_bytes(ByteArray bytes) 
     return Self(from_unsigned_bits<Primitive>(bits));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Integer<Derived, Primitive, Tag>::from_ne_bytes(ByteArray bytes) noexcept -> Self {
+template<typename Primitive, typename Tag>
+constexpr auto Integer<Primitive, Tag>::from_ne_bytes(ByteArray bytes) noexcept -> Self {
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     return from_le_bytes(bytes);
 #else
@@ -290,33 +284,33 @@ constexpr auto Integer<Derived, Primitive, Tag>::from_ne_bytes(ByteArray bytes) 
 #endif
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Floating<Derived, Primitive, Tag>::to_le_bytes() const noexcept -> ByteArray {
+template<typename Primitive, typename Tag>
+constexpr auto Floating<Primitive, Tag>::to_le_bytes() const noexcept -> ByteArray {
     return to_bits().to_le_bytes();
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Floating<Derived, Primitive, Tag>::to_be_bytes() const noexcept -> ByteArray {
+template<typename Primitive, typename Tag>
+constexpr auto Floating<Primitive, Tag>::to_be_bytes() const noexcept -> ByteArray {
     return to_bits().to_be_bytes();
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Floating<Derived, Primitive, Tag>::to_ne_bytes() const noexcept -> ByteArray {
+template<typename Primitive, typename Tag>
+constexpr auto Floating<Primitive, Tag>::to_ne_bytes() const noexcept -> ByteArray {
     return to_bits().to_ne_bytes();
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Floating<Derived, Primitive, Tag>::from_le_bytes(ByteArray bytes) noexcept -> Self {
+template<typename Primitive, typename Tag>
+constexpr auto Floating<Primitive, Tag>::from_le_bytes(ByteArray bytes) noexcept -> Self {
     return from_bits(Bits::from_le_bytes(bytes));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Floating<Derived, Primitive, Tag>::from_be_bytes(ByteArray bytes) noexcept -> Self {
+template<typename Primitive, typename Tag>
+constexpr auto Floating<Primitive, Tag>::from_be_bytes(ByteArray bytes) noexcept -> Self {
     return from_bits(Bits::from_be_bytes(bytes));
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-constexpr auto Floating<Derived, Primitive, Tag>::from_ne_bytes(ByteArray bytes) noexcept -> Self {
+template<typename Primitive, typename Tag>
+constexpr auto Floating<Primitive, Tag>::from_ne_bytes(ByteArray bytes) noexcept -> Self {
     return from_bits(Bits::from_ne_bytes(bytes));
 }
 

@@ -126,91 +126,35 @@ constexpr auto raw_integer_in_range(From value) noexcept -> bool {
     }
 }
 
-struct u8_tag {};
-struct u16_tag {};
-struct u32_tag {};
-struct u64_tag {};
-struct u128_tag {};
-struct usize_tag {};
-struct i8_tag {};
-struct i16_tag {};
-struct i32_tag {};
-struct i64_tag {};
-struct i128_tag {};
-struct isize_tag {};
+template<typename Primitive, typename Tag>
+class Integer;
 
-struct U8;
-struct U16;
-struct U32;
-struct U64;
-struct U128;
-struct Usize;
-struct I8;
-struct I16;
-struct I32;
-struct I64;
-struct I128;
-struct Isize;
+#define RSTD_INTEGER_TYPES(V)                       \
+    V(U8, rstd::uint8_t, u8_tag, U8, I8)            \
+    V(U16, rstd::uint16_t, u16_tag, U16, I16)       \
+    V(U32, rstd::uint32_t, u32_tag, U32, I32)       \
+    V(U64, rstd::uint64_t, u64_tag, U64, I64)       \
+    V(U128, rstd::uint128_t, u128_tag, U128, I128)  \
+    V(Usize, rstd::size_t, usize_tag, Usize, Isize) \
+    V(I8, rstd::int8_t, i8_tag, U8, I8)             \
+    V(I16, rstd::int16_t, i16_tag, U16, I16)        \
+    V(I32, rstd::int32_t, i32_tag, U32, I32)        \
+    V(I64, rstd::int64_t, i64_tag, U64, I64)        \
+    V(I128, rstd::int128_t, i128_tag, U128, I128)   \
+    V(Isize, rstd::ptrdiff_t, isize_tag, Usize, Isize)
+#define RSTD_INTEGER_TYPE(NAME, PRIMITIVE, TAG, U, I) \
+    struct TAG;                                       \
+    using NAME = Integer<PRIMITIVE, TAG>;
+RSTD_INTEGER_TYPES(RSTD_INTEGER_TYPE)
+#undef RSTD_INTEGER_TYPE
 
-template<typename Tag>
-struct unsigned_tag {
-    using type = Tag;
-};
-
-template<typename Tag>
-struct signed_tag {
-    using type = Tag;
-};
-
-template<>
-struct signed_tag<u8_tag> {
-    using type = i8_tag;
-};
-template<>
-struct signed_tag<u16_tag> {
-    using type = i16_tag;
-};
-template<>
-struct signed_tag<u32_tag> {
-    using type = i32_tag;
-};
-template<>
-struct signed_tag<u64_tag> {
-    using type = i64_tag;
-};
-template<>
-struct signed_tag<u128_tag> {
-    using type = i128_tag;
-};
-template<>
-struct signed_tag<usize_tag> {
-    using type = isize_tag;
-};
-
-template<>
-struct unsigned_tag<i8_tag> {
-    using type = u8_tag;
-};
-template<>
-struct unsigned_tag<i16_tag> {
-    using type = u16_tag;
-};
-template<>
-struct unsigned_tag<i32_tag> {
-    using type = u32_tag;
-};
-template<>
-struct unsigned_tag<i64_tag> {
-    using type = u64_tag;
-};
-template<>
-struct unsigned_tag<i128_tag> {
-    using type = u128_tag;
-};
-template<>
-struct unsigned_tag<isize_tag> {
-    using type = usize_tag;
-};
+#define RSTD_INTEGER_TAG(NAME, PRIMITIVE, TAG, U, I) \
+    struct TAG {                                     \
+        using Unsigned = U;                          \
+        using Signed   = I;                          \
+    };
+RSTD_INTEGER_TYPES(RSTD_INTEGER_TAG)
+#undef RSTD_INTEGER_TAG
 
 template<typename Primitive>
 struct unsigned_primitive {
@@ -240,67 +184,6 @@ struct unsigned_primitive<rstd::int128_t> {
 
 template<typename Primitive>
 using unsigned_primitive_t = typename unsigned_primitive<Primitive>::type;
-
-template<typename Derived, typename Primitive, typename Tag>
-class Integer;
-
-template<typename Tag>
-struct integer_type;
-
-template<>
-struct integer_type<u8_tag> {
-    using type = U8;
-};
-template<>
-struct integer_type<u16_tag> {
-    using type = U16;
-};
-template<>
-struct integer_type<u32_tag> {
-    using type = U32;
-};
-template<>
-struct integer_type<u64_tag> {
-    using type = U64;
-};
-template<>
-struct integer_type<u128_tag> {
-    using type = U128;
-};
-template<>
-struct integer_type<usize_tag> {
-    using type = Usize;
-};
-template<>
-struct integer_type<i8_tag> {
-    using type = I8;
-};
-template<>
-struct integer_type<i16_tag> {
-    using type = I16;
-};
-template<>
-struct integer_type<i32_tag> {
-    using type = I32;
-};
-template<>
-struct integer_type<i64_tag> {
-    using type = I64;
-};
-template<>
-struct integer_type<i128_tag> {
-    using type = I128;
-};
-template<>
-struct integer_type<isize_tag> {
-    using type = Isize;
-};
-
-template<typename Tag>
-using unsigned_integer_t = typename integer_type<typename unsigned_tag<Tag>::type>::type;
-
-template<typename Tag>
-using signed_integer_t = typename integer_type<typename signed_tag<Tag>::type>::type;
 
 [[gnu::cold]] [[noreturn]]
 void panic_overflow(rstd::source_location loc = rstd::source_location::current());
@@ -360,42 +243,60 @@ template<typename Source, typename Destination>
 struct NumericConversion;
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-class Integer {
+template<typename Primitive, typename Tag>
+class Integer final {
     static_assert(RawInteger<Primitive>);
 
     Primitive value_ {};
 
-    template<typename, typename, typename>
-    friend class Integer;
-
     template<typename To>
-    using Conversion = rstd::num::detail::NumericConversion<Derived, To>;
-
-    constexpr auto self() noexcept -> Derived& { return static_cast<Derived&>(*this); }
-    constexpr auto self() const noexcept -> Derived const& {
-        return static_cast<Derived const&>(*this);
-    }
+    using Conversion = rstd::num::detail::NumericConversion<Integer, To>;
 
 public:
     using integer_wrapper_tag = rstd::mtp::detail::integer_wrapper_tag;
     using primitive_type      = Primitive;
-    using Self                = Derived;
-    using Unsigned            = unsigned_integer_t<Tag>;
-    using Signed              = signed_integer_t<Tag>;
+    using Self                = Integer;
+    using Unsigned            = typename Tag::Unsigned;
+    using Signed              = typename Tag::Signed;
     using ByteArray           = rstd::array<U8, sizeof(Primitive)>;
 
     static constexpr bool           IS_SIGNED = raw_integer_signed<Primitive>;
     static constexpr rstd::uint32_t BIT_WIDTH = sizeof(Primitive) * 8;
 
-protected:
     [[gnu::always_inline]]
     constexpr Integer() noexcept = default;
     [[gnu::always_inline]]
     explicit constexpr Integer(Primitive value) noexcept
         : value_(value) {}
 
-public:
+    template<RawInteger Source>
+        requires(! rstd::mtp::same_as<rstd::mtp::rm_cvf<Source>, bool>)
+    [[gnu::always_inline]]
+    explicit constexpr Integer(Source value) noexcept
+        : value_(static_cast<Primitive>(value)) {}
+
+    static const Self MIN;
+    static const Self MAX;
+    static const U32  BITS;
+
+    static constexpr auto from_byte(rstd::byte value) noexcept -> Self
+        requires rstd::mtp::same_as<Tag, u8_tag>
+    {
+        return Self(static_cast<Primitive>(value));
+    }
+
+    constexpr auto to_byte() const noexcept -> rstd::byte
+        requires rstd::mtp::same_as<Tag, u8_tag>
+    {
+        return rstd::byte { value_ };
+    }
+
+    constexpr auto is_ascii() const noexcept -> bool
+        requires rstd::mtp::same_as<Tag, u8_tag>
+    {
+        return value_ <= 0x7f;
+    }
+
     [[nodiscard, gnu::always_inline]]
     constexpr auto to_primitive() const noexcept -> Primitive {
         return value_;
@@ -405,30 +306,34 @@ public:
         requires requires(Self value) { Conversion<To>::into(value); }
     [[nodiscard]]
     constexpr auto into() const {
-        return Conversion<To>::into(self());
+        return Conversion<To>::into((*this));
     }
 
     template<typename To>
         requires requires(Self value) { Conversion<To>::try_into(value); }
     [[nodiscard]]
     constexpr auto try_into() const {
-        return Conversion<To>::try_into(self());
+        return Conversion<To>::try_into((*this));
     }
 
     template<typename To>
         requires requires(Self value) { Conversion<To>::as_cast(value); }
     [[nodiscard]]
     constexpr auto as_cast() const noexcept {
-        return Conversion<To>::as_cast(self());
+        return Conversion<To>::as_cast((*this));
     }
 
     [[nodiscard]]
-    constexpr auto as_ptr() const& noexcept [[clang::lifetimebound]] -> Primitive const* {
+    constexpr auto as_ptr() const& noexcept [[clang::lifetimebound]] -> Primitive const*
+        requires(! rstd::mtp::same_as<Tag, u8_tag>)
+    {
         return &value_;
     }
 
     [[nodiscard]]
-    constexpr auto as_mut_ptr() & noexcept [[clang::lifetimebound]] -> Primitive* {
+    constexpr auto as_mut_ptr() & noexcept [[clang::lifetimebound]] -> Primitive*
+        requires(! rstd::mtp::same_as<Tag, u8_tag>)
+    {
         return &value_;
     }
 
@@ -437,12 +342,12 @@ public:
 
     [[nodiscard]]
     constexpr auto min(Self rhs) const noexcept -> Self {
-        return value_ <= rhs.value_ ? self() : rhs;
+        return value_ <= rhs.value_ ? (*this) : rhs;
     }
 
     [[nodiscard]]
     constexpr auto max(Self rhs) const noexcept -> Self {
-        return value_ >= rhs.value_ ? self() : rhs;
+        return value_ >= rhs.value_ ? (*this) : rhs;
     }
 
     [[nodiscard]]
@@ -583,7 +488,7 @@ public:
     constexpr auto overflowing_pow(Exponent rhs) const noexcept -> rstd::tuple<Self, bool> {
         auto remaining = rhs.to_primitive();
         Self value(Primitive(1));
-        Self base     = self();
+        Self base     = (*this);
         bool overflow = false;
         while (remaining != 0) {
             if ((remaining & 1u) != 0) {
@@ -730,7 +635,7 @@ public:
     [[nodiscard]]
     constexpr auto rotate_left(Shift rhs) const noexcept -> Self {
         auto amount = rhs.to_primitive() % BIT_WIDTH;
-        if (amount == 0) return self();
+        if (amount == 0) return *this;
         auto const bits = to_unsigned_bits(value_);
         return Self(from_unsigned_bits<Primitive>(
             unsigned_primitive_t<Primitive>((bits << amount) | (bits >> (BIT_WIDTH - amount)))));
@@ -741,7 +646,7 @@ public:
     [[nodiscard]]
     constexpr auto rotate_right(Shift rhs) const noexcept -> Self {
         auto amount = rhs.to_primitive() % BIT_WIDTH;
-        if (amount == 0) return self();
+        if (amount == 0) return *this;
         auto const bits = to_unsigned_bits(value_);
         return Self(from_unsigned_bits<Primitive>(
             unsigned_primitive_t<Primitive>((bits >> amount) | (bits << (BIT_WIDTH - amount)))));
@@ -845,12 +750,12 @@ public:
 
     [[nodiscard]]
     constexpr auto abs() const -> Self {
-        if constexpr (! IS_SIGNED) return self();
+        if constexpr (! IS_SIGNED) return *this;
         if (value_ == Self::MIN.value_) {
             if (should_check_integer_overflow()) panic_overflow();
-            return self();
+            return *this;
         }
-        return value_ < 0 ? Self(Primitive(-value_)) : self();
+        return value_ < 0 ? Self(Primitive(-value_)) : (*this);
     }
 
     [[nodiscard]]
@@ -1029,170 +934,104 @@ public:
     constexpr auto operator++() & -> Self&
         requires(! IS_SIGNED)
     {
-        return self() += Self(Primitive(1));
+        return (*this) += Self(Primitive(1));
     }
 
     constexpr auto operator++(int) & -> Self
         requires(! IS_SIGNED)
     {
-        auto previous = self();
-        self() += Self(Primitive(1));
+        auto previous = (*this);
+        *this += Self(Primitive(1));
         return previous;
     }
 
     constexpr auto operator--() & -> Self&
         requires(! IS_SIGNED)
     {
-        return self() -= Self(Primitive(1));
+        return (*this) -= Self(Primitive(1));
     }
 
     constexpr auto operator--(int) & -> Self
         requires(! IS_SIGNED)
     {
-        auto previous = self();
-        self() -= Self(Primitive(1));
+        auto previous = (*this);
+        *this -= Self(Primitive(1));
         return previous;
     }
 
     constexpr auto operator+=(Self rhs) -> Self& {
-        self() = self() + rhs;
-        return self();
+        *this = (*this) + rhs;
+        return *this;
     }
     constexpr auto operator-=(Self rhs) -> Self& {
-        self() = self() - rhs;
-        return self();
+        *this = (*this) - rhs;
+        return *this;
     }
     constexpr auto operator*=(Self rhs) -> Self& {
-        self() = self() * rhs;
-        return self();
+        *this = (*this) * rhs;
+        return *this;
     }
     constexpr auto operator/=(Self rhs) -> Self& {
-        self() = self() / rhs;
-        return self();
+        *this = (*this) / rhs;
+        return *this;
     }
     constexpr auto operator%=(Self rhs) -> Self& {
-        self() = self() % rhs;
-        return self();
+        *this = (*this) % rhs;
+        return *this;
     }
     constexpr auto operator&=(Self rhs) noexcept -> Self& {
-        self() = self() & rhs;
-        return self();
+        *this = (*this) & rhs;
+        return *this;
     }
     constexpr auto operator|=(Self rhs) noexcept -> Self& {
-        self() = self() | rhs;
-        return self();
+        *this = (*this) | rhs;
+        return *this;
     }
     constexpr auto operator^=(Self rhs) noexcept -> Self& {
-        self() = self() ^ rhs;
-        return self();
+        *this = (*this) ^ rhs;
+        return *this;
     }
     template<typename Shift>
         requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Shift>, U64>
     constexpr auto operator<<=(Shift rhs) -> Self& {
-        self() = self() << rhs;
-        return self();
+        *this = (*this) << rhs;
+        return *this;
     }
     template<typename Shift>
         requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Shift>, U64>
     constexpr auto operator>>=(Shift rhs) -> Self& {
-        self() = self() >> rhs;
-        return self();
+        *this = (*this) >> rhs;
+        return *this;
     }
 };
 
-#define RSTD_INTEGER_TYPE(NAME, PRIMITIVE, TAG)                             \
-    struct NAME final : Integer<NAME, PRIMITIVE, TAG> {                     \
-        using Base = Integer<NAME, PRIMITIVE, TAG>;                         \
-        [[gnu::always_inline]]                                              \
-        constexpr NAME() noexcept = default;                                \
-        [[gnu::always_inline]]                                              \
-        explicit constexpr NAME(PRIMITIVE value) noexcept                   \
-            : Base(value) {}                                                \
-        template<RawInteger Source>                                         \
-            requires(! rstd::mtp::same_as<rstd::mtp::rm_cvf<Source>, bool>) \
-        [[gnu::always_inline]]                                              \
-        explicit constexpr NAME(Source value) noexcept                      \
-            : Base(static_cast<PRIMITIVE>(value)) {}                        \
-        static const NAME MIN;                                              \
-        static const NAME MAX;                                              \
-        static const U32  BITS;                                             \
-    }
-
-struct U8 final : Integer<U8, rstd::uint8_t, u8_tag> {
-    using Base = Integer<U8, rstd::uint8_t, u8_tag>;
-    [[gnu::always_inline]]
-    constexpr U8() noexcept = default;
-    [[gnu::always_inline]]
-    explicit constexpr U8(rstd::uint8_t value) noexcept
-        : Base(value) {}
-
-    template<RawInteger Source>
-        requires(! rstd::mtp::same_as<rstd::mtp::rm_cvf<Source>, bool>)
-    [[gnu::always_inline]]
-    explicit constexpr U8(Source value) noexcept
-        : Base(static_cast<rstd::uint8_t>(value)) {}
-
-    static constexpr auto from_byte(rstd::byte value) noexcept -> U8 {
-        return U8(static_cast<rstd::uint8_t>(value));
-    }
-
-    constexpr auto to_byte() const noexcept -> rstd::byte { return rstd::byte { to_primitive() }; }
-
-    constexpr auto is_ascii() const noexcept -> bool { return to_primitive() <= 0x7f; }
-
-    static const U8  MIN;
-    static const U8  MAX;
-    static const U32 BITS;
-
-private:
-    using Base::as_mut_ptr;
-    using Base::as_ptr;
+template<typename Primitive, typename Tag>
+inline constexpr Integer<Primitive, Tag> Integer<Primitive, Tag>::MIN {
+    raw_integer_min<Primitive>()
 };
+template<typename Primitive, typename Tag>
+inline constexpr Integer<Primitive, Tag> Integer<Primitive, Tag>::MAX {
+    raw_integer_max<Primitive>()
+};
+template<typename Primitive, typename Tag>
+inline constexpr U32 Integer<Primitive, Tag>::BITS { static_cast<rstd::uint32_t>(sizeof(Primitive) *
+                                                                                 8) };
 
-RSTD_INTEGER_TYPE(U16, rstd::uint16_t, u16_tag);
-RSTD_INTEGER_TYPE(U32, rstd::uint32_t, u32_tag);
-RSTD_INTEGER_TYPE(U64, rstd::uint64_t, u64_tag);
-RSTD_INTEGER_TYPE(U128, rstd::uint128_t, u128_tag);
-RSTD_INTEGER_TYPE(Usize, rstd::size_t, usize_tag);
-RSTD_INTEGER_TYPE(I8, rstd::int8_t, i8_tag);
-RSTD_INTEGER_TYPE(I16, rstd::int16_t, i16_tag);
-RSTD_INTEGER_TYPE(I32, rstd::int32_t, i32_tag);
-RSTD_INTEGER_TYPE(I64, rstd::int64_t, i64_tag);
-RSTD_INTEGER_TYPE(I128, rstd::int128_t, i128_tag);
-RSTD_INTEGER_TYPE(Isize, rstd::ptrdiff_t, isize_tag);
-
-#undef RSTD_INTEGER_TYPE
-
-#define RSTD_INTEGER_CONSTANTS(NAME, PRIMITIVE)                       \
-    inline constexpr NAME NAME::MIN { raw_integer_min<PRIMITIVE>() }; \
-    inline constexpr NAME NAME::MAX { raw_integer_max<PRIMITIVE>() }; \
-    inline constexpr U32  NAME::BITS {                                \
-        static_cast<rstd::uint32_t>(sizeof(PRIMITIVE) * 8)            \
-    }
-
-inline constexpr U8  U8::MIN { raw_integer_min<rstd::uint8_t>() };
-inline constexpr U8  U8::MAX { raw_integer_max<rstd::uint8_t>() };
-inline constexpr U32 U8::BITS { static_cast<rstd::uint32_t>(sizeof(rstd::uint8_t) * 8) };
-
-RSTD_INTEGER_CONSTANTS(U16, rstd::uint16_t);
-RSTD_INTEGER_CONSTANTS(U32, rstd::uint32_t);
-RSTD_INTEGER_CONSTANTS(U64, rstd::uint64_t);
-RSTD_INTEGER_CONSTANTS(U128, rstd::uint128_t);
-RSTD_INTEGER_CONSTANTS(Usize, rstd::size_t);
-RSTD_INTEGER_CONSTANTS(I8, rstd::int8_t);
-RSTD_INTEGER_CONSTANTS(I16, rstd::int16_t);
-RSTD_INTEGER_CONSTANTS(I32, rstd::int32_t);
-RSTD_INTEGER_CONSTANTS(I64, rstd::int64_t);
-RSTD_INTEGER_CONSTANTS(I128, rstd::int128_t);
-RSTD_INTEGER_CONSTANTS(Isize, rstd::ptrdiff_t);
-
+#define RSTD_INTEGER_CONSTANTS(NAME, PRIMITIVE, TAG, U, I) \
+    template const NAME Integer<PRIMITIVE, TAG>::MIN;      \
+    template const NAME Integer<PRIMITIVE, TAG>::MAX;      \
+    template const U32  Integer<PRIMITIVE, TAG>::BITS;
+RSTD_INTEGER_TYPES(RSTD_INTEGER_CONSTANTS)
 #undef RSTD_INTEGER_CONSTANTS
+#undef RSTD_INTEGER_TYPES
 
 struct f32_tag {};
 struct f64_tag {};
 
-struct F32;
-struct F64;
+template<typename Primitive, typename Tag>
+class Floating;
+using F32 = Floating<float, f32_tag>;
+using F64 = Floating<double, f64_tag>;
 
 template<typename Value>
 constexpr auto float_powi(Value base, rstd::int32_t exponent, Value one) noexcept -> Value {
@@ -1207,29 +1046,59 @@ constexpr auto float_powi(Value base, rstd::int32_t exponent, Value one) noexcep
     return exponent < 0 ? one / value : value;
 }
 
-template<typename Derived, typename Primitive, typename Tag>
-class Floating {
+template<typename Primitive, typename Tag>
+class Floating final {
     static_assert(rstd::mtp::is_float<Primitive>);
 
     Primitive value_ {};
 
     template<typename To>
-    using Conversion = rstd::num::detail::NumericConversion<Derived, To>;
-
-    constexpr auto self() noexcept -> Derived& { return static_cast<Derived&>(*this); }
-    constexpr auto self() const noexcept -> Derived const& {
-        return static_cast<Derived const&>(*this);
-    }
+    using Conversion = rstd::num::detail::NumericConversion<Floating, To>;
 
 public:
     using primitive_type = Primitive;
-    using Self           = Derived;
+    using Self           = Floating;
     using Bits           = rstd::mtp::cond<sizeof(Primitive) == 4, U32, U64>;
     using ByteArray      = rstd::array<U8, sizeof(Primitive)>;
 
-protected:
+public:
     constexpr Floating() noexcept = default;
     explicit constexpr Floating(Primitive value) noexcept: value_(value) {}
+    static const Self MIN;
+    static const Self MAX;
+    static const Self MIN_POSITIVE;
+    static const Self EPSILON;
+    static const Self INFINITY_;
+    static const Self NEG_INFINITY;
+    static const Self NAN_;
+    static const U32  RADIX;
+    static const U32  MANTISSA_DIGITS;
+    static const U32  DIGITS;
+    static const I32  MIN_EXP;
+    static const I32  MAX_EXP;
+    static const I32  MIN_10_EXP;
+    static const I32  MAX_10_EXP;
+    struct consts {
+        static const Self PI;
+        static const Self TAU;
+        static const Self FRAC_PI_2;
+        static const Self FRAC_PI_3;
+        static const Self FRAC_PI_4;
+        static const Self FRAC_PI_6;
+        static const Self FRAC_PI_8;
+        static const Self FRAC_1_PI;
+        static const Self FRAC_2_PI;
+        static const Self FRAC_2_SQRT_PI;
+        static const Self SQRT_2;
+        static const Self FRAC_1_SQRT_2;
+        static const Self E;
+        static const Self LOG2_10;
+        static const Self LOG2_E;
+        static const Self LOG10_2;
+        static const Self LOG10_E;
+        static const Self LN_2;
+        static const Self LN_10;
+    };
 
 public:
     [[nodiscard]]
@@ -1241,21 +1110,21 @@ public:
         requires requires(Self value) { Conversion<To>::into(value); }
     [[nodiscard]]
     constexpr auto into() const {
-        return Conversion<To>::into(self());
+        return Conversion<To>::into((*this));
     }
 
     template<typename To>
         requires requires(Self value) { Conversion<To>::try_into(value); }
     [[nodiscard]]
     constexpr auto try_into() const {
-        return Conversion<To>::try_into(self());
+        return Conversion<To>::try_into((*this));
     }
 
     template<typename To>
         requires requires(Self value) { Conversion<To>::as_cast(value); }
     [[nodiscard]]
     constexpr auto as_cast() const noexcept {
-        return Conversion<To>::as_cast(self());
+        return Conversion<To>::as_cast((*this));
     }
 
     [[nodiscard]]
@@ -1354,7 +1223,7 @@ public:
         if (minimum.is_nan() || maximum.is_nan() || minimum > maximum) {
             panic_invalid_float_clamp();
         }
-        return self() < minimum ? minimum : self() > maximum ? maximum : self();
+        return (*this) < minimum ? minimum : (*this) > maximum ? maximum : (*this);
     }
 
     [[nodiscard]]
@@ -1387,7 +1256,7 @@ public:
 
     [[nodiscard]]
     constexpr auto fract() const noexcept -> Self {
-        return self() - trunc();
+        return (*this) - trunc();
     }
 
     [[nodiscard]]
@@ -1520,13 +1389,13 @@ public:
 
     [[nodiscard]]
     constexpr auto rem_euclid(Self rhs) const noexcept -> Self {
-        auto remainder = self() % rhs;
+        auto remainder = (*this) % rhs;
         return remainder < Self() ? remainder + rhs.abs() : remainder;
     }
 
     [[nodiscard]]
     constexpr auto next_up() const noexcept -> Self {
-        if (is_nan() || self() == Self::INFINITY_) return self();
+        if (is_nan() || *this == Self::INFINITY_) return *this;
         if (value_ == Primitive()) return Self::from_bits(Bits(1));
         auto bits = to_bits().to_primitive();
         return Self::from_bits(Bits(value_ > Primitive() ? bits + 1 : bits - 1));
@@ -1534,7 +1403,7 @@ public:
 
     [[nodiscard]]
     constexpr auto next_down() const noexcept -> Self {
-        if (is_nan() || self() == Self::NEG_INFINITY) return self();
+        if (is_nan() || *this == Self::NEG_INFINITY) return *this;
         if (value_ == Primitive()) {
             using BitsPrimitive = typename Bits::primitive_type;
             constexpr auto sign = BitsPrimitive(1) << (sizeof(Primitive) * 8 - 1);
@@ -1558,7 +1427,7 @@ public:
         requires rstd::mtp::same_as<rstd::mtp::rm_cvf<Exponent>, I32>
     [[nodiscard]]
     constexpr auto powi(Exponent exponent) const noexcept -> Self {
-        return float_powi(self(), exponent.to_primitive(), Self(Primitive(1)));
+        return float_powi((*this), exponent.to_primitive(), Self(Primitive(1)));
     }
 
     [[nodiscard]]
@@ -1701,133 +1570,121 @@ public:
     friend constexpr auto operator-(Self value) noexcept -> Self { return Self(-value.value_); }
 
     constexpr auto operator+=(Self rhs) noexcept -> Self& {
-        self() = self() + rhs;
-        return self();
+        *this = (*this) + rhs;
+        return *this;
     }
     constexpr auto operator-=(Self rhs) noexcept -> Self& {
-        self() = self() - rhs;
-        return self();
+        *this = (*this) - rhs;
+        return *this;
     }
     constexpr auto operator*=(Self rhs) noexcept -> Self& {
-        self() = self() * rhs;
-        return self();
+        *this = (*this) * rhs;
+        return *this;
     }
     constexpr auto operator/=(Self rhs) noexcept -> Self& {
-        self() = self() / rhs;
-        return self();
+        *this = (*this) / rhs;
+        return *this;
     }
     constexpr auto operator%=(Self rhs) noexcept -> Self& {
-        self() = self() % rhs;
-        return self();
+        *this = (*this) % rhs;
+        return *this;
     }
 };
 
-#define RSTD_FLOAT_TYPE(NAME, PRIMITIVE, TAG)                             \
-    struct NAME final : Floating<NAME, PRIMITIVE, TAG> {                  \
-        using Base                = Floating<NAME, PRIMITIVE, TAG>;       \
-        constexpr NAME() noexcept = default;                              \
-        explicit constexpr NAME(PRIMITIVE value) noexcept: Base(value) {} \
-        static const NAME MIN;                                            \
-        static const NAME MAX;                                            \
-        static const NAME MIN_POSITIVE;                                   \
-        static const NAME EPSILON;                                        \
-        static const NAME INFINITY_;                                      \
-        static const NAME NEG_INFINITY;                                   \
-        static const NAME NAN_;                                           \
-        static const U32  RADIX;                                          \
-        static const U32  MANTISSA_DIGITS;                                \
-        static const U32  DIGITS;                                         \
-        static const I32  MIN_EXP;                                        \
-        static const I32  MAX_EXP;                                        \
-        static const I32  MIN_10_EXP;                                     \
-        static const I32  MAX_10_EXP;                                     \
-        struct consts {                                                   \
-            static const NAME PI;                                         \
-            static const NAME TAU;                                        \
-            static const NAME FRAC_PI_2;                                  \
-            static const NAME FRAC_PI_3;                                  \
-            static const NAME FRAC_PI_4;                                  \
-            static const NAME FRAC_PI_6;                                  \
-            static const NAME FRAC_PI_8;                                  \
-            static const NAME FRAC_1_PI;                                  \
-            static const NAME FRAC_2_PI;                                  \
-            static const NAME FRAC_2_SQRT_PI;                             \
-            static const NAME SQRT_2;                                     \
-            static const NAME FRAC_1_SQRT_2;                              \
-            static const NAME E;                                          \
-            static const NAME LOG2_10;                                    \
-            static const NAME LOG2_E;                                     \
-            static const NAME LOG10_2;                                    \
-            static const NAME LOG10_E;                                    \
-            static const NAME LN_2;                                       \
-            static const NAME LN_10;                                      \
-        };                                                                \
-    }
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::MIN {
+    -raw_float_traits<Primitive>::max
+};
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::MAX {
+    raw_float_traits<Primitive>::max
+};
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::MIN_POSITIVE {
+    raw_float_traits<Primitive>::min_positive
+};
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::EPSILON {
+    raw_float_traits<Primitive>::epsilon
+};
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::INFINITY_ {
+    static_cast<Primitive>(__builtin_huge_val())
+};
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::NEG_INFINITY {
+    -static_cast<Primitive>(__builtin_huge_val())
+};
+template<typename Primitive, typename Tag>
+inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::NAN_ { static_cast<Primitive>(
+    __builtin_nan("")) };
+template<typename Primitive, typename Tag>
+inline constexpr U32 Floating<Primitive, Tag>::RADIX { static_cast<rstd::uint32_t>(
+    raw_float_traits<Primitive>::radix) };
+template<typename Primitive, typename Tag>
+inline constexpr U32 Floating<Primitive, Tag>::MANTISSA_DIGITS { static_cast<rstd::uint32_t>(
+    raw_float_traits<Primitive>::mantissa_digits) };
+template<typename Primitive, typename Tag>
+inline constexpr U32 Floating<Primitive, Tag>::DIGITS { static_cast<rstd::uint32_t>(
+    raw_float_traits<Primitive>::digits) };
+template<typename Primitive, typename Tag>
+inline constexpr I32 Floating<Primitive, Tag>::MIN_EXP { static_cast<rstd::int32_t>(
+    raw_float_traits<Primitive>::min_exponent) };
+template<typename Primitive, typename Tag>
+inline constexpr I32 Floating<Primitive, Tag>::MAX_EXP { static_cast<rstd::int32_t>(
+    raw_float_traits<Primitive>::max_exponent) };
+template<typename Primitive, typename Tag>
+inline constexpr I32 Floating<Primitive, Tag>::MIN_10_EXP { static_cast<rstd::int32_t>(
+    raw_float_traits<Primitive>::min_exponent_10) };
+template<typename Primitive, typename Tag>
+inline constexpr I32 Floating<Primitive, Tag>::MAX_10_EXP { static_cast<rstd::int32_t>(
+    raw_float_traits<Primitive>::max_exponent_10) };
 
-RSTD_FLOAT_TYPE(F32, float, f32_tag);
-RSTD_FLOAT_TYPE(F64, double, f64_tag);
-
-#undef RSTD_FLOAT_TYPE
-
-#define RSTD_FLOAT_LIMITS(NAME, PRIMITIVE, HUGE, NAN)                                       \
-    inline constexpr NAME NAME::MIN { -raw_float_traits<PRIMITIVE>::max };                  \
-    inline constexpr NAME NAME::MAX { raw_float_traits<PRIMITIVE>::max };                   \
-    inline constexpr NAME NAME::MIN_POSITIVE { raw_float_traits<PRIMITIVE>::min_positive }; \
-    inline constexpr NAME NAME::EPSILON { raw_float_traits<PRIMITIVE>::epsilon };           \
-    inline constexpr NAME NAME::INFINITY_ { HUGE() };                                       \
-    inline constexpr NAME NAME::NEG_INFINITY { -HUGE() };                                   \
-    inline constexpr NAME NAME::NAN_ { NAN("") };                                           \
-    inline constexpr U32  NAME::RADIX { static_cast<rstd::uint32_t>(                        \
-        raw_float_traits<PRIMITIVE>::radix) };                                              \
-    inline constexpr U32  NAME::MANTISSA_DIGITS { static_cast<rstd::uint32_t>(              \
-        raw_float_traits<PRIMITIVE>::mantissa_digits) };                                    \
-    inline constexpr U32  NAME::DIGITS { static_cast<rstd::uint32_t>(                       \
-        raw_float_traits<PRIMITIVE>::digits) };                                             \
-    inline constexpr I32  NAME::MIN_EXP { static_cast<rstd::int32_t>(                       \
-        raw_float_traits<PRIMITIVE>::min_exponent) };                                       \
-    inline constexpr I32  NAME::MAX_EXP { static_cast<rstd::int32_t>(                       \
-        raw_float_traits<PRIMITIVE>::max_exponent) };                                       \
-    inline constexpr I32  NAME::MIN_10_EXP { static_cast<rstd::int32_t>(                    \
-        raw_float_traits<PRIMITIVE>::min_exponent_10) };                                    \
-    inline constexpr I32  NAME::MAX_10_EXP {                                                \
-        static_cast<rstd::int32_t>(raw_float_traits<PRIMITIVE>::max_exponent_10)            \
-    }
-
-RSTD_FLOAT_LIMITS(F32, float, __builtin_huge_valf, __builtin_nanf);
-RSTD_FLOAT_LIMITS(F64, double, __builtin_huge_val, __builtin_nan);
-
+#define RSTD_FLOAT_LIMITS(NAME, PRIMITIVE, TAG)                    \
+    template const NAME Floating<PRIMITIVE, TAG>::MIN;             \
+    template const NAME Floating<PRIMITIVE, TAG>::MAX;             \
+    template const NAME Floating<PRIMITIVE, TAG>::MIN_POSITIVE;    \
+    template const NAME Floating<PRIMITIVE, TAG>::EPSILON;         \
+    template const NAME Floating<PRIMITIVE, TAG>::INFINITY_;       \
+    template const NAME Floating<PRIMITIVE, TAG>::NEG_INFINITY;    \
+    template const NAME Floating<PRIMITIVE, TAG>::NAN_;            \
+    template const U32  Floating<PRIMITIVE, TAG>::RADIX;           \
+    template const U32  Floating<PRIMITIVE, TAG>::MANTISSA_DIGITS; \
+    template const U32  Floating<PRIMITIVE, TAG>::DIGITS;          \
+    template const I32  Floating<PRIMITIVE, TAG>::MIN_EXP;         \
+    template const I32  Floating<PRIMITIVE, TAG>::MAX_EXP;         \
+    template const I32  Floating<PRIMITIVE, TAG>::MIN_10_EXP;      \
+    template const I32  Floating<PRIMITIVE, TAG>::MAX_10_EXP;
+RSTD_FLOAT_LIMITS(F32, float, f32_tag)
+RSTD_FLOAT_LIMITS(F64, double, f64_tag)
 #undef RSTD_FLOAT_LIMITS
 
-#define RSTD_FLOAT_CONST(TYPE, NAME, VALUE)               \
-    inline constexpr TYPE TYPE::consts::NAME {            \
-        static_cast<typename TYPE::primitive_type>(VALUE) \
-    }
-
-#define RSTD_FLOAT_CONSTS(TYPE)                                                     \
-    RSTD_FLOAT_CONST(TYPE, PI, 3.14159265358979323846264338327950288L);             \
-    RSTD_FLOAT_CONST(TYPE, TAU, 6.28318530717958647692528676655900577L);            \
-    RSTD_FLOAT_CONST(TYPE, FRAC_PI_2, 1.57079632679489661923132169163975144L);      \
-    RSTD_FLOAT_CONST(TYPE, FRAC_PI_3, 1.04719755119659774615421446109316763L);      \
-    RSTD_FLOAT_CONST(TYPE, FRAC_PI_4, 0.785398163397448309615660845819875721L);     \
-    RSTD_FLOAT_CONST(TYPE, FRAC_PI_6, 0.52359877559829887307710723054658381L);      \
-    RSTD_FLOAT_CONST(TYPE, FRAC_PI_8, 0.39269908169872415480783042290993786L);      \
-    RSTD_FLOAT_CONST(TYPE, FRAC_1_PI, 0.318309886183790671537767526745028724L);     \
-    RSTD_FLOAT_CONST(TYPE, FRAC_2_PI, 0.636619772367581343075535053490057448L);     \
-    RSTD_FLOAT_CONST(TYPE, FRAC_2_SQRT_PI, 1.12837916709551257389615890312154517L); \
-    RSTD_FLOAT_CONST(TYPE, SQRT_2, 1.41421356237309504880168872420969808L);         \
-    RSTD_FLOAT_CONST(TYPE, FRAC_1_SQRT_2, 0.707106781186547524400844362104849039L); \
-    RSTD_FLOAT_CONST(TYPE, E, 2.71828182845904523536028747135266250L);              \
-    RSTD_FLOAT_CONST(TYPE, LOG2_10, 3.32192809488736234787031942948939018L);        \
-    RSTD_FLOAT_CONST(TYPE, LOG2_E, 1.44269504088896340735992468100189214L);         \
-    RSTD_FLOAT_CONST(TYPE, LOG10_2, 0.301029995663981195213738894724493027L);       \
-    RSTD_FLOAT_CONST(TYPE, LOG10_E, 0.434294481903251827651128918916605082L);       \
-    RSTD_FLOAT_CONST(TYPE, LN_2, 0.693147180559945309417232121458176568L);          \
-    RSTD_FLOAT_CONST(TYPE, LN_10, 2.30258509299404568401799145468436421L)
-
-RSTD_FLOAT_CONSTS(F32);
-RSTD_FLOAT_CONSTS(F64);
-
-#undef RSTD_FLOAT_CONSTS
+#define RSTD_FLOAT_CONST(NAME, VALUE)                                                  \
+    template<typename Primitive, typename Tag>                                         \
+    inline constexpr Floating<Primitive, Tag> Floating<Primitive, Tag>::consts::NAME { \
+        static_cast<Primitive>(VALUE)                                                  \
+    };                                                                                 \
+    template const F32 Floating<float, f32_tag>::consts::NAME;                         \
+    template const F64 Floating<double, f64_tag>::consts::NAME;
+RSTD_FLOAT_CONST(PI, 3.14159265358979323846264338327950288L)
+RSTD_FLOAT_CONST(TAU, 6.28318530717958647692528676655900577L)
+RSTD_FLOAT_CONST(FRAC_PI_2, 1.57079632679489661923132169163975144L)
+RSTD_FLOAT_CONST(FRAC_PI_3, 1.04719755119659774615421446109316763L)
+RSTD_FLOAT_CONST(FRAC_PI_4, 0.785398163397448309615660845819875721L)
+RSTD_FLOAT_CONST(FRAC_PI_6, 0.52359877559829887307710723054658381L)
+RSTD_FLOAT_CONST(FRAC_PI_8, 0.39269908169872415480783042290993786L)
+RSTD_FLOAT_CONST(FRAC_1_PI, 0.318309886183790671537767526745028724L)
+RSTD_FLOAT_CONST(FRAC_2_PI, 0.636619772367581343075535053490057448L)
+RSTD_FLOAT_CONST(FRAC_2_SQRT_PI, 1.12837916709551257389615890312154517L)
+RSTD_FLOAT_CONST(SQRT_2, 1.41421356237309504880168872420969808L)
+RSTD_FLOAT_CONST(FRAC_1_SQRT_2, 0.707106781186547524400844362104849039L)
+RSTD_FLOAT_CONST(E, 2.71828182845904523536028747135266250L)
+RSTD_FLOAT_CONST(LOG2_10, 3.32192809488736234787031942948939018L)
+RSTD_FLOAT_CONST(LOG2_E, 1.44269504088896340735992468100189214L)
+RSTD_FLOAT_CONST(LOG10_2, 0.301029995663981195213738894724493027L)
+RSTD_FLOAT_CONST(LOG10_E, 0.434294481903251827651128918916605082L)
+RSTD_FLOAT_CONST(LN_2, 0.693147180559945309417232121458176568L)
+RSTD_FLOAT_CONST(LN_10, 2.30258509299404568401799145468436421L)
 #undef RSTD_FLOAT_CONST
 
 static_assert(sizeof(U8) == sizeof(rstd::byte));

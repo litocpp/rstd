@@ -148,579 +148,24 @@ constexpr auto from_raw_parts_override(U const& self, P ptr) noexcept -> T {
         return T::from_raw_parts(ptr);
 }
 
-/// CRTP base for reference-like pointer types (`ref`, `mut_ref`).
-/// \tparam Self The derived type (CRTP).
-/// \tparam T The pointee type.
-/// \tparam Mutable Whether the reference is mutable.
-export template<typename Self, typename T, bool Mutable>
-struct ref_base {
-private:
-    friend Self;
-
-    constexpr ref_base() noexcept                                   = default;
-    constexpr ref_base(ref_base const&) noexcept                    = default;
-    constexpr auto operator=(ref_base const&) noexcept -> ref_base& = default;
-
-    [[gnu::always_inline]]
-    constexpr auto self() const noexcept -> Self const& {
-        [[unsafe]] { return static_cast<Self const&>(*this); }
-    }
-
-public:
-    using element_type = mtp::rm_ext<T>;
-    using storage_type = ptr_detail::storage_type_t<T>;
-    using value_type   = mtp::cond<Mutable, storage_type, mtp::add_const<storage_type>>;
-
-    constexpr auto operator<=>(const ref_base& other) const noexcept {
-        return self().p <=> other.self().p;
-    }
-
-    constexpr bool operator==(const ref_base& other) const noexcept {
-        return self().p == other.self().p;
-    }
-
-    constexpr bool operator==(const element_type& other) const noexcept {
-        return self().get() == other;
-    }
-
-    constexpr auto as_ref() const noexcept -> ref<T>
-        requires Mutable
-    {
-        return rstd::from_raw_parts<ref<T>>(self());
-    }
-
-    constexpr auto as_ptr() const noexcept -> ptr<T> {
-        return rstd::from_raw_parts<ptr<T>>(self());
-    }
-    constexpr auto as_mut_ptr() const noexcept -> mut_ptr<T>
-        requires Mutable
-    {
-        return rstd::from_raw_parts<mut_ptr<T>>(self());
-    }
-
-    [[gnu::always_inline]]
-    constexpr auto as_raw_ptr() const noexcept -> value_type* {
-        return ptr_detail::element<T>(self().p);
-    }
-
-    [[gnu::always_inline]]
-    constexpr auto as_byte_ptr() const noexcept -> mtp::cond<Mutable, byte, const byte>* {
-        [[unsafe]] { return reinterpret_cast<mtp::cond<Mutable, byte, const byte>*>(self().p); }
-    }
-
-    /// The storage covers count live aligned slots; no MaybeUninit array lifetime is required.
-    [[unsafe]]
-    static constexpr auto from_bytes(mtp::cond<Mutable, byte, const byte>* storage
-                                     [[clang::lifetimebound]],
-                                     usize count) noexcept -> Self
-        requires mtp::DSTArray<T> && ptr_detail::byte_addressed<element_type>
-    {
-        Self result {};
-        result.p      = storage;
-        result.length = count;
-        return result;
-    }
-
-    /// The storage covers one live aligned slot.
-    [[unsafe]]
-    static constexpr auto from_bytes(mtp::cond<Mutable, byte, const byte>* storage
-                                     [[clang::lifetimebound]]) noexcept -> Self
-        requires(! mtp::DST<T>) && ptr_detail::byte_addressed<element_type>
-    {
-        Self result {};
-        result.p = storage;
-        return result;
-    }
-
-    template<typename U>
-    constexpr auto cast() const noexcept -> mut_ptr<U> {
-        using Storage = ptr_detail::storage_type_t<U>;
-        [[unsafe]] { return mut_ptr<U>::from_raw_parts(reinterpret_cast<Storage*>(as_raw_ptr())); }
-    }
-
-    template<typename U>
-    constexpr auto cast_array(usize len = usize()) const noexcept -> mut_ptr<U[]> {
-        using Storage = ptr_detail::storage_type_t<U>;
-        [[unsafe]] {
-            return mut_ptr<U[]>::from_raw_parts(reinterpret_cast<Storage*>(as_raw_ptr()), len);
-        }
-    }
-
-    /// \name Normal
-    /// @{
-    /// The pointee is live, initialized and suitably aligned for this borrow.
-    [[unsafe]]
-    static constexpr auto from_raw_parts(value_type* p [[clang::lifetimebound]]) noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        Self result {};
-        result.p = ptr_detail::address<T>(p);
-        return result;
-    }
-
-    static constexpr auto from_ref(value_type& value [[clang::lifetimebound]]) noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        [[unsafe]] { return Self::from_raw_parts(rstd::addressof(value)); }
-    }
-
-    static auto from_ref(value_type&&) -> Self = delete;
-    /// @}
-
-    /// \name Requires: DSTArray
-    /// @{
-    constexpr decltype(auto) operator[](usize i) const noexcept
-        requires mtp::DSTArray<T>
-    {
-        return self().element_at(i);
-    }
-
-    /// Borrows the indexed range, panicking if its bounds are invalid.
-    template<slice_::RangeIndex Index = iter::Range<usize>>
-    constexpr auto operator[](Index indices) const noexcept -> Self
-        requires mtp::DSTArray<T>;
-
-    constexpr auto len() const noexcept -> usize
-        requires mtp::DSTArray<T>
-    {
-        return self().length;
-    }
-
-    constexpr auto is_empty() const noexcept -> bool
-        requires mtp::DSTArray<T>
-    {
-        return len() == usize();
-    }
-
-    constexpr auto subslice(usize start, usize count) const noexcept -> Self
-        requires mtp::DSTArray<T>
-    {
-        if (! contains_range(start, count)) [[unlikely]]
-            ptr_detail::panic_slice_index();
-        if (count == usize()) return {};
-        [[unsafe]] {
-            if constexpr (Mutable)
-                return get_unchecked_mut(start, count);
-            else
-                return get_unchecked(start, count);
-        }
-    }
-
-    constexpr auto get(usize index) const noexcept -> Option<ref<element_type>>
-        requires mtp::DSTArray<T>;
-    /// Borrows count elements starting at start, or returns None if out of bounds.
-    constexpr auto get(usize start, usize count) const noexcept -> Option<ref<T>>
-        requires mtp::DSTArray<T>;
-    template<slice_::RangeIndex Index = iter::Range<usize>>
-    constexpr auto get(Index indices) const noexcept -> Option<ref<T>>
-        requires mtp::DSTArray<T>;
-    constexpr auto get_mut(usize index) const noexcept -> Option<mut_ref<element_type>>
-        requires Mutable && mtp::DSTArray<T>;
-    constexpr auto get_mut(usize start, usize count) const noexcept -> Option<mut_ref<T>>
-        requires Mutable && mtp::DSTArray<T>;
-    template<slice_::RangeIndex Index = iter::Range<usize>>
-    constexpr auto get_mut(Index indices) const noexcept -> Option<mut_ref<T>>
-        requires Mutable && mtp::DSTArray<T>;
-
-    /// The index must be less than len().
-    [[unsafe]]
-    constexpr auto get_unchecked(usize index) const noexcept -> ref<element_type>
-        requires mtp::DSTArray<T>
-    {
-        [[unsafe]] { return offset_ptr(index).as_ref(); }
-    }
-
-    /// The index must be less than len().
-    [[unsafe]]
-    constexpr auto get_unchecked_mut(usize index) const noexcept -> mut_ref<element_type>
-        requires Mutable && mtp::DSTArray<T>
-    {
-        [[unsafe]] { return offset_ptr(index).as_mut_ref(); }
-    }
-
-    /// Requires start <= len() and count <= len() - start.
-    [[unsafe]]
-    constexpr auto get_unchecked(usize start, usize count) const noexcept -> ref<T>
-        requires mtp::DSTArray<T>
-    {
-        [[unsafe]] { return ref<T>::from_raw_parts(offset_ptr(start).as_raw_ptr(), count); }
-    }
-
-    /// Requires an in-bounds range. Half-open bounds satisfy start <= end <= len().
-    /// Inclusive bounds satisfy end < len() and start <= end + 1.
-    /// Missing bounds default to zero or len(). Out-of-bounds ranges cause undefined behavior.
-    template<slice_::RangeIndex Index = iter::Range<usize>>
-    [[unsafe]]
-    constexpr auto get_unchecked(Index indices) const noexcept -> ref<T>
-        requires mtp::DSTArray<T>;
-
-    /// Requires start <= len() and count <= len() - start.
-    [[unsafe]]
-    constexpr auto get_unchecked_mut(usize start, usize count) const noexcept -> mut_ref<T>
-        requires Mutable && mtp::DSTArray<T>
-    {
-        [[unsafe]] { return mut_ref<T>::from_raw_parts(offset_ptr(start).as_raw_ptr(), count); }
-    }
-
-    /// Borrows a mutable subrange with the same bounds preconditions as get_unchecked.
-    template<slice_::RangeIndex Index = iter::Range<usize>>
-    [[unsafe]]
-    constexpr auto get_unchecked_mut(Index indices) const noexcept -> mut_ref<T>
-        requires Mutable && mtp::DSTArray<T>;
-
-    // Endpoints borrow the backing storage, not the view object; empty views return None.
-    constexpr auto first() const noexcept -> Option<ref<element_type>>
-        requires mtp::DSTArray<T>;
-    constexpr auto last() const noexcept -> Option<ref<element_type>>
-        requires mtp::DSTArray<T>;
-    constexpr auto first_mut() const noexcept -> Option<mut_ref<element_type>>
-        requires Mutable && mtp::DSTArray<T>;
-    constexpr auto last_mut() const noexcept -> Option<mut_ref<element_type>>
-        requires Mutable && mtp::DSTArray<T>;
-
-    /// Iterates over shared borrows of the elements, including on mutable slices.
-    constexpr auto iter() const -> iter::SliceIter<element_type>
-        requires mtp::DSTArray<T>;
-    constexpr auto iter_mut() -> iter::SliceIterMut<element_type>
-        requires Mutable && mtp::DSTArray<T>;
-
-    /// Overlapping windows are always read-only.
-    constexpr auto windows(usize width) const -> slice_::Windows<element_type>
-        requires mtp::DSTArray<T>;
-    constexpr auto chunks(usize width) const -> slice_::Chunks<element_type>
-        requires mtp::DSTArray<T>;
-    constexpr auto chunks_mut(usize width) -> slice_::ChunksMut<element_type>
-        requires Mutable && mtp::DSTArray<T>;
-    constexpr auto chunks_exact(usize width) const -> slice_::ChunksExact<element_type>
-        requires mtp::DSTArray<T>;
-    constexpr auto chunks_exact_mut(usize width) -> slice_::ChunksExactMut<element_type>
-        requires Mutable && mtp::DSTArray<T>;
-    template<typename P>
-    constexpr auto chunk_by(P predicate) const -> slice_::ChunkBy<element_type, P>
-        requires mtp::DSTArray<T>;
-    template<typename P>
-    constexpr auto chunk_by_mut(P predicate) -> slice_::ChunkByMut<element_type, P>
-        requires Mutable && mtp::DSTArray<T>;
-
-    /// The address and length describe a live initialized range for this borrow.
-    [[unsafe]]
-    static constexpr auto from_raw_parts(value_type* p [[clang::lifetimebound]],
-                                         usize       length) noexcept -> Self
-        requires mtp::DSTArray<T> && mtp::same_as<Self, mtp::cond<Mutable, mut_ref<T>, ref<T>>>
-    {
-        Self result {};
-        result.p      = ptr_detail::address<T>(p);
-        result.length = length;
-        return result;
-    }
-
-    constexpr auto metadata() const noexcept
-        requires mtp::DSTArray<T>
-    {
-        return len();
-    }
-    /// @}
-
-private:
-    constexpr bool contains_range(usize start, usize count) const noexcept
-        requires mtp::DSTArray<T>
-    {
-        return start <= len() && count <= len() - start;
-    }
-
-    [[unsafe]]
-    constexpr auto offset_ptr(usize index) const noexcept
-        requires mtp::DSTArray<T>
-    {
-        using Pointer = mtp::cond<Mutable, mut_ptr<element_type>, ptr<element_type>>;
-        [[unsafe]] { return Pointer::from_raw_parts(as_raw_ptr()).add(index); }
-    }
-};
-
-/// CRTP base for raw pointer types (`ptr`, `mut_ptr`).
-/// \tparam Self The derived type (CRTP).
-/// \tparam T The pointee type.
-/// \tparam Mutable Whether the pointer is mutable.
-export template<typename Self, typename T, bool Mutable>
-struct ptr_base {
-private:
-    [[gnu::always_inline]]
-    constexpr auto self() const noexcept -> Self const& {
-        [[unsafe]] { return static_cast<Self const&>(*this); }
-    }
-
-    [[gnu::always_inline]]
-    constexpr auto self() noexcept -> Self& {
-        [[unsafe]] { return static_cast<Self&>(*this); }
-    }
-
-public:
-    using element_type = mtp::rm_ext<T>;
-    using storage_type = ptr_detail::storage_type_t<T>;
-    using value_type   = mtp::cond<Mutable, storage_type, mtp::add_const<storage_type>>;
-
-    /// Accesses a member of a live, initialized and suitably aligned pointee.
-    [[unsafe]]
-    constexpr value_type* operator->() const noexcept
-        requires(! mtp::same_as<element_type, u8>)
-    {
-        return ptr_detail::element<T>(self().p);
-    }
-    /// Dereferences a live, initialized and suitably aligned pointee.
-    [[unsafe]]
-    constexpr decltype(auto) operator*() const noexcept {
-        [[unsafe]] { return self().get(); }
-    }
-
-    constexpr auto operator<=>(const ptr_base& other) const noexcept {
-        return self().p <=> other.self().p;
-    }
-
-    constexpr bool operator==(const ptr_base& other) const noexcept {
-        return self().p == other.self().p;
-    }
-
-    /// Compares the value of a live, initialized and suitably aligned pointee.
-    [[unsafe]]
-    constexpr bool operator==(const element_type& other) const noexcept {
-        [[unsafe]] { return self().get() == other; }
-    }
-    constexpr bool operator==(std::nullptr_t) const noexcept { return self().p == nullptr; }
-
-    constexpr auto as_ptr() const noexcept -> ptr<T>
-        requires Mutable
-    {
-        return rstd::from_raw_parts<ptr<T>>(self());
-    }
-
-    /// Borrows a live, initialized and suitably aligned pointee or range.
-    [[unsafe]]
-    constexpr auto as_ref() const noexcept -> ref<T> {
-        return rstd::from_raw_parts<ref<T>>(self());
-    }
-
-    /// Mutably borrows a live, initialized and suitably aligned pointee with exclusive access.
-    [[unsafe]]
-    constexpr auto as_mut_ref() const noexcept -> mut_ref<T>
-        requires Mutable
-    {
-        return rstd::from_raw_parts<mut_ref<T>>(self());
-    }
-
-    constexpr operator value_type*() const noexcept { return ptr_detail::element<T>(self().p); }
-
-    /// Offsets within the same array or to its one-past-the-end position.
-    [[unsafe]]
-    constexpr auto add(usize count) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        auto result = self();
-        if (count != usize()) {
-            [[unsafe]] { result.p += count.to_primitive() * ptr_detail::stride<T>(); }
-        }
-        return result;
-    }
-
-    /// Offsets within the same array or to its one-past-the-end position.
-    [[unsafe]]
-    constexpr auto sub(usize count) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        auto result = self();
-        if (count != usize()) {
-            [[unsafe]] { result.p -= count.to_primitive() * ptr_detail::stride<T>(); }
-        }
-        return result;
-    }
-
-    /// Offsets within the same array or to its one-past-the-end position.
-    [[unsafe]]
-    constexpr auto offset(isize count) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        auto result = self();
-        if (count != isize()) {
-            [[unsafe]] {
-                result.p += count.to_primitive() * static_cast<ptrdiff_t>(ptr_detail::stride<T>());
-            }
-        }
-        return result;
-    }
-
-    /// Uses the same range precondition as add().
-    [[unsafe]]
-    constexpr auto operator+(usize count) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        [[unsafe]] { return add(count); }
-    }
-
-    /// Uses the same range precondition as sub().
-    [[unsafe]]
-    constexpr auto operator-(usize count) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        [[unsafe]] { return sub(count); }
-    }
-
-    /// Uses the same range precondition as add().
-    [[unsafe]]
-    constexpr auto operator++() noexcept -> Self&
-        requires(! mtp::DST<T>)
-    {
-        [[unsafe]] { self() = add(usize(1)); }
-        return self();
-    }
-
-    /// Uses the same range precondition as sub().
-    [[unsafe]]
-    constexpr auto operator--() noexcept -> Self&
-        requires(! mtp::DST<T>)
-    {
-        [[unsafe]] { self() = sub(usize(1)); }
-        return self();
-    }
-
-    /// Unequal pointers must address the same array, and their difference must fit ptrdiff_t.
-    [[unsafe]]
-    constexpr auto distance_to(Self other) const noexcept -> ptrdiff_t
-        requires(! mtp::DST<T>)
-    {
-        if (other.p == self().p) return 0;
-        [[unsafe]] {
-            return (other.p - self().p) / static_cast<ptrdiff_t>(ptr_detail::stride<T>());
-        }
-    }
-
-    /// Offsets within the same byte storage or to its one-past-the-end position.
-    [[unsafe]]
-    constexpr auto byte_add(usize bytes) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        auto result = self();
-        if (bytes != usize()) {
-            using RawByte = mtp::cond<Mutable, byte, mtp::add_const<byte>>;
-            [[unsafe]] {
-                auto raw = reinterpret_cast<RawByte*>(result.p) + bytes.to_primitive();
-                result.p = ptr_detail::address<T>(reinterpret_cast<value_type*>(raw));
-            }
-        }
-        return result;
-    }
-
-    /// Offsets within the same byte storage or to its one-past-the-end position.
-    [[unsafe]]
-    constexpr auto byte_sub(usize bytes) const noexcept -> Self
-        requires(! mtp::DST<T>)
-    {
-        auto result = self();
-        if (bytes != usize()) {
-            using RawByte = mtp::cond<Mutable, byte, mtp::add_const<byte>>;
-            [[unsafe]] {
-                auto raw = reinterpret_cast<RawByte*>(result.p) - bytes.to_primitive();
-                result.p = ptr_detail::address<T>(reinterpret_cast<value_type*>(raw));
-            }
-        }
-        return result;
-    }
-
-    constexpr void reset() noexcept {
-        self().p = nullptr;
-        if constexpr (mtp::DSTArray<T>) {
-            self().length = usize();
-        }
-    }
-
-    [[gnu::always_inline]]
-    constexpr auto as_raw_ptr() const noexcept -> value_type* {
-        return ptr_detail::element<T>(self().p);
-    }
-
-    [[gnu::always_inline]]
-    constexpr auto as_byte_ptr() const noexcept -> mtp::cond<Mutable, byte, const byte>* {
-        [[unsafe]] { return reinterpret_cast<mtp::cond<Mutable, byte, const byte>*>(self().p); }
-    }
-
-    /// The storage covers count aligned slots; no MaybeUninit array lifetime is required.
-    static constexpr auto from_bytes(mtp::cond<Mutable, byte, const byte>* storage
-                                     [[clang::lifetimebound]],
-                                     usize count) noexcept -> Self
-        requires mtp::DSTArray<T> && ptr_detail::byte_addressed<element_type>
-    {
-        return { .p = storage, .length = count };
-    }
-
-    static constexpr auto from_bytes(mtp::cond<Mutable, byte, const byte>* storage
-                                     [[clang::lifetimebound]]) noexcept -> Self
-        requires(! mtp::DST<T>) && ptr_detail::byte_addressed<element_type>
-    {
-        return { .p = storage };
-    }
-
-    template<typename U>
-    constexpr auto cast() const noexcept -> mut_ptr<U> {
-        using Storage = ptr_detail::storage_type_t<U>;
-        [[unsafe]] { return mut_ptr<U>::from_raw_parts(reinterpret_cast<Storage*>(as_raw_ptr())); }
-    }
-
-    template<typename U>
-    constexpr auto cast_array(usize len = usize()) const noexcept -> mut_ptr<U[]> {
-        using Storage = ptr_detail::storage_type_t<U>;
-        [[unsafe]] {
-            return mut_ptr<U[]>::from_raw_parts(reinterpret_cast<Storage*>(as_raw_ptr()), len);
-        }
-    }
-
-    /// \name Normal
-    /// @{
-    static constexpr auto from_raw_parts(value_type* p [[clang::lifetimebound]]) noexcept -> Self
-        requires(! mtp::DST<T>) && mtp::is_aggregate<Self>
-    {
-        return { .p = ptr_detail::address<T>(p) };
-    }
-    /// @}
-
-    /// \name Requires: DSTArray
-    /// @{
-    /// The pointer must address a live range containing the indexed element.
-    [[unsafe]]
-    constexpr decltype(auto) operator[](usize i) const noexcept
-        requires mtp::DSTArray<T>
-    {
-        [[unsafe]] { return self().element_at(i); }
-    }
-
-    constexpr auto len() const noexcept
-        requires mtp::DSTArray<T>
-    {
-        return self().length;
-    }
-
-    static constexpr auto from_raw_parts(value_type* p [[clang::lifetimebound]],
-                                         usize       length) noexcept -> Self
-        requires mtp::DSTArray<T> && mtp::is_aggregate<Self>
-    {
-        return { .p = ptr_detail::address<T>(p), .length = length };
-    }
-
-    constexpr auto metadata() const noexcept
-        requires mtp::DSTArray<T>
-    {
-        return len();
-    }
-    /// @}
-};
+#define RSTD_POINTER_TYPES(MUTABLE)                                                      \
+private:                                                                                 \
+    static constexpr bool Mutable = MUTABLE;                                             \
+                                                                                         \
+public:                                                                                  \
+    using element_type = mtp::rm_ext<T>;                                                 \
+    using storage_type = ptr_detail::storage_type_t<T>;                                  \
+    using pointee_type = mtp::cond<Mutable, storage_type, mtp::add_const<storage_type>>; \
+    using value_type   = mtp::cond<mtp::DSTArray<T>, element_type, pointee_type>;
 
 template<typename T>
-struct [[safety::borrowed]] ref : ref_base<ref<T>, T, false> {
+struct [[safety::borrowed]] ref {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(ref)
-
-    using storage_type = ptr_detail::storage_type_t<T>;
+    RSTD_POINTER_TYPES(false)
 
 private:
-    friend ref_base<ref<T>, T, false>;
     ptr_detail::address_type_t<T> const* p { nullptr };
 
 public:
@@ -740,22 +185,23 @@ public:
         if (p == nullptr) ptr_detail::panic_empty_ref();
         return *this;
     }
+
+#include "address_methods.inc"
+#include "ref_methods.inc"
+#include "ref_scalar.inc"
 };
 
 template<mtp::DSTArray T>
 struct [[safety::borrowed]]
-ref<T> : ref_base<ref<T>, T, false> {
+ref<T> {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(ref)
+    RSTD_POINTER_TYPES(false)
 
-    using element_type  = mtp::rm_ext<T>;
-    using storage_type  = ptr_detail::storage_type_t<T>;
-    using value_type    = element_type;
     using metadata_type = usize;
 
 private:
-    friend ref_base<ref<T>, T, false>;
     ptr_detail::address_type_t<T> const* p { nullptr };
     metadata_type                        length {};
 
@@ -812,30 +258,85 @@ public:
     constexpr auto begin() const noexcept { return ptr_detail::SliceIterator<ref>(*this, usize()); }
 
     constexpr auto end() const noexcept { return ptr_detail::SliceIterator<ref>(*this, length); }
+
+#include "address_methods.inc"
+#include "ref_methods.inc"
+#include "slice_methods.inc"
 };
 
 template<typename T>
-struct [[safety::borrowed]] mut_ref : ref_base<mut_ref<T>, T, true> {
+struct [[safety::borrowed]] mut_ref {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(mut_ref)
-
-    using storage_type = ptr_detail::storage_type_t<T>;
+    RSTD_POINTER_TYPES(true)
 
 private:
-    friend ref_base<mut_ref<T>, T, true>;
     ptr_detail::address_type_t<T>* p { nullptr };
 
 public:
+    constexpr mut_ref() noexcept               = default;
+    constexpr mut_ref(mut_ref const&) noexcept = default;
+    constexpr mut_ref(mut_ref&&) noexcept      = default;
+    constexpr auto operator=(mut_ref const&) noexcept -> mut_ref&
+        requires(! mtp::same_as<T, u8>)
+    = default;
+    constexpr auto operator=(mut_ref&&) noexcept -> mut_ref&
+        requires(! mtp::same_as<T, u8>)
+    = default;
+
+    [[unsafe]]
+    constexpr explicit mut_ref(byte* value [[clang::lifetimebound]]) noexcept
+        requires mtp::same_as<T, u8>
+        : p(value) {}
+
     [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
-    constexpr auto get() const noexcept -> T const& {
+    constexpr decltype(auto) get() const noexcept {
         if (p == nullptr) ptr_detail::panic_empty_ref();
-        [[unsafe]] { return *ptr_detail::element<T>(p); }
+        [[unsafe]] {
+            if constexpr (mtp::same_as<T, u8>)
+                return u8::from_byte(*p);
+            else
+                return static_cast<T const&>(*ptr_detail::element<T>(p));
+        }
     }
+
     [[clang::annotate("safety::borrow_transfer", -1, "", "")]]
-    constexpr auto get_mut() noexcept -> T& {
+    constexpr decltype(auto) get_mut() noexcept {
         if (p == nullptr) ptr_detail::panic_empty_ref();
-        [[unsafe]] { return *ptr_detail::element<T>(p); }
+        if constexpr (mtp::same_as<T, u8>)
+            return mut_ref(*this);
+        else [[unsafe]] {
+            return *ptr_detail::element<T>(p);
+        }
+    }
+
+    constexpr auto operator=(u8 value) noexcept -> mut_ref&
+        requires mtp::same_as<T, u8>
+    {
+        if (p == nullptr) ptr_detail::panic_empty_ref();
+        [[unsafe]] { *p = value.to_byte(); }
+        return *this;
+    }
+
+    constexpr auto operator=(mut_ref const& other) noexcept -> mut_ref&
+        requires mtp::same_as<T, u8>
+    {
+        if (p == nullptr || other.p == nullptr) ptr_detail::panic_empty_ref();
+        [[unsafe]] { *p = *other.p; }
+        return *this;
+    }
+
+    constexpr auto operator=(mut_ref&& other) noexcept -> mut_ref&
+        requires mtp::same_as<T, u8>
+    {
+        return *this = static_cast<mut_ref const&>(other);
+    }
+
+    constexpr operator u8() const noexcept
+        requires mtp::same_as<T, u8>
+    {
+        return get();
     }
 
     constexpr auto deref() const noexcept -> ref<T> {
@@ -846,80 +347,21 @@ public:
         if (p == nullptr) ptr_detail::panic_empty_ref();
         return *this;
     }
-};
 
-template<>
-struct [[safety::borrowed]] mut_ref<u8> : ref_base<mut_ref<u8>, u8, true> {
-    USE_TRAIT(mut_ref)
-
-    using storage_type = byte;
-
-private:
-    friend ref_base<mut_ref<u8>, u8, true>;
-    byte* p { nullptr };
-
-public:
-    constexpr mut_ref() noexcept = default;
-    /// The storage must contain a live byte for the duration of this borrow.
-    [[unsafe]]
-    constexpr explicit mut_ref(byte* value [[clang::lifetimebound]]) noexcept
-        : p(value) {}
-    constexpr mut_ref(mut_ref const&) noexcept = default;
-    constexpr mut_ref(mut_ref&&) noexcept      = default;
-
-    /// The storage must contain a live byte for the duration of this borrow.
-    [[unsafe]]
-    static constexpr auto from_raw_parts(byte* value [[clang::lifetimebound]]) noexcept -> mut_ref {
-        [[unsafe]] { return mut_ref(value); }
-    }
-
-    constexpr auto get() const noexcept -> u8 {
-        if (p == nullptr) ptr_detail::panic_empty_ref();
-        [[unsafe]] { return u8::from_byte(*p); }
-    }
-    constexpr auto get_mut() noexcept -> mut_ref {
-        if (p == nullptr) ptr_detail::panic_empty_ref();
-        return *this;
-    }
-
-    constexpr auto operator=(u8 value) noexcept -> mut_ref& {
-        if (p == nullptr) ptr_detail::panic_empty_ref();
-        [[unsafe]] { *p = value.to_byte(); }
-        return *this;
-    }
-
-    constexpr auto operator=(mut_ref const& other) noexcept -> mut_ref& {
-        if (p == nullptr || other.p == nullptr) ptr_detail::panic_empty_ref();
-        [[unsafe]] { *p = *other.p; }
-        return *this;
-    }
-
-    constexpr auto operator=(mut_ref&& other) noexcept -> mut_ref& {
-        return *this = static_cast<mut_ref const&>(other);
-    }
-
-    constexpr operator u8() const noexcept { return get(); }
-
-    constexpr auto deref() const noexcept -> ref<u8> {
-        if (p == nullptr) ptr_detail::panic_empty_ref();
-        return this->as_ref();
-    }
-    constexpr auto deref_mut() noexcept -> mut_ref { return get_mut(); }
+#include "address_methods.inc"
+#include "ref_methods.inc"
+#include "ref_scalar.inc"
 };
 
 template<mtp::DSTArray T>
 struct [[safety::borrowed]]
-mut_ref<T> : ref_base<mut_ref<T>, T, true> {
+mut_ref<T> {
     static_assert(! mtp::is_const<T>);
 
     USE_TRAIT(mut_ref)
-
-    using element_type = mtp::rm_ext<T>;
-    using storage_type = ptr_detail::storage_type_t<T>;
-    using value_type   = element_type;
+    RSTD_POINTER_TYPES(true)
 
 private:
-    friend ref_base<mut_ref<T>, T, true>;
     ptr_detail::address_type_t<T>* p { nullptr };
     usize                          length {};
 
@@ -953,6 +395,10 @@ public:
 
     constexpr auto begin() const noexcept { return this->as_ref().begin(); }
     constexpr auto end() const noexcept { return this->as_ref().end(); }
+
+#include "address_methods.inc"
+#include "ref_methods.inc"
+#include "slice_methods.inc"
 };
 
 template<typename T>
@@ -977,11 +423,10 @@ struct Impl<ops::DerefMut, mut_ref<T>> : ImplBase<mut_ref<T>> {
 };
 
 template<typename T>
-struct ptr : ptr_base<ptr<T>, T, false> {
+struct ptr {
     static_assert(! mtp::is_const<T>);
     using Self = ptr;
-
-    using storage_type = ptr_detail::storage_type_t<T>;
+    RSTD_POINTER_TYPES(false)
 
     ptr_detail::address_type_t<T> const* p { nullptr };
 
@@ -996,18 +441,20 @@ struct ptr : ptr_base<ptr<T>, T, false> {
             }
         }
     }
+
+#include "address_methods.inc"
+#include "ptr_methods.inc"
+#include "ptr_scalar.inc"
 };
 
 template<mtp::DSTArray T>
-struct ptr<T> : ptr_base<ptr<T>, T, false> {
+struct ptr<T> {
     static_assert(! mtp::is_const<T>);
-    using element_type = mtp::rm_ext<T>;
-    using storage_type = ptr_detail::storage_type_t<T>;
-    using value_type   = element_type;
-    using Self         = ptr;
+    using Self = ptr;
+    RSTD_POINTER_TYPES(false)
 
     ptr_detail::address_type_t<T> const* p { nullptr };
-    usize                                length;
+    usize                                length {};
 
     /// The pointer must address a live range containing the indexed element.
     [[unsafe]]
@@ -1021,14 +468,17 @@ struct ptr<T> : ptr_base<ptr<T>, T, false> {
             }
         }
     }
+
+#include "address_methods.inc"
+#include "ptr_methods.inc"
+#include "ptr_slice.inc"
 };
 
 template<typename T>
-struct mut_ptr : ptr_base<mut_ptr<T>, T, true> {
+struct mut_ptr {
     static_assert(! mtp::is_const<T>);
     using Self = mut_ptr;
-
-    using storage_type = ptr_detail::storage_type_t<T>;
+    RSTD_POINTER_TYPES(true)
 
     ptr_detail::address_type_t<T>* p { nullptr };
 
@@ -1043,19 +493,21 @@ struct mut_ptr : ptr_base<mut_ptr<T>, T, true> {
             }
         }
     }
+
+#include "address_methods.inc"
+#include "ptr_methods.inc"
+#include "ptr_scalar.inc"
 };
 
 template<typename T>
     requires mtp::DSTArray<T>
-struct mut_ptr<T> : ptr_base<mut_ptr<T>, T, true> {
+struct mut_ptr<T> {
     static_assert(! mtp::is_const<T>);
-    using element_type = mtp::rm_ext<T>;
-    using storage_type = ptr_detail::storage_type_t<T>;
-    using value_type   = element_type;
-    using Self         = mut_ptr;
+    using Self = mut_ptr;
+    RSTD_POINTER_TYPES(true)
 
     ptr_detail::address_type_t<T>* p { nullptr };
-    usize                          length;
+    usize                          length {};
 
     /// The pointer must address a live range containing the element with exclusive access.
     [[unsafe]]
@@ -1069,7 +521,13 @@ struct mut_ptr<T> : ptr_base<mut_ptr<T>, T, true> {
             }
         }
     }
+
+#include "address_methods.inc"
+#include "ptr_methods.inc"
+#include "ptr_slice.inc"
 };
+
+#undef RSTD_POINTER_TYPES
 
 /// A borrowed reference to a contiguous sequence of `T`, analogous to Rust's `&[T]`.
 /// \tparam T The element type.

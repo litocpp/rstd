@@ -16,10 +16,8 @@ struct NonNull;
 } // namespace rstd::ptr_::non_null
 
 template<typename T, typename NonePayload, typename SomePayload>
-struct option_storage<rstd::ptr_::non_null::NonNull<T>, NonePayload, SomePayload>
-    : zero_niche_option_storage<NonePayload, SomePayload> {
-    using base = zero_niche_option_storage<NonePayload, SomePayload>;
-    using base::base;
+struct option_storage<rstd::ptr_::non_null::NonNull<T>, NonePayload, SomePayload> {
+    using type = zero_niche_option_storage<NonePayload, SomePayload>;
 
     static_assert(sizeof(SomePayload) == sizeof(rstd::ptr_::non_null::NonNull<T>));
 };

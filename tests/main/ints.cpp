@@ -622,3 +622,18 @@ TEST(IntArithmetic, UncheckedProfileWrapsOrdinaryOverflow) {
     EXPECT_EQ(--zero, u8::MAX);
 }
 #endif
+
+template<typename T>
+concept ByteMethods = requires(T v) {
+    T::from_byte(v.to_byte());
+    v.is_ascii();
+};
+
+template<typename T>
+concept MixedSignedAddition = requires(T v) { v.checked_add_signed(i32()); };
+
+static_assert(ByteMethods<u8> && ! ByteMethods<u16>);
+static_assert(MixedSignedAddition<u32> && ! MixedSignedAddition<i32>);
+static_assert(! mtp::same_as<u64, usize> && ! mtp::same_as<i64, isize>);
+static_assert(usize::MAX.to_primitive() == rstd::size_t(-1));
+static_assert(mtp::same_as<decltype(&u32::to_primitive), rstd::uint32_t (u32::*)() const noexcept>);

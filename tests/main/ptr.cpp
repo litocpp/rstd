@@ -166,3 +166,44 @@ TEST(Ptr, VecByteStoragePreservesAlignmentAndMoveCount) {
     }
     EXPECT_EQ(drops, 4);
 }
+
+namespace
+{
+template<typename View>
+concept WritableSlice = requires(View v) {
+    v.get_mut(usize());
+    v.iter_mut();
+    v.chunks_mut(usize(1));
+};
+
+template<typename View>
+concept TemporaryBorrow = requires { View::from_ref(int(1)); };
+
+template<typename View>
+concept MutableCast = requires(View v) { v.template cast<int>(); };
+
+static_assert(! WritableSlice<rstd::ref<int[]>> && WritableSlice<rstd::mut_ref<int[]>>);
+static_assert(! TemporaryBorrow<rstd::ref<int>> && ! TemporaryBorrow<rstd::mut_ref<int>>);
+static_assert(! MutableCast<rstd::ptr<int>> && ! MutableCast<rstd::ref<int>>);
+static_assert(MutableCast<rstd::mut_ptr<int>>);
+static_assert(sizeof(rstd::ref<int>) == sizeof(int*));
+static_assert(sizeof(rstd::mut_ptr<int[]>) == sizeof(int*) + sizeof(usize));
+static_assert(rstd::mtp::is_standard_layout<rstd::ref<int[]>>);
+static_assert(rstd::mtp::triv_copyable<rstd::mut_ref<int>>);
+static_assert(rstd::mtp::triv_copyable<rstd::ptr<int[]>>);
+static_assert(! rstd::mtp::triv_assign_move<rstd::mut_ref<u8>>);
+
+constexpr bool borrow_assignment() {
+    int  x = 1, y = 2;
+    auto view      = rstd::mut_ref<int>::from_ref(x);
+    view           = rstd::mut_ref<int>::from_ref(y);
+    view.get_mut() = 3;
+    rstd::byte data[] { rstd::byte { 1 }, rstd::byte { 2 } };
+    auto       bytes = rstd::mut_ref<u8[]>::from_array(data);
+    bytes[usize()]   = bytes[usize(1)];
+    int left[] { x, y }, right[] { 1, 3 };
+    return data[0] == rstd::byte { 2 } &&
+           rstd::ref<int[]>::from_array(left) == rstd::ref<int[]>::from_array(right);
+}
+static_assert(borrow_assignment());
+} // namespace

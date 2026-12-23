@@ -85,15 +85,40 @@ auto unwrap_failed(ref<str> msg, rstd::source_location loc) -> void {
 }
 
 template<typename T, typename E>
-struct result_base {
-    template<typename, typename>
-    friend class result::Result;
+inline constexpr bool matching_result = false;
 
-protected:
-    constexpr auto _cast() -> Result<T, E>& { return static_cast<Result<T, E>&>(*this); }
-    constexpr auto _cast() const -> const Result<T, E>& {
-        return static_cast<const Result<T, E>&>(*this);
-    }
+template<typename T, typename E>
+inline constexpr bool matching_result<Result<T, E>, E> = true;
+
+struct ok_tag {};
+struct err_tag {};
+
+namespace rstd::result
+{
+
+inline constexpr auto ok_index  = choice_detail::in_place_index<0>;
+inline constexpr auto err_index = choice_detail::in_place_index<1>;
+
+/// A type that represents either success (`Ok`) or failure (`Err`).
+/// \tparam T The type of the success value.
+/// \tparam E The type of the error value.
+export template<typename T, typename E>
+class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result {
+    template<typename, typename>
+    friend struct rstd::Impl;
+    template<typename, typename>
+    friend class Result;
+
+    using Self          = Result;
+    using traits        = result_traits<Result<T, E>>;
+    using union_value_t = typename traits::union_value_t;
+    using union_error_t = typename traits::union_error_t;
+
+    using storage_type = choice_detail::storage<union_value_t, union_error_t>;
+    static constexpr bool trivial_move_assignment = mtp::triv_move<storage_type> &&
+                                                    mtp::triv_assign_move<storage_type> &&
+                                                    mtp::triv_drop<storage_type>;
+    storage_type          storage_;
 
     template<rstd::int32_t I, typename U>
         requires mtp::same_as<mtp::rm_cvf<U>, Result<T, E>>
@@ -116,62 +141,192 @@ protected:
 
     template<rstd::int32_t I>
     constexpr decltype(auto) _get() & {
-        return result_base::template _get<I>(static_cast<Result<T, E>&>(*this));
+        return _get<I>(*this);
     }
 
     template<rstd::int32_t I>
     constexpr decltype(auto) _get() && {
-        return result_base::template _get<I>(static_cast<Result<T, E>&&>(*this));
+        return _get<I>(rstd::move(*this));
     }
 
     template<rstd::int32_t I>
     constexpr decltype(auto) _get() const& {
-        return result_base::template _get<I>(static_cast<const Result<T, E>&>(*this));
+        return _get<I>(*this);
     }
     template<rstd::int32_t I>
     constexpr decltype(auto) _get() const&& {
-        return result_base::template _get<I>(static_cast<const Result<T, E>&&>(*this));
+        return _get<I>(rstd::move(*this));
     }
 
     template<rstd::int32_t I>
     constexpr decltype(auto) _get_move() {
-        return result_base::template _get<I>(static_cast<Result<T, E>&&>(*this));
-    }
-
-    template<rstd::int32_t I, typename U>
-    constexpr decltype(auto) _self_get(U&& self) const {
-        return result_base::template _get<I>(rstd::forward<U>(self));
+        return _get<I>(rstd::move(*this));
     }
 
     template<typename V>
-    constexpr void _construct_val(V&& val) {
-        _cast()._replace_ok(rstd::forward<V>(val));
-    }
-    template<typename V>
-    constexpr void _construct_err(V&& err) {
-        _cast()._replace_err(rstd::forward<V>(err));
-    }
-
-    template<typename V>
-    constexpr void _assign_val(V&& v) {
-        _cast()._replace_ok(rstd::forward<V>(v));
+    [[nodiscard]]
+    static constexpr auto make_ok(V&& val) -> storage_type {
+        if constexpr (mtp::is_ref<T>) {
+            return storage_type(ok_index, rstd::addressof(val));
+        } else {
+            return storage_type(ok_index, rstd::forward<V>(val));
+        }
     }
 
     template<typename V>
-    constexpr void _assign_err(V&& v) {
-        _cast()._replace_err(rstd::forward<V>(v));
+    [[nodiscard]]
+    static constexpr auto make_err(V&& err) -> storage_type {
+        if constexpr (mtp::is_ref<E>) {
+            return storage_type(err_index, rstd::addressof(err));
+        } else {
+            return storage_type(err_index, rstd::forward<V>(err));
+        }
+    }
+
+    static constexpr auto move_storage(Result&& other) -> storage_type {
+        if (other.is_ok()) {
+            return make_ok(Result::template _get<0>(rstd::move(other)));
+        }
+        return make_err(Result::template _get<1>(rstd::move(other)));
+    }
+
+    [[nodiscard]]
+    constexpr auto _value_ptr() noexcept -> union_value_t* {
+        return rstd::addressof(choice_detail::get_checked(storage_, ok_index));
+    }
+
+    [[nodiscard]]
+    constexpr auto _value_ptr() const noexcept -> union_value_t const* {
+        return rstd::addressof(choice_detail::get_checked(storage_, ok_index));
+    }
+
+    [[nodiscard]]
+    constexpr auto _error_ptr() noexcept -> union_error_t* {
+        return rstd::addressof(choice_detail::get_checked(storage_, err_index));
+    }
+
+    [[nodiscard]]
+    constexpr auto _error_ptr() const noexcept -> union_error_t const* {
+        return rstd::addressof(choice_detail::get_checked(storage_, err_index));
+    }
+
+    template<typename V>
+    constexpr void _replace_ok(V&& val) {
+        if constexpr (mtp::is_ref<T>) {
+            storage_.replace(ok_index, rstd::addressof(val));
+        } else {
+            storage_.replace(ok_index, rstd::forward<V>(val));
+        }
+    }
+
+    template<typename V>
+    constexpr void _replace_err(V&& err) {
+        if constexpr (mtp::is_ref<E>) {
+            storage_.replace(err_index, rstd::addressof(err));
+        } else {
+            storage_.replace(err_index, rstd::forward<V>(err));
+        }
+    }
+
+    [[nodiscard]]
+    constexpr auto _is_ok() const noexcept -> bool {
+        return storage_.is(ok_index);
     }
 
 public:
-    /// Returns `true` if the result is `Ok`.
+    using value_type = T;
+    using error_type = E;
+
+    template<typename U>
+    using rebind = Result<U, error_type>;
+
     [[gnu::always_inline]]
     inline constexpr auto is_ok() const noexcept -> bool {
-        return _cast()._is_ok();
+        return _is_ok();
     }
-    /// Returns `true` if the result is `Err`.
     [[gnu::always_inline]]
     inline constexpr auto is_err() const noexcept -> bool {
         return ! is_ok();
+    }
+
+    constexpr Result() noexcept(mtp::noex_init_v<T>)
+        requires mtp::init<T>
+        : storage_(ok_index) {}
+
+    // Ok ctor
+    constexpr Result(T&& val, ok_tag) noexcept(mtp::noex_init_v<T, T>)
+        : storage_(make_ok(rstd::forward<T>(val))) {}
+
+    // Err ctor
+    constexpr Result(E&& err, err_tag) noexcept(mtp::noex_init_v<E, E>)
+        : storage_(make_err(rstd::forward<E>(err))) {}
+
+    // from Ok
+    template<typename U>
+    constexpr Result(U&& o) noexcept(mtp::noex_init_v<T, typename result_traits<U>::value_type>)
+        requires mtp::init<UnknownErr, typename result_traits<U>::error_type> &&
+                 mtp::init<T, typename result_traits<U>::value_type>
+        : storage_(make_ok(mtp::rm_cvf<U>::template _get<0>(rstd::forward<U>(o)))) {}
+
+    // from Err
+    template<typename U>
+    constexpr Result(U&& o) noexcept(mtp::noex_init_v<E, typename result_traits<U>::error_type>)
+        requires mtp::init<UnknownOk, typename result_traits<U>::value_type> &&
+                 mtp::init<E, typename result_traits<U>::error_type>
+        : storage_(make_err(mtp::rm_cvf<U>::template _get<1>(rstd::forward<U>(o)))) {}
+
+    constexpr inline Result(const Result&) = default;
+
+    constexpr Result(Result&&)
+        requires mtp::triv_move<storage_type>
+    = default;
+
+    constexpr Result(Result&& other) noexcept(mtp::noex_move_v<union_value_t> &&
+                                              mtp::noex_move_v<union_error_t>)
+        requires(! mtp::triv_move<storage_type>) && mtp::move<union_value_t> &&
+                mtp::move<union_error_t>
+        : storage_(move_storage(rstd::move(other))) {}
+
+    constexpr ~Result()              = default;
+    Result& operator=(const Result&) = delete;
+
+    constexpr Result& operator=(Result&&)
+        requires trivial_move_assignment
+    = default;
+
+    constexpr Result& operator=(Result&& other) noexcept(mtp::noex_move_v<union_value_t> &&
+                                                         mtp::noex_move_v<union_error_t>)
+        requires(! trivial_move_assignment) && mtp::move<union_value_t> &&
+                mtp::move<union_error_t> && mtp::assign_move<union_value_t> &&
+                mtp::assign_move<union_error_t>
+    {
+        if (this == rstd::addressof(other)) return *this;
+        if (other.is_ok())
+            _replace_ok(other.template _get_move<0>());
+        else
+            _replace_err(other.template _get_move<1>());
+        return *this;
+    }
+
+    constexpr auto copied() -> Result<mtp::rm_cvf<T>, E>
+        requires mtp::is_ref_lv<T> && mtp::init<mtp::rm_cvf<T>, T>
+    {
+        if (is_ok()) return Ok(mtp::rm_cvf<T>(_get<0>()));
+        return Err(_get_move<1>());
+    }
+
+    auto cloned() -> Result<mtp::rm_cvf<T>, E>
+        requires mtp::is_ref_lv<T> && Impled<mtp::rm_cvf<T>, clone::Clone>
+    {
+        if (is_ok()) return Ok(as<clone::Clone>(_get<0>()).clone());
+        return Err(_get_move<1>());
+    }
+
+    constexpr auto flatten() -> T
+        requires matching_result<T, E>
+    {
+        if (is_ok()) return _get_move<0>();
+        return Err(_get_move<1>());
     }
 
     /// Returns `true` if the result is `Ok` and the predicate returns `true` for the contained value.
@@ -278,8 +433,7 @@ public:
         if (is_ok()) {
             rstd::move(f)(_get<0>());
         }
-        auto& self = _cast();
-        return rstd::move(self);
+        return rstd::move(*this);
     }
 
     /// Calls the provided closure with a reference to the `Err` value, then returns the result unchanged.
@@ -291,8 +445,7 @@ public:
         if (is_err()) {
             rstd::move(f)(_get<1>());
         }
-        auto& self = _cast();
-        return rstd::move(self);
+        return rstd::move(*this);
     }
 
     /// Returns the contained `Ok` value. Panics with the given message if `Err`.
@@ -379,7 +532,6 @@ public:
         if (is_ok()) {
             return Ok(_get_move<0>());
         } else {
-            auto& self = _cast();
             return rstd::move(res);
         }
     }
@@ -501,263 +653,6 @@ public:
     constexpr explicit operator bool() const noexcept {
         return is_ok();
     }
-};
-
-template<typename T, typename E>
-struct result_impl : result_base<T, E> {};
-
-template<typename T, typename E>
-struct result_impl<const T&, E> : result_base<const T&, E> {
-    /// Maps a `Result<const T&, E>` to `Result<T, E>` by copying the contained value.
-    /// \return A new `Result` with a copied `Ok` value.
-    constexpr auto copied() -> Result<T, E> {
-        if (this->is_ok()) {
-            return Ok(T(this->template _get<0>()));
-        } else {
-            return Err(this->template _get_move<1>());
-        }
-    }
-
-    /// Maps a `Result<const T&, E>` to `Result<T, E>` by cloning the contained value.
-    /// \return A new `Result` with a cloned `Ok` value.
-    auto cloned() -> Result<T, E>
-        requires Impled<T, clone::Clone>
-    {
-        return this->map([](auto t) {
-            return as<clone::Clone>(t).clone();
-        });
-    }
-};
-
-template<typename T, typename E>
-struct result_impl<T&, E> : result_base<T&, E> {
-    /// Maps a `Result<T&, E>` to `Result<T, E>` by copying the contained value.
-    /// \return A new `Result` with a copied `Ok` value.
-    constexpr auto copied() -> Result<T, E> {
-        if (this->is_ok()) {
-            return Ok(T(this->template _get<0>()));
-        } else {
-            return Err(this->template _get_move<1>());
-        }
-    }
-
-    /// Maps a `Result<T&, E>` to `Result<T, E>` by cloning the contained value.
-    /// \return A new `Result` with a cloned `Ok` value.
-    auto cloned() -> Result<T, E>
-        requires Impled<T, clone::Clone>
-    {
-        return this->map([](auto t) {
-            return as<clone::Clone>(t).clone();
-        });
-    }
-};
-
-template<typename T, typename E>
-struct result_impl<Result<T, E>, E> : result_base<Result<T, E>, E> {
-    /// Converts from `Result<Result<T, E>, E>` to `Result<T, E>`, flattening one level of nesting.
-    /// \return The inner `Result` if `Ok`, otherwise the outer `Err`.
-    constexpr auto flatten() -> Result<T, E> {
-        if (this->is_ok()) {
-            return this->template _get_move<0>();
-        } else {
-            return Err(this->template _get_move<1>());
-        }
-    }
-};
-
-struct ok_tag {};
-struct err_tag {};
-
-namespace rstd::result
-{
-
-inline constexpr auto ok_index  = choice_detail::in_place_index<0>;
-inline constexpr auto err_index = choice_detail::in_place_index<1>;
-
-/// A type that represents either success (`Ok`) or failure (`Err`).
-/// \tparam T The type of the success value.
-/// \tparam E The type of the error value.
-export template<typename T, typename E>
-class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result : public result_impl<T, E> {
-    friend struct ::result_base<T, E>;
-    template<typename, typename>
-    friend struct rstd::Impl;
-    template<typename, typename>
-    friend class Result;
-
-    using Self          = Result;
-    using traits        = result_traits<Result<T, E>>;
-    using union_value_t = typename traits::union_value_t;
-    using union_error_t = typename traits::union_error_t;
-
-    using storage_type = choice_detail::storage<union_value_t, union_error_t>;
-    storage_type storage_;
-
-    template<typename V>
-    [[nodiscard]]
-    static constexpr auto make_ok(V&& val) -> storage_type {
-        if constexpr (mtp::is_ref<T>) {
-            return storage_type(ok_index, rstd::addressof(val));
-        } else {
-            return storage_type(ok_index, rstd::forward<V>(val));
-        }
-    }
-
-    template<typename V>
-    [[nodiscard]]
-    static constexpr auto make_err(V&& err) -> storage_type {
-        if constexpr (mtp::is_ref<E>) {
-            return storage_type(err_index, rstd::addressof(err));
-        } else {
-            return storage_type(err_index, rstd::forward<V>(err));
-        }
-    }
-
-    static constexpr auto move_storage(Result&& other) -> storage_type {
-        if (other.is_ok()) {
-            return make_ok(Result::template _get<0>(rstd::move(other)));
-        }
-        return make_err(Result::template _get<1>(rstd::move(other)));
-    }
-
-    [[nodiscard]]
-    constexpr auto _value_ptr() noexcept -> union_value_t* {
-        return rstd::addressof(choice_detail::get_checked(storage_, ok_index));
-    }
-
-    [[nodiscard]]
-    constexpr auto _value_ptr() const noexcept -> union_value_t const* {
-        return rstd::addressof(choice_detail::get_checked(storage_, ok_index));
-    }
-
-    [[nodiscard]]
-    constexpr auto _error_ptr() noexcept -> union_error_t* {
-        return rstd::addressof(choice_detail::get_checked(storage_, err_index));
-    }
-
-    [[nodiscard]]
-    constexpr auto _error_ptr() const noexcept -> union_error_t const* {
-        return rstd::addressof(choice_detail::get_checked(storage_, err_index));
-    }
-
-    template<typename V>
-    constexpr void _replace_ok(V&& val) {
-        if constexpr (mtp::is_ref<T>) {
-            storage_.replace(ok_index, rstd::addressof(val));
-        } else {
-            storage_.replace(ok_index, rstd::forward<V>(val));
-        }
-    }
-
-    template<typename V>
-    constexpr void _replace_err(V&& err) {
-        if constexpr (mtp::is_ref<E>) {
-            storage_.replace(err_index, rstd::addressof(err));
-        } else {
-            storage_.replace(err_index, rstd::forward<V>(err));
-        }
-    }
-
-    [[nodiscard]]
-    constexpr auto _is_ok() const noexcept -> bool {
-        return storage_.is(ok_index);
-    }
-
-public:
-    using value_type = T;
-    using error_type = E;
-
-    template<typename U>
-    using rebind = Result<U, error_type>;
-
-    [[gnu::always_inline]]
-    inline constexpr auto is_ok() const noexcept -> bool {
-        return _is_ok();
-    }
-    [[gnu::always_inline]]
-    inline constexpr auto is_err() const noexcept -> bool {
-        return ! is_ok();
-    }
-
-    constexpr Result() noexcept(mtp::noex_init_v<T>)
-        requires mtp::init<T>
-        : storage_(ok_index) {}
-
-    // Ok ctor
-    constexpr Result(T&& val, ok_tag) noexcept(mtp::noex_init_v<T, T>)
-        : storage_(make_ok(rstd::forward<T>(val))) {}
-
-    // Err ctor
-    constexpr Result(E&& err, err_tag) noexcept(mtp::noex_init_v<E, E>)
-        : storage_(make_err(rstd::forward<E>(err))) {}
-
-    // from Ok
-    template<typename U>
-    constexpr Result(U&& o) noexcept(mtp::noex_init_v<T, typename result_traits<U>::value_type>)
-        requires mtp::init<UnknownErr, typename result_traits<U>::error_type> &&
-                 mtp::init<T, typename result_traits<U>::value_type>
-        : storage_(make_ok(mtp::rm_cvf<U>::template _get<0>(rstd::forward<U>(o)))) {}
-
-    // from Err
-    template<typename U>
-    constexpr Result(U&& o) noexcept(mtp::noex_init_v<E, typename result_traits<U>::error_type>)
-        requires mtp::init<UnknownOk, typename result_traits<U>::value_type> &&
-                 mtp::init<E, typename result_traits<U>::error_type>
-        : storage_(make_err(mtp::rm_cvf<U>::template _get<1>(rstd::forward<U>(o)))) {}
-
-    constexpr inline Result(const Result&) = default;
-
-    constexpr inline Result(Result&& other) noexcept(mtp::noex_move_v<union_value_t> &&
-                                                     mtp::noex_move_v<union_error_t>)
-        requires mtp::move<union_value_t> && mtp::move<union_error_t>
-        : storage_(move_storage(rstd::move(other))) {}
-
-    constexpr inline ~Result()
-        requires(mtp::triv_drop<union_value_t> && mtp::triv_drop<union_error_t>)
-    = default;
-
-    constexpr inline ~Result()
-        requires(! (mtp::triv_drop<union_value_t> && mtp::triv_drop<union_error_t>))
-    {}
-
-    Result& operator=(const Result&) = delete;
-
-    constexpr inline Result& operator=(Result&& o) noexcept(mtp::noex_move_v<union_value_t> &&
-                                                            mtp::noex_move_v<union_error_t>)
-        requires mtp::triv_assign_move<typename traits::union_value_t> &&
-                 mtp::triv_assign_move<typename traits::union_error_t>
-    {
-        if (this == rstd::addressof(o)) {
-            return *this;
-        }
-        if (o.is_ok())
-            this->_assign_val(Result::template _get<0>(rstd::move(o)));
-        else
-            this->_assign_err(Result::template _get<1>(rstd::move(o)));
-        return *this;
-    }
-
-    constexpr Result&
-    operator=(Result&& o) noexcept(mtp::noex_move_v<typename traits::union_value_t> &&
-                                   mtp::noex_move_v<typename traits::union_value_t> &&
-                                   mtp::noex_assign_move_v<typename traits::union_error_t> &&
-                                   mtp::noex_assign_move_v<typename traits::union_error_t>)
-        requires(! (mtp::triv_assign_move<typename traits::union_value_t> &&
-                    mtp::triv_assign_move<typename traits::union_error_t>)) &&
-                (mtp::assign_move<typename traits::union_value_t> &&
-                 mtp::move<typename traits::union_value_t> &&
-                 mtp::assign_move<typename traits::union_error_t> &&
-                 mtp::move<typename traits::union_error_t>)
-    {
-        if (this == rstd::addressof(o)) {
-            return *this;
-        }
-        if (o.is_ok())
-            this->_assign_val(Result::template _get<0>(rstd::move(o)));
-        else
-            this->_assign_err(Result::template _get<1>(rstd::move(o)));
-        return *this;
-    }
 
     /// Creates a deep copy of this result and its contained value.
     /// \return A new `Result` with a cloned value or error.
@@ -786,15 +681,15 @@ public:
     {
         if (source.is_ok()) {
             if constexpr (mtp::is_ref<T>) {
-                this->_assign_val(source.template _get<0>());
+                _replace_ok(source.template _get<0>());
             } else {
-                this->_assign_val(as<clone::Clone>(*source._value_ptr()).clone());
+                _replace_ok(as<clone::Clone>(*source._value_ptr()).clone());
             }
         } else {
             if constexpr (mtp::is_ref<E>) {
-                this->_assign_err(source.template _get<1>());
+                _replace_err(source.template _get<1>());
             } else {
-                this->_assign_err(as<clone::Clone>(*source._error_ptr()).clone());
+                _replace_err(as<clone::Clone>(*source._error_ptr()).clone());
             }
         }
     }
@@ -877,20 +772,33 @@ struct Impl<cmp::Ord, Result<T, E>> : ImplBase<Result<T, E>> {
 
 } // namespace rstd
 
-template<typename T, typename E>
-struct option_adapter_l1<rstd::result::Result<T, E>> {
-    // Transposes an Option<Result<T, E>> into a Result<Option<T>, E>.
-    constexpr auto transpose() -> rstd::result::Result<Option<T>, E> {
-        auto&& self = static_cast<Option<rstd::result::Result<T, E>>&&>(*this);
-        if (self.is_some()) {
-            auto&& t = self.unwrap_unchecked();
-            if (t.is_ok()) {
-                return Ok(rstd::Some(rstd::move(t.unwrap_unchecked())));
-            } else {
-                return Err(rstd::move(t.unwrap_err_unchecked()));
-            }
-        } else {
-            return Ok<Option<T>>(rstd::None());
-        }
-    }
-};
+namespace rstd::option
+{
+
+template<typename T>
+template<typename E>
+auto Option<T>::ok_or(E err) -> result::Result<T, E> {
+    if (is_some()) return Ok(_get_move(*this));
+    return Err(rstd::forward<E>(err));
+}
+
+template<typename T>
+template<typename F, typename E>
+auto Option<T>::ok_or_else(F&& err) -> result::Result<T, E> {
+    if (is_some()) return Ok(_get_move(*this));
+    return Err(rstd::forward<F>(err)());
+}
+
+template<typename T>
+constexpr auto Option<T>::transpose()
+    requires is_result_payload<T>
+{
+    using Value  = typename T::value_type;
+    using Output = Result<Option<Value>, typename T::error_type>;
+    if (is_none()) return Output(Ok(None<Value>()));
+    auto&& inner = _get_move(*this);
+    if (inner.is_err()) return Output(Err(inner.unwrap_err_unchecked()));
+    return Output(Ok(Some<Value>(inner.unwrap_unchecked())));
+}
+
+} // namespace rstd::option
