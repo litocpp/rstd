@@ -25,16 +25,18 @@ constexpr bool slice_endpoints() {
     if (empty.first().is_some() || empty.last().is_some() || mutable_empty.first_mut().is_some() ||
         mutable_empty.last_mut().is_some())
         return false;
-    int  data[] = { 1, 2, 3 };
-    auto values = mut_ref<int[]>::from_raw_parts(data, 3_usize);
-    if (values.first()->as_raw_ptr() != data || values.last()->as_raw_ptr() != data + 2)
-        return false;
-    values.first_mut()->get_mut() = 4;
-    values.last_mut()->get_mut()  = 7;
-    auto readonly                 = values.as_ref();
-    if (readonly.first()->get() != 4 || readonly.last()->get() != 7) return false;
-    auto single = slice<int>::from_raw_parts(data, 1_usize);
-    return single.first()->as_raw_ptr() == single.last()->as_raw_ptr();
+    int data[] = { 1, 2, 3 };
+    [[unsafe]] {
+        auto values = mut_ref<int[]>::from_raw_parts(data, 3_usize);
+        if (values.first()->as_raw_ptr() != data || values.last()->as_raw_ptr() != data + 2)
+            return false;
+        values.first_mut()->get_mut() = 4;
+        values.last_mut()->get_mut()  = 7;
+        auto readonly                 = values.as_ref();
+        if (readonly.first()->get() != 4 || readonly.last()->get() != 7) return false;
+        auto single = slice<int>::from_raw_parts(data, 1_usize);
+        return single.first()->as_raw_ptr() == single.last()->as_raw_ptr();
+    }
 }
 
 constexpr bool byte_endpoints() {
@@ -43,15 +45,17 @@ constexpr bool byte_endpoints() {
         empty.last_mut().is_some())
         return false;
     rstd::byte data[] = { rstd::byte { 1 }, rstd::byte { 2 } };
-    auto       values = mut_ref<u8[]>::from_raw_parts(data, 2_usize);
-    if (values.first()->as_raw_ptr() != data || values.last()->as_raw_ptr() != data + 1)
-        return false;
-    auto first = values.first_mut().unwrap();
-    auto last  = values.last_mut().unwrap();
-    first      = u8(4);
-    last       = u8(9);
-    return values.first()->get() == u8(4) && values.last()->get() == u8(9) &&
-           data[0] == rstd::byte { 4 } && data[1] == rstd::byte { 9 };
+    [[unsafe]] {
+        auto values = mut_ref<u8[]>::from_raw_parts(data, 2_usize);
+        if (values.first()->as_raw_ptr() != data || values.last()->as_raw_ptr() != data + 1)
+            return false;
+        auto first = values.first_mut().unwrap();
+        auto last  = values.last_mut().unwrap();
+        first      = u8(4);
+        last       = u8(9);
+        return values.first()->get() == u8(4) && values.last()->get() == u8(9) &&
+               data[0] == rstd::byte { 4 } && data[1] == rstd::byte { 9 };
+    }
 }
 
 static_assert(slice_endpoints());
@@ -65,8 +69,10 @@ TEST(Slice, EndpointsBorrowObjectsAndBytes) {
 TEST(Slice, EndpointOutlivesTemporaryView) {
     int  data[] = { 1, 2 };
     auto last   = [](int* data) {
-        auto view = slice<int>::from_raw_parts(data, 2_usize);
-        return view.last().unwrap();
+        [[unsafe]] {
+            auto view = slice<int>::from_raw_parts(data, 2_usize);
+            return view.last().unwrap();
+        }
     }(data);
     data[1] = 7;
     EXPECT_EQ(last.get(), 7);
@@ -81,14 +87,16 @@ TEST(Slice, SwapBoundsAndMoveOnly) {
         auto operator=(Value&&) -> Value& = delete;
     };
     Value rows[] = { Value(1), Value(2) };
-    auto  values = mut_ref<Value[]>::from_raw_parts(rows, 2_usize);
-    rstd::slice_::swap(values, 0_usize, 1_usize);
-    EXPECT_EQ(rows[0].key, 2);
-    EXPECT_EQ(rows[1].key, 1);
-    rstd::slice_::swap(values, 0_usize, 0_usize);
-    EXPECT_EQ(rows[0].key, 2);
-    EXPECT_DEATH(rstd::slice_::swap(values, 2_usize, 2_usize), "index out of bounds");
-    EXPECT_DEATH(rstd::slice_::swap(mut_ref<u8[]> {}, 0_usize, 0_usize), "index out of bounds");
+    [[unsafe]] {
+        auto values = mut_ref<Value[]>::from_raw_parts(rows, 2_usize);
+        rstd::slice_::swap(values, 0_usize, 1_usize);
+        EXPECT_EQ(rows[0].key, 2);
+        EXPECT_EQ(rows[1].key, 1);
+        rstd::slice_::swap(values, 0_usize, 0_usize);
+        EXPECT_EQ(rows[0].key, 2);
+        EXPECT_DEATH(rstd::slice_::swap(values, 2_usize, 2_usize), "index out of bounds");
+        EXPECT_DEATH(rstd::slice_::swap(mut_ref<u8[]> {}, 0_usize, 0_usize), "index out of bounds");
+    }
 }
 
 namespace
@@ -104,10 +112,12 @@ struct CloneOnly : rstd::clone::Clone::Members<CloneOnly> {
     CloneOnly(CloneOnly&&)                         = default;
     auto operator=(CloneOnly&&) -> CloneOnly&      = default;
 
-    auto clone() const -> CloneOnly { return CloneOnly { value, *clone_froms }; }
+    auto clone() const -> CloneOnly {
+        [[unsafe]] { return CloneOnly { value, *clone_froms }; }
+    }
     void clone_from(const CloneOnly& source) {
         value = source.value;
-        ++*clone_froms;
+        [[unsafe]] { ++*clone_froms; }
     }
 };
 
@@ -153,40 +163,47 @@ static_assert(
 } // namespace
 
 TEST(Slice, SplitAtMutProducesDisjointViews) {
-    int  values[] { 1, 2, 3, 4 };
-    auto whole = rstd::mut_ref<int[]>::from_raw_parts(values, usize(4));
+    int values[] { 1, 2, 3, 4 };
+    [[unsafe]] {
+        auto whole = rstd::mut_ref<int[]>::from_raw_parts(values, usize(4));
 
-    auto [left, right] = rstd::slice_::split_at_mut(whole, usize(2));
-    ASSERT_EQ(left.len(), usize(2));
-    ASSERT_EQ(right.len(), usize(2));
+        auto [left, right] = rstd::slice_::split_at_mut(whole, usize(2));
+        ASSERT_EQ(left.len(), usize(2));
+        ASSERT_EQ(right.len(), usize(2));
 
-    left[usize(1)] = 7;
-    right[usize()] = 9;
-    EXPECT_EQ(values[1], 7);
-    EXPECT_EQ(values[2], 9);
+        left[usize(1)] = 7;
+        right[usize()] = 9;
+        EXPECT_EQ(values[1], 7);
+        EXPECT_EQ(values[2], 9);
 
-    auto [empty_left, all_right] = rstd::slice_::split_at_mut(whole, usize());
-    EXPECT_TRUE(empty_left.is_empty());
-    EXPECT_EQ(all_right.len(), usize(4));
+        auto [empty_left, all_right] = rstd::slice_::split_at_mut(whole, usize());
+        EXPECT_TRUE(empty_left.is_empty());
+        EXPECT_EQ(all_right.len(), usize(4));
 
-    auto [all_left, empty_right] = rstd::slice_::split_at_mut(whole, usize(4));
-    EXPECT_EQ(all_left.len(), usize(4));
-    EXPECT_TRUE(empty_right.is_empty());
+        auto [all_left, empty_right] = rstd::slice_::split_at_mut(whole, usize(4));
+        EXPECT_EQ(all_left.len(), usize(4));
+        EXPECT_TRUE(empty_right.is_empty());
+    }
 }
 
 TEST(Slice, SplitAtMutRejectsOutOfBoundsIndex) {
-    int  values[] { 1, 2 };
-    auto whole = rstd::mut_ref<int[]>::from_raw_parts(values, usize(2));
-    EXPECT_DEATH((void)rstd::slice_::split_at_mut(whole, usize(3)),
-                 "slice split index out of bounds");
+    int values[] { 1, 2 };
+    [[unsafe]] {
+        auto whole = rstd::mut_ref<int[]>::from_raw_parts(values, usize(2));
+        EXPECT_DEATH((void)rstd::slice_::split_at_mut(whole, usize(3)),
+                     "slice split index out of bounds");
+    }
 }
 
 TEST(Slice, CopyFromSliceCopiesTypedElements) {
     rstd::u64 source[] { rstd::u64(11), rstd::u64(22), rstd::u64(33) };
     rstd::u64 destination[] { rstd::u64(), rstd::u64(), rstd::u64() };
 
-    rstd::slice_::copy_from_slice(rstd::mut_ref<rstd::u64[]>::from_raw_parts(destination, usize(3)),
-                                  rstd::slice<rstd::u64>::from_raw_parts(source, usize(3)));
+    [[unsafe]] {
+        rstd::slice_::copy_from_slice(
+            rstd::mut_ref<rstd::u64[]>::from_raw_parts(destination, usize(3)),
+            rstd::slice<rstd::u64>::from_raw_parts(source, usize(3)));
+    }
 
     EXPECT_EQ(destination[0], rstd::u64(11));
     EXPECT_EQ(destination[1], rstd::u64(22));
@@ -306,7 +323,7 @@ TEST(Slice, ChecksOpenAndInclusiveRangeBounds) {
 
     auto tail = read.get(RangeFrom { 4_usize }).unwrap();
     EXPECT_TRUE(tail.is_empty());
-    EXPECT_EQ(tail[RangeFull {}].as_raw_ptr(), storage + 4);
+    [[unsafe]] { EXPECT_EQ(tail[RangeFull {}].as_raw_ptr(), storage + 4); }
     EXPECT_TRUE(read[RangeTo { 0_usize }].is_empty());
     auto empty_inclusive = RangeInclusive { 4_usize, 3_usize };
     EXPECT_TRUE(read[empty_inclusive].is_empty());
@@ -378,29 +395,33 @@ TEST(Slice, UncheckedRangeAccess) {
 
 TEST(Slice, U8ViewReadsAndWritesByteStorageByValue) {
     rstd::byte storage[] { rstd::byte { 1 }, rstd::byte { 2 }, rstd::byte { 255 } };
-    auto       values = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(3));
+    [[unsafe]] {
+        auto values = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(3));
 
-    EXPECT_EQ(values[usize()], rstd::u8(1));
-    values[usize(1)] = rstd::u8(128);
-    EXPECT_EQ(storage[1], rstd::byte { 128 });
+        EXPECT_EQ(values[usize()], rstd::u8(1));
+        values[usize(1)] = rstd::u8(128);
+        EXPECT_EQ(storage[1], rstd::byte { 128 });
 
-    auto immutable = values.as_ref();
-    static_assert(rstd::mtp::same_as<decltype(immutable[usize()]), rstd::u8>);
-    EXPECT_EQ(immutable[usize(2)], rstd::u8(255));
+        auto immutable = values.as_ref();
+        static_assert(rstd::mtp::same_as<decltype(immutable[usize()]), rstd::u8>);
+        EXPECT_EQ(immutable[usize(2)], rstd::u8(255));
+    }
 }
 
 TEST(Slice, RangeForUsesLogicalU8ValuesAndProxies) {
     rstd::byte storage[] { rstd::byte { 1 }, rstd::byte { 2 }, rstd::byte { 3 } };
-    auto       values = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(3));
+    [[unsafe]] {
+        auto values = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(3));
 
-    for (auto value : values) value = rstd::u8(value.get().to_primitive() + 2);
-    EXPECT_EQ(storage[0], rstd::byte { 3 });
-    EXPECT_EQ(storage[2], rstd::byte { 5 });
+        for (auto value : values) value = rstd::u8(value.get().to_primitive() + 2);
+        EXPECT_EQ(storage[0], rstd::byte { 3 });
+        EXPECT_EQ(storage[2], rstd::byte { 5 });
 
-    auto immutable = values.as_ref();
-    auto total     = rstd::u8();
-    for (auto value : immutable) total += value;
-    EXPECT_EQ(total, rstd::u8(12));
+        auto immutable = values.as_ref();
+        auto total     = rstd::u8();
+        for (auto value : immutable) total += value;
+        EXPECT_EQ(total, rstd::u8(12));
+    }
 }
 
 TEST(Slice, CloneFromSliceReusesInitializedElements) {
@@ -408,9 +429,11 @@ TEST(Slice, CloneFromSliceReusesInitializedElements) {
     CloneOnly source[] { CloneOnly { 4, clone_froms }, CloneOnly { 9, clone_froms } };
     CloneOnly destination[] { CloneOnly { 1, clone_froms }, CloneOnly { 2, clone_froms } };
 
-    rstd::slice_::clone_from_slice(
-        rstd::mut_ref<CloneOnly[]>::from_raw_parts(destination, usize(2)),
-        rstd::slice<CloneOnly>::from_raw_parts(source, usize(2)));
+    [[unsafe]] {
+        rstd::slice_::clone_from_slice(
+            rstd::mut_ref<CloneOnly[]>::from_raw_parts(destination, usize(2)),
+            rstd::slice<CloneOnly>::from_raw_parts(source, usize(2)));
+    }
 
     EXPECT_EQ(destination[0].value, 4);
     EXPECT_EQ(destination[1].value, 9);
@@ -421,11 +444,13 @@ TEST(Slice, FromSliceRejectsLengthMismatch) {
     int source[] { 1, 2 };
     int destination[] { 0 };
 
-    auto source_slice      = rstd::slice<int>::from_raw_parts(source, usize(2));
-    auto destination_slice = rstd::mut_ref<int[]>::from_raw_parts(destination, usize(1));
+    [[unsafe]] {
+        auto source_slice      = rstd::slice<int>::from_raw_parts(source, usize(2));
+        auto destination_slice = rstd::mut_ref<int[]>::from_raw_parts(destination, usize(1));
 
-    EXPECT_DEATH(rstd::slice_::copy_from_slice(destination_slice, source_slice),
-                 "source and destination slices have different lengths");
+        EXPECT_DEATH(rstd::slice_::copy_from_slice(destination_slice, source_slice),
+                     "source and destination slices have different lengths");
+    }
 }
 
 TEST(Slice, CloneFromSliceRejectsLengthMismatch) {
@@ -433,9 +458,11 @@ TEST(Slice, CloneFromSliceRejectsLengthMismatch) {
     CloneOnly source[] { CloneOnly { 1, clone_froms }, CloneOnly { 2, clone_froms } };
     CloneOnly destination[] { CloneOnly { 0, clone_froms } };
 
-    auto source_slice      = rstd::slice<CloneOnly>::from_raw_parts(source, usize(2));
-    auto destination_slice = rstd::mut_ref<CloneOnly[]>::from_raw_parts(destination, usize(1));
+    [[unsafe]] {
+        auto source_slice      = rstd::slice<CloneOnly>::from_raw_parts(source, usize(2));
+        auto destination_slice = rstd::mut_ref<CloneOnly[]>::from_raw_parts(destination, usize(1));
 
-    EXPECT_DEATH(rstd::slice_::clone_from_slice(destination_slice, source_slice),
-                 "source and destination slices have different lengths");
+        EXPECT_DEATH(rstd::slice_::clone_from_slice(destination_slice, source_slice),
+                     "source and destination slices have different lengths");
+    }
 }

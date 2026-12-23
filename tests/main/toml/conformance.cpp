@@ -30,11 +30,13 @@ auto tagged(rstd::ref<rstd::str> type, String value) -> Json {
 void append_fixed(String& output, rstd::uint32_t value, rstd::size_t width) {
     char digits[9];
     for (rstd::size_t index = width; index > 0; --index) {
-        digits[index - 1] = static_cast<char>('0' + value % 10);
+        [[unsafe]] { digits[index - 1] = static_cast<char>('0' + value % 10); }
         value /= 10;
     }
-    output.push_str(rstd::ref<rstd::str>::from_raw_parts_unchecked(
-        reinterpret_cast<const rstd::byte*>(digits), rstd::usize(width)));
+    [[unsafe]] {
+        output.push_str(rstd::ref<rstd::str>::from_raw_parts_unchecked(
+            reinterpret_cast<const rstd::byte*>(digits), rstd::usize(width)));
+    }
 }
 
 auto date_string(rstd::toml::LocalDate value) -> String {
@@ -58,14 +60,18 @@ auto time_string(rstd::toml::LocalTime value) -> String {
         char fraction[9];
         auto remaining = value.nanosecond;
         for (rstd::size_t index = 9; index > 0; --index) {
-            fraction[index - 1] = static_cast<char>('0' + remaining % 10);
+            [[unsafe]] { fraction[index - 1] = static_cast<char>('0' + remaining % 10); }
             remaining /= 10;
         }
         rstd::size_t length = 9;
-        while (length > 0 && fraction[length - 1] == '0') --length;
+        [[unsafe]] {
+            while (length > 0 && fraction[length - 1] == '0') --length;
+        }
         output.push_ascii(rstd::u8('.'));
-        output.push_str(rstd::ref<rstd::str>::from_raw_parts_unchecked(
-            reinterpret_cast<const rstd::byte*>(fraction), rstd::usize(length)));
+        [[unsafe]] {
+            output.push_str(rstd::ref<rstd::str>::from_raw_parts_unchecked(
+                reinterpret_cast<const rstd::byte*>(fraction), rstd::usize(length)));
+        }
     }
     return output;
 }
@@ -151,7 +157,9 @@ auto read_input() -> rstd::Result<rstd::vec::Vec<rstd::u8>, rstd::io::error::Err
         auto read = rstd::as<rstd::io::Read>(input).read(buffer.as_mut_slice());
         if (read.is_err()) return rstd::Err(rstd::move(read).unwrap_err());
         if (*read == rstd::usize {}) return rstd::Ok(rstd::move(bytes));
-        bytes.extend_from_slice(rstd::slice<rstd::u8>::from_raw_parts(buffer.data(), *read));
+        [[unsafe]] {
+            bytes.extend_from_slice(rstd::slice<rstd::u8>::from_raw_parts(buffer.data(), *read));
+        }
     }
 }
 

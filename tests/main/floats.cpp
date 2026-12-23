@@ -87,10 +87,12 @@ TEST(FloatMethods, RoundTiesEvenKeepsParityAndSignedZero) {
     const double values[] { -3.5, -2.5, -1.5, -.5, .5, 1.5, 2.5, 3.5 };
     const double expected[] { -4, -2, -2, -0., 0, 2, 2, 4 };
     for (unsigned i = 0; i < 8; ++i) {
-        EXPECT_EQ(rstd::f64(values[i]).round_ties_even().to_bits(),
-                  rstd::f64(expected[i]).to_bits());
-        EXPECT_EQ(rstd::f32(float(values[i])).round_ties_even().to_bits(),
-                  rstd::f32(float(expected[i])).to_bits());
+        [[unsafe]] {
+            EXPECT_EQ(rstd::f64(values[i]).round_ties_even().to_bits(),
+                      rstd::f64(expected[i]).to_bits());
+            EXPECT_EQ(rstd::f32(float(values[i])).round_ties_even().to_bits(),
+                      rstd::f32(float(expected[i])).to_bits());
+        }
     }
     EXPECT_EQ(rstd::f32::INFINITY_.round_ties_even(), rstd::f32::INFINITY_);
     EXPECT_EQ(rstd::f64::NEG_INFINITY.round_ties_even(), rstd::f64::NEG_INFINITY);
@@ -210,8 +212,10 @@ void check_float_math_boundaries() {
         &T::cbrt, &T::sinh, &T::tanh, &T::asinh, &T::atanh, &T::exp_m1, &T::ln_1p,
     };
     for (auto function : zero_preserving_functions) {
-        EXPECT_EQ((zero.*function)().to_bits(), zero.to_bits());
-        EXPECT_EQ((negative_zero.*function)().to_bits(), negative_zero.to_bits());
+        [[unsafe]] {
+            EXPECT_EQ((zero.*function)().to_bits(), zero.to_bits());
+            EXPECT_EQ((negative_zero.*function)().to_bits(), negative_zero.to_bits());
+        }
     }
     EXPECT_EQ(T(1).acos(), zero);
     EXPECT_EQ(T(1).acosh(), zero);
@@ -247,7 +251,7 @@ void check_float_math_boundaries() {
         &T::asinh, &T::acosh, &T::atanh, &T::exp_m1, &T::ln_1p,
     };
     for (auto function : functions) {
-        EXPECT_TRUE((nan.*function)().is_nan());
+        [[unsafe]] { EXPECT_TRUE((nan.*function)().is_nan()); }
     }
 }
 
@@ -426,12 +430,14 @@ void check_saturating_float_cast(From upper) {
     To const        expected[] = { To(),    To(),    To(42),  negative, To(), To(),
                                    To::MAX, To::MIN, To::MAX, To::MIN,  To() };
     for (unsigned i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
-        volatile Primitive input = inputs[i];
-        auto               raw   = Primitive(input);
-        EXPECT_EQ(rstd::as_cast<To>(From(raw)), expected[i]);
-        EXPECT_EQ(rstd::as_cast<To>(raw), expected[i]);
-        EXPECT_EQ(rstd::as_cast<typename To::primitive_type>(From(raw)),
-                  expected[i].to_primitive());
+        [[unsafe]] {
+            volatile Primitive input = inputs[i];
+            auto               raw   = Primitive(input);
+            EXPECT_EQ(rstd::as_cast<To>(From(raw)), expected[i]);
+            EXPECT_EQ(rstd::as_cast<To>(raw), expected[i]);
+            EXPECT_EQ(rstd::as_cast<typename To::primitive_type>(From(raw)),
+                      expected[i].to_primitive());
+        }
     }
     EXPECT_TRUE(rstd::try_from<To>(upper).is_err());
     EXPECT_TRUE(rstd::try_from<To>(From(-0.75)).is_err());

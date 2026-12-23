@@ -46,7 +46,7 @@ struct CallableError {
     int* calls;
 
     auto operator()(int error) -> int {
-        ++*calls;
+        [[unsafe]] { ++*calls; }
         return error + 20;
     }
 };
@@ -61,7 +61,7 @@ struct DropProbe {
     DropProbe& operator=(DropProbe&&) = delete;
     ~DropProbe() {
         if (drops != nullptr) {
-            ++*drops;
+            [[unsafe]] { ++*drops; }
         }
     }
 };

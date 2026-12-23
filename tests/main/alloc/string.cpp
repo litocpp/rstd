@@ -124,27 +124,38 @@ TEST(SmallStringDeathTest, TruncateRejectsANonBoundaryByteOffset) {
 }
 
 TEST(SmallStr, CopiesInlineBytesAndSharesLongBytes) {
-    const auto sample       = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"_str;
-    const auto boundary     = usize(SmallStr::inline_capacity);
-    const auto short_text   = sample.get(0_usize, boundary).unwrap();
-    const auto long_text    = sample.get(0_usize, boundary + 1_usize).unwrap();
-    auto       tracker      = rstd::alloc::SharedTrackingAllocator<>::make();
-    auto       text         = SmallStr::make_in(short_text, tracker.clone());
-    auto       inline_clone = text.clone();
-    EXPECT_EQ(inline_clone, short_text);
-    EXPECT_NE(inline_clone.as_bytes().as_raw_ptr(), text.as_bytes().as_raw_ptr());
-    EXPECT_EQ(tracker.snapshot().allocations, 0_u64);
+    const auto sample     = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"_str;
+    const auto boundary   = usize(SmallStr::inline_capacity);
+    const auto short_text = sample.get(0_usize, boundary).unwrap();
+    const auto long_text  = sample.get(0_usize, boundary + 1_usize).unwrap();
+    auto       tracker    = rstd::alloc::SharedTrackingAllocator<>::make();
+    {
+        auto text         = SmallStr::make_in(short_text, tracker.clone());
+        auto inline_clone = text.clone();
+        EXPECT_EQ(inline_clone, short_text);
+        EXPECT_NE(inline_clone.as_bytes().as_raw_ptr(), text.as_bytes().as_raw_ptr());
+        EXPECT_EQ(tracker.snapshot().allocations, 0_u64);
 
-    auto shared       = SmallStr::make_in(long_text, tracker.clone());
-    auto shared_clone = shared.clone();
-    EXPECT_EQ(shared_clone.as_bytes().as_raw_ptr(), shared.as_bytes().as_raw_ptr());
-    EXPECT_EQ(tracker.snapshot().allocations, 1_u64);
-    text = rstd::move(shared_clone);
-    shared.clone_from(inline_clone);
-    EXPECT_EQ(shared, short_text);
-    EXPECT_EQ(text, long_text);
-    EXPECT_EQ(rstd::format("{}", text), long_text);
-    EXPECT_EQ(tracker.snapshot().deallocations, 0_u64);
+        auto shared       = SmallStr::make_in(long_text, tracker.clone());
+        auto shared_clone = shared.clone();
+        EXPECT_EQ(shared_clone.as_bytes().as_raw_ptr(), shared.as_bytes().as_raw_ptr());
+        EXPECT_EQ(tracker.snapshot().allocations, 1_u64);
+        text = rstd::move(shared_clone);
+        shared.clone_from(inline_clone);
+        EXPECT_EQ(shared, short_text);
+        EXPECT_EQ(text, long_text);
+        EXPECT_EQ(rstd::format("{}", text), long_text);
+        EXPECT_EQ(tracker.snapshot().deallocations, 0_u64);
+    }
+    EXPECT_EQ(tracker.snapshot().deallocations, 1_u64);
+    EXPECT_EQ(tracker.snapshot().live_bytes, 0_u64);
+}
+
+TEST(SmallStr, AssignmentToEmptyReleasesSharedBytes) {
+    auto tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    auto text    = SmallStr::make_in("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"_str,
+                                     tracker.clone());
+    ASSERT_EQ(tracker.snapshot().allocations, 1_u64);
     text = SmallStr::make();
     EXPECT_EQ(tracker.snapshot().deallocations, 1_u64);
     EXPECT_EQ(tracker.snapshot().live_bytes, 0_u64);
@@ -233,7 +244,9 @@ TEST(String, CloneCopiesBytes) {
 TEST(String, RangeForYieldsUtf8CodeUnits) {
     auto text  = String::make("A右"_str);
     auto bytes = rstd::vec::Vec<rstd::u8>::make();
-    for (auto value : text) bytes.push(u8(value.to_primitive()));
+    [[unsafe]] {
+        for (auto value : text) bytes.push(u8(value.to_primitive()));
+    }
 
     ASSERT_EQ(bytes.len(), usize(4));
     EXPECT_EQ(bytes[usize()], u8('A'));

@@ -75,10 +75,12 @@ static_assert([] {
     first            = rstd::u8(4);
     last             = rstd::u8(7);
     auto empty       = rstd::array<rstd::u8, 0> {};
-    return values.first()->get() == rstd::u8(4) && values[usize(1)] == rstd::u8(9) &&
-           values.last()->get() == rstd::u8(7) && values.data()[2] == rstd::byte { 7 } &&
-           empty.first().is_none() && empty.last().is_none() && empty.first_mut().is_none() &&
-           empty.last_mut().is_none();
+    [[unsafe]] {
+        return values.first()->get() == rstd::u8(4) && values[usize(1)] == rstd::u8(9) &&
+               values.last()->get() == rstd::u8(7) && values.data()[2] == rstd::byte { 7 } &&
+               empty.first().is_none() && empty.last().is_none() && empty.first_mut().is_none() &&
+               empty.last_mut().is_none();
+    }
 }());
 
 static_assert([] {
@@ -152,15 +154,17 @@ TEST(Array, RangeIndexingBorrowsFixedStorage) {
 
     tail[usize()] = u8(7);
     EXPECT_EQ(head[usize(1)], u8(7));
-    EXPECT_EQ(tail.as_raw_ptr(), values.data() + 1);
+    [[unsafe]] { EXPECT_EQ(tail.as_raw_ptr(), values.data() + 1); }
     values.get_mut(RangeInclusive { usize(2), usize(2) }).unwrap()[usize()] = u8(8);
     EXPECT_TRUE(readonly.get(RangeTo { usize(4) }).is_none());
     [[unsafe]] {
         values.get_unchecked_mut(RangeTo { usize(1) })[usize()] = u8(9);
         EXPECT_EQ(readonly.get_unchecked(RangeFull {})[usize()], u8(9));
     }
-    EXPECT_EQ(values.data()[0], rstd::byte { 9 });
-    EXPECT_EQ(values.data()[2], rstd::byte { 8 });
+    [[unsafe]] {
+        EXPECT_EQ(values.data()[0], rstd::byte { 9 });
+        EXPECT_EQ(values.data()[2], rstd::byte { 8 });
+    }
 }
 
 TEST(Array, IteratesByBorrowAndByValue) {
@@ -188,7 +192,7 @@ TEST(Array, U8RangeForUsesLogicalElements) {
     auto        total     = rstd::u8();
     for (auto value : immutable) total += value;
     EXPECT_EQ(total, rstd::u8(13));
-    EXPECT_EQ(values.data()[0], rstd::byte { 3 });
+    [[unsafe]] { EXPECT_EQ(values.data()[0], rstd::byte { 3 }); }
 }
 
 TEST(Array, ClonesElementsAndMapsOwnedValues) {
@@ -234,7 +238,7 @@ TEST(Array, U8UsesByteStorageWithLogicalIteration) {
 
     **iter.next() = rstd::u8(9);
     EXPECT_EQ(values[usize()], rstd::u8(9));
-    EXPECT_EQ(values.data()[usize(1).to_primitive()], rstd::byte { 5 });
+    [[unsafe]] { EXPECT_EQ(values.data()[usize(1).to_primitive()], rstd::byte { 5 }); }
 
     auto owned = rstd::move(values).into_iter();
     EXPECT_EQ(owned.next(), rstd::Some(rstd::u8(9)));
@@ -246,9 +250,13 @@ namespace
 struct alignas(64) ArraySlotValue {
     int* live;
     int  value;
-    ArraySlotValue(int& count, int value): live(&count), value(value) { ++*live; }
+    ArraySlotValue(int& count, int value): live(&count), value(value) {
+        [[unsafe]] { ++*live; }
+    }
     ArraySlotValue(const ArraySlotValue&) = delete;
-    ~ArraySlotValue() { --*live; }
+    ~ArraySlotValue() {
+        [[unsafe]] { --*live; }
+    }
 };
 } // namespace
 
@@ -262,30 +270,38 @@ TEST(Array, UninitSlotsUseAlignedByteOffsetsAndBorrowedIteration) {
     EXPECT_EQ(live, 0);
     auto base = slots.as_mut_ptr().as_byte_ptr();
     for (usize index; index < slots.len(); ++index) {
-        EXPECT_EQ(slots.as_mut_ptr().add(index).as_byte_ptr(),
-                  base + index.to_primitive() * sizeof(ArraySlotValue));
-        rstd::construct_at(slots[index].as_mut_ptr(), live, int(index.to_primitive() + 10));
+        [[unsafe]] {
+            EXPECT_EQ(slots.as_mut_ptr().add(index).as_byte_ptr(),
+                      base + index.to_primitive() * sizeof(ArraySlotValue));
+            rstd::construct_at(slots[index].as_mut_ptr(), live, int(index.to_primitive() + 10));
+        }
     }
     EXPECT_EQ(live, 3);
-    EXPECT_EQ(slots.get<1>().assume_init_ref().value, 11);
+    [[unsafe]] { EXPECT_EQ(slots.get<1>().assume_init_ref().value, 11); }
     const auto& immutable = slots;
-    EXPECT_EQ(immutable.get<2>().assume_init_ref().value, 12);
-    EXPECT_EQ(immutable.each_ref()[usize(1)]->assume_init_ref().value, 11);
+    [[unsafe]] {
+        EXPECT_EQ(immutable.get<2>().assume_init_ref().value, 12);
+        EXPECT_EQ(immutable.each_ref()[usize(1)]->assume_init_ref().value, 11);
+    }
     auto tail = slots[RangeFrom { usize(1) }];
-    EXPECT_EQ(tail.as_byte_ptr(), base + sizeof(ArraySlotValue));
-    EXPECT_EQ(tail[usize()].assume_init_ref().value, 11);
+    [[unsafe]] {
+        EXPECT_EQ(tail.as_byte_ptr(), base + sizeof(ArraySlotValue));
+        EXPECT_EQ(tail[usize()].assume_init_ref().value, 11);
+    }
     [[unsafe]] {
         auto end = slots.get_unchecked_mut(RangeFrom { slots.len() });
         EXPECT_TRUE(end.is_empty());
         EXPECT_EQ(end.as_byte_ptr(), base + 3 * sizeof(ArraySlotValue));
     }
     auto halves = rstd::slice_::split_at_mut(slots.as_mut_slice(), usize(1));
-    EXPECT_EQ(halves.get<1>()[usize()].assume_init_ref().value, 11);
+    [[unsafe]] { EXPECT_EQ(halves.get<1>()[usize()].assume_init_ref().value, 11); }
     auto iter = slots.iter_mut();
-    iter.next_back()->get_mut().assume_init_drop();
+    [[unsafe]] { iter.next_back()->get_mut().assume_init_drop(); }
     EXPECT_EQ(live, 2);
-    iter.next()->get_mut().assume_init_drop();
-    iter.next()->get_mut().assume_init_drop();
+    [[unsafe]] {
+        iter.next()->get_mut().assume_init_drop();
+        iter.next()->get_mut().assume_init_drop();
+    }
     EXPECT_EQ(live, 0);
     EXPECT_TRUE(iter.next().is_none());
 }
@@ -306,13 +322,17 @@ TEST(Array, UninitSlotFactoriesAndCopiesPreserveTrivialPayloads) {
     });
     auto copied = slots;
     auto moved  = rstd::move(copied);
-    EXPECT_EQ(moved.get<0>().assume_init_read(), 20);
-    EXPECT_EQ(moved.get<2>().assume_init_read(), 22);
-    EXPECT_EQ(moved.get<1>().assume_init_read(), 21);
+    [[unsafe]] {
+        EXPECT_EQ(moved.get<0>().assume_init_read(), 20);
+        EXPECT_EQ(moved.get<2>().assume_init_read(), 22);
+        EXPECT_EQ(moved.get<1>().assume_init_read(), 21);
+    }
     for (usize index; index < slots.len(); ++index) {
-        slots[index].assume_init_drop();
-        copied[index].assume_init_drop();
-        moved[index].assume_init_drop();
+        [[unsafe]] {
+            slots[index].assume_init_drop();
+            copied[index].assume_init_drop();
+            moved[index].assume_init_drop();
+        }
     }
 }
 

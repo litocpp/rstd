@@ -22,14 +22,18 @@ struct ChannelDropProbe {
     }
     ChannelDropProbe& operator=(ChannelDropProbe&& other) noexcept {
         if (this != &other) {
-            if (drops) drops->fetch_add(1, std::memory_order_relaxed);
+            [[unsafe]] {
+                if (drops) drops->fetch_add(1, std::memory_order_relaxed);
+            }
             drops       = other.drops;
             other.drops = nullptr;
         }
         return *this;
     }
     ~ChannelDropProbe() {
-        if (drops) drops->fetch_add(1, std::memory_order_relaxed);
+        [[unsafe]] {
+            if (drops) drops->fetch_add(1, std::memory_order_relaxed);
+        }
     }
 };
 

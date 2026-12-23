@@ -16,26 +16,29 @@ TEST(UnixStream, GenericIoHalfCloseAndPreparedFdTransfer) {
     auto runtime = async::RuntimeBuilder::current_thread().enable_all().build().unwrap();
     int  descriptors[2];
     ASSERT_EQ(sys::libc::socketpair(sys::libc::AF_UNIX, sys::libc::SOCK_STREAM, 0, descriptors), 0);
-    auto first =
-        net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[0])).unwrap();
-    auto second =
-        net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[1])).unwrap();
-    auto pending = [&] {
-        auto old = rstd::move(first);
-        return rstd::move(old).into_owned_fd();
-    }();
-    first = net::UnixStream::from_owned_fd(runtime.block_on(rstd::move(pending)).unwrap()).unwrap();
-    auto message = bytes::Bytes::copy_from_slice("unix"_bytes);
-    EXPECT_TRUE(runtime.block_on(async::io::write_all(first, message)).is_ok());
-    auto buffer = bytes::BytesMut::with_capacity(usize(4));
-    EXPECT_TRUE(runtime.block_on(async::io::read_exact(second, buffer, usize(4))).is_ok());
-    EXPECT_EQ(buffer.as_slice(), "unix"_bytes);
-    EXPECT_TRUE(runtime.block_on(async::io::flush(first)).is_ok());
-    EXPECT_TRUE(runtime.block_on(async::io::shutdown(first)).is_ok());
-    buffer.clear();
-    EXPECT_EQ(runtime.block_on(async::io::read(second, buffer)).unwrap(), usize());
-    EXPECT_TRUE(runtime.block_on(rstd::move(first).close()).is_ok());
-    EXPECT_TRUE(runtime.block_on(rstd::move(second).close()).is_ok());
+    [[unsafe]] {
+        auto first =
+            net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[0])).unwrap();
+        auto second =
+            net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[1])).unwrap();
+        auto pending = [&] {
+            auto old = rstd::move(first);
+            return rstd::move(old).into_owned_fd();
+        }();
+        first =
+            net::UnixStream::from_owned_fd(runtime.block_on(rstd::move(pending)).unwrap()).unwrap();
+        auto message = bytes::Bytes::copy_from_slice("unix"_bytes);
+        EXPECT_TRUE(runtime.block_on(async::io::write_all(first, message)).is_ok());
+        auto buffer = bytes::BytesMut::with_capacity(usize(4));
+        EXPECT_TRUE(runtime.block_on(async::io::read_exact(second, buffer, usize(4))).is_ok());
+        EXPECT_EQ(buffer.as_slice(), "unix"_bytes);
+        EXPECT_TRUE(runtime.block_on(async::io::flush(first)).is_ok());
+        EXPECT_TRUE(runtime.block_on(async::io::shutdown(first)).is_ok());
+        buffer.clear();
+        EXPECT_EQ(runtime.block_on(async::io::read(second, buffer)).unwrap(), usize());
+        EXPECT_TRUE(runtime.block_on(rstd::move(first).close()).is_ok());
+        EXPECT_TRUE(runtime.block_on(rstd::move(second).close()).is_ok());
+    }
 }
 
 struct UnixTestListener {
@@ -52,13 +55,15 @@ struct UnixTestListener {
 #if defined(__APPLE__)
         native.sun_len = sizeof(native);
 #endif
-        for (usize i; i < name.len(); ++i)
-            native.sun_path[i.to_primitive()] =
-                static_cast<char>(name.as_slice()[i].to_primitive());
-        if (sys::libc::bind(socket.as_raw_socket(),
-                            reinterpret_cast<const sys::libc::sockaddr*>(&native),
-                            sizeof(native)) != 0)
-            panic { "test socket bind failed" };
+        [[unsafe]] {
+            for (usize i; i < name.len(); ++i)
+                native.sun_path[i.to_primitive()] =
+                    static_cast<char>(name.as_slice()[i].to_primitive());
+            if (sys::libc::bind(socket.as_raw_socket(),
+                                reinterpret_cast<const sys::libc::sockaddr*>(&native),
+                                sizeof(native)) != 0)
+                panic { "test socket bind failed" };
+        }
         sys::socket::set_nonblocking(socket.as_raw_socket(), true).unwrap();
         sys::socket::listen(socket.as_raw_socket()).unwrap();
     }
@@ -66,7 +71,7 @@ struct UnixTestListener {
     auto accept() -> io::Result<net::UnixStream> {
         auto raw = sys::libc::accept(socket.as_raw_socket(), nullptr, nullptr);
         if (raw < 0) return Err(io::Error::last_os_error());
-        return net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(raw));
+        [[unsafe]] { return net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(raw)); }
     }
 };
 
@@ -142,10 +147,12 @@ auto unix_pair() -> UnixPair {
     int descriptors[2];
     if (sys::libc::socketpair(sys::libc::AF_UNIX, sys::libc::SOCK_STREAM, 0, descriptors) != 0)
         panic { "test socketpair failed" };
-    return {
-        net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[0])).unwrap(),
-        net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[1])).unwrap()
-    };
+    [[unsafe]] {
+        return {
+            net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[0])).unwrap(),
+            net::UnixStream::from_owned_fd(os::fd::OwnedFd::from_raw_fd(descriptors[1])).unwrap()
+        };
+    }
 }
 
 TEST(UnixStream, TransferredRightsAreOwnedAndCloseOnExec) {

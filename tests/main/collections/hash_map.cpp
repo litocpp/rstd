@@ -48,7 +48,7 @@ struct CapturingHasher {
 
     void write(rstd::slice<rstd::u8> bytes) noexcept {
         for (rstd::size_t i = 0; i < bytes.len().to_primitive(); ++i) {
-            data[length++] = bytes[usize(i)].to_byte();
+            [[unsafe]] { data[length++] = bytes[usize(i)].to_byte(); }
         }
     }
 
@@ -244,17 +244,20 @@ TEST(HashMap, IteratorsAndCollectPreserveAllEntries) {
     auto entries = map.iter_mut();
     for (auto item = entries.next(); item.is_some(); item = entries.next()) {
         i32 key = *item->template get<0>();
-        EXPECT_FALSE(seen[key.to_primitive()]);
-        seen[key.to_primitive()] = true;
+        [[unsafe]] {
+            EXPECT_FALSE(seen[key.to_primitive()]);
+            seen[key.to_primitive()] = true;
+        }
         *item->template get<1>() += i32(10);
     }
     for (i32 i {}; i < i32(256); i += i32(1)) {
-        EXPECT_TRUE(seen[i.to_primitive()]);
+        [[unsafe]] { EXPECT_TRUE(seen[i.to_primitive()]); }
         EXPECT_EQ(**map.get(i), i + i32(11));
     }
 
-    auto owned = rstd::move(map).into_iter();
-    EXPECT_TRUE(map.is_empty());
+    auto* original_map = &map;
+    auto  owned        = rstd::move(map).into_iter();
+    [[unsafe]] { EXPECT_TRUE(original_map->is_empty()); }
     usize count {};
     for (auto item = owned.next(); item.is_some(); item = owned.next()) ++count;
     EXPECT_EQ(count, usize(256));
@@ -265,21 +268,23 @@ TEST(HashMap, IntoIteratorSupportsOwnedAndBorrowedRangeFor) {
     map.insert(1_i32, 10_i32);
     map.insert(2_i32, 20_i32);
 
-    auto borrowed =
-        iter::into_iter(rstd::ref<HashMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
-    auto borrowed_total = i32();
-    for (auto [key, value] : borrowed) borrowed_total += *key + *value;
-    EXPECT_EQ(borrowed_total, 33_i32);
+    [[unsafe]] {
+        auto borrowed =
+            iter::into_iter(rstd::ref<HashMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
+        auto borrowed_total = i32();
+        for (auto [key, value] : borrowed) borrowed_total += *key + *value;
+        EXPECT_EQ(borrowed_total, 33_i32);
 
-    auto mutable_items =
-        iter::into_iter(rstd::mut_ref<HashMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
-    for (auto [key, value] : mutable_items) *value += *key;
-    EXPECT_EQ(**map.get(1_i32), 11_i32);
-    EXPECT_EQ(**map.get(2_i32), 22_i32);
+        auto mutable_items =
+            iter::into_iter(rstd::mut_ref<HashMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
+        for (auto [key, value] : mutable_items) *value += *key;
+        EXPECT_EQ(**map.get(1_i32), 11_i32);
+        EXPECT_EQ(**map.get(2_i32), 22_i32);
 
-    auto owned_total = i32();
-    for (auto [key, value] : iter::into_iter(rstd::move(map))) owned_total += key + value;
-    EXPECT_EQ(owned_total, 36_i32);
+        auto owned_total = i32();
+        for (auto [key, value] : iter::into_iter(rstd::move(map))) owned_total += key + value;
+        EXPECT_EQ(owned_total, 36_i32);
+    }
 }
 
 TEST(HashMap, MoveOnlyValuesHaveBalancedLifetimes) {
@@ -316,23 +321,31 @@ TEST(HashMap, RandomizedOperationsMatchModel) {
         if (state % u32(3) == u32()) {
             i32  value = operation * i32(5);
             auto old   = map.insert(key, value);
-            EXPECT_EQ(old.is_some(), present[model_index]);
-            if (present[model_index]) EXPECT_EQ(*old, values[model_index]);
-            if (! present[model_index]) ++expected_len;
-            present[model_index] = true;
-            values[model_index]  = value;
+            [[unsafe]] {
+                EXPECT_EQ(old.is_some(), present[model_index]);
+                if (present[model_index]) EXPECT_EQ(*old, values[model_index]);
+                if (! present[model_index]) ++expected_len;
+                present[model_index] = true;
+                values[model_index]  = value;
+            }
         } else if (state % u32(3) == u32(1)) {
             auto removed = map.remove(key);
-            EXPECT_EQ(removed.is_some(), present[model_index]);
-            if (present[model_index]) {
-                EXPECT_EQ(*removed, values[model_index]);
-                present[model_index] = false;
-                --expected_len;
+            [[unsafe]] {
+                EXPECT_EQ(removed.is_some(), present[model_index]);
+                if (present[model_index]) {
+                    [[unsafe]] {
+                        EXPECT_EQ(*removed, values[model_index]);
+                        present[model_index] = false;
+                    }
+                    --expected_len;
+                }
             }
         } else {
             auto value = map.get(key);
-            EXPECT_EQ(value.is_some(), present[model_index]);
-            if (present[model_index]) EXPECT_EQ(**value, values[model_index]);
+            [[unsafe]] {
+                EXPECT_EQ(value.is_some(), present[model_index]);
+                if (present[model_index]) EXPECT_EQ(**value, values[model_index]);
+            }
         }
         if (operation % i32(53) == i32()) EXPECT_EQ(map.len(), expected_len);
     }
@@ -447,7 +460,9 @@ TEST(Hash, StringHashPreservesFieldBoundaries) {
 
     ASSERT_EQ(left.length, right.length);
     bool differs = false;
-    for (rstd::size_t i = 0; i < left.length; ++i) differs |= left.data[i] != right.data[i];
+    [[unsafe]] {
+        for (rstd::size_t i = 0; i < left.length; ++i) differs |= left.data[i] != right.data[i];
+    }
     EXPECT_TRUE(differs);
 }
 
@@ -469,7 +484,7 @@ TEST(HashMap, CustomHashKeepsTheStoredEquivalentKey) {
 struct CountingMapEqual {
     int* calls;
     auto operator()(i32 left, i32 right) const -> bool {
-        ++*calls;
+        [[unsafe]] { ++*calls; }
         return left == right;
     }
 };

@@ -44,8 +44,10 @@ auto key(rstd::uint32_t slot, rstd::uint32_t generation = 1) -> u64 {
 }
 
 auto read_operation(int fd, u64 source, u64 operation, char& data) -> pal::Operation {
-    return pal::Operation::read(
-        pal::SourceKind::Socket, fd, source, operation, &data, usize(1), None(), u32());
+    [[unsafe]] {
+        return pal::Operation::read(
+            pal::SourceKind::Socket, fd, source, operation, &data, usize(1), None(), u32());
+    }
 }
 
 TEST(RstdAsyncReadiness, FifoCancelAndReusedKeys) {
@@ -57,9 +59,11 @@ TEST(RstdAsyncReadiness, FifoCancelAndReusedKeys) {
     auto source = key(0);
     char bytes[4] {};
     for (rstd::uint32_t i = 0; i < 3; ++i) {
-        ASSERT_TRUE(
-            poll.poller.submit_operation(read_operation(sockets.read, source, key(i), bytes[i]))
-                .is_ok());
+        [[unsafe]] {
+            ASSERT_TRUE(
+                poll.poller.submit_operation(read_operation(sockets.read, source, key(i), bytes[i]))
+                    .is_ok());
+        }
     }
     EXPECT_TRUE(poll.poller.release_completion_source(source, sockets.read).is_err());
     ASSERT_TRUE(poll.poller.cancel_operation(key(1)).is_ok());
@@ -116,9 +120,11 @@ TEST(RstdAsyncReadiness, ShutdownCompletesAllPendingOperations) {
     char bytes[2] {};
     auto source = key(0);
     for (rstd::uint32_t i = 0; i < 2; ++i) {
-        ASSERT_TRUE(
-            poll.poller.submit_operation(read_operation(sockets.read, source, key(i), bytes[i]))
-                .is_ok());
+        [[unsafe]] {
+            ASSERT_TRUE(
+                poll.poller.submit_operation(read_operation(sockets.read, source, key(i), bytes[i]))
+                    .is_ok());
+        }
     }
     EXPECT_TRUE(poll.poller.has_pending_operations());
     poll.poller.begin_shutdown();

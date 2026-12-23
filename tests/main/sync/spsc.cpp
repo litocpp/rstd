@@ -20,13 +20,17 @@ template<>
 struct Impl<alloc::Allocator, TestAllocator> : ImplBase<TestAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         auto* stats = this->self().stats;
-        ++stats->allocations;
-        if (stats->fail) return Err(alloc::AllocError {});
+        [[unsafe]] {
+            ++stats->allocations;
+            if (stats->fail) return Err(alloc::AllocError {});
+        }
         return as<alloc::Allocator>(::alloc::GLOBAL).allocate(layout);
     }
     void deallocate(void* ptr, alloc::Layout layout) const noexcept {
-        ++this->self().stats->deallocations;
-        as<alloc::Allocator>(::alloc::GLOBAL).deallocate(ptr, layout);
+        [[unsafe]] {
+            ++this->self().stats->deallocations;
+            as<alloc::Allocator>(::alloc::GLOBAL).deallocate(ptr, layout);
+        }
     }
 };
 } // namespace rstd
@@ -35,10 +39,16 @@ namespace
 struct Value {
     std::atomic<int>* live;
     int               number;
-    Value(std::atomic<int>& count, int n) noexcept: live(&count), number(n) { ++*live; }
+    Value(std::atomic<int>& count, int n) noexcept: live(&count), number(n) {
+        [[unsafe]] { ++*live; }
+    }
     Value(const Value&) = delete;
-    Value(Value&& other) noexcept: live(other.live), number(other.number) { ++*live; }
-    ~Value() { --*live; }
+    Value(Value&& other) noexcept: live(other.live), number(other.number) {
+        [[unsafe]] { ++*live; }
+    }
+    ~Value() {
+        [[unsafe]] { --*live; }
+    }
 };
 static_assert(! std::is_copy_constructible_v<Producer<int>>);
 static_assert(! std::is_copy_constructible_v<Consumer<int>>);
@@ -231,7 +241,9 @@ TEST(Spsc, AllocatorReferencePreservesResourceAndAlignment) {
                                         .unwrap();
         ASSERT_TRUE(producer.try_push(Aligned { 12 }).is_ok());
         auto guard = consumer.try_front().unwrap();
-        EXPECT_EQ(reinterpret_cast<std::uintptr_t>(guard.operator->()) % alignof(Aligned), 0u);
+        [[unsafe]] {
+            EXPECT_EQ(reinterpret_cast<std::uintptr_t>(guard.operator->()) % alignof(Aligned), 0u);
+        }
         EXPECT_EQ(guard->value, 12);
         guard.consume();
         EXPECT_EQ(stats.allocations.load(), 1);

@@ -1,3 +1,4 @@
+#include "allocation_address.hpp"
 #include <rstd/test/gtest.hpp>
 import rstd;
 
@@ -22,7 +23,7 @@ TEST(Bytes, StaticStorageRemainsBorrowedUntilMutation) {
     bytes.advance(usize(1));
     bytes.truncate(usize(3));
     auto clone = bytes.clone();
-    EXPECT_EQ(clone.data(), reinterpret_cast<const rstd::byte*>(static_bytes) + 1);
+    [[unsafe]] { EXPECT_EQ(clone.data(), reinterpret_cast<const rstd::byte*>(static_bytes) + 1); }
     auto refused = rstd::move(bytes).try_into_mut();
     ASSERT_TRUE(refused.is_err());
     auto writable     = rstd::move(refused).unwrap_err().into_mut();
@@ -30,8 +31,9 @@ TEST(Bytes, StaticStorageRemainsBorrowedUntilMutation) {
     EXPECT_EQ(writable.as_slice(), "Ell"_bytes);
     EXPECT_EQ(clone.as_slice(), "ell"_bytes);
     EXPECT_NE(writable.data(), clone.data());
-    Bytes moved = rstd::move(clone);
-    EXPECT_TRUE(clone.is_empty());
+    auto* original_clone = &clone;
+    Bytes moved          = rstd::move(clone);
+    [[unsafe]] { EXPECT_TRUE(original_clone->is_empty()); }
     EXPECT_EQ(moved.as_slice(), "ell"_bytes);
 }
 
@@ -118,7 +120,7 @@ TEST(BytesMut, AppendsAfterWritableChunkAtTheLogicalEnd) {
     buf.advance_mut(usize(3));
 
     byte raw[] { byte { 4 }, byte { 5 } };
-    buf.put_slice(rstd::as_u8_slice(slice<byte>::from_raw_parts(raw, usize(2))));
+    [[unsafe]] { buf.put_slice(rstd::as_u8_slice(slice<byte>::from_raw_parts(raw, usize(2)))); }
 
     auto frozen = buf.freeze();
     ASSERT_EQ(frozen.len(), usize(5));
@@ -150,7 +152,7 @@ TEST(BytesMut, ResizeFillsLogicalGrowth) {
 TEST(BytesMut, AdvanceAndSplitTo) {
     rstd::byte data[] { byte { 1 }, byte { 2 }, byte { 3 }, byte { 4 }, byte { 5 } };
     auto       buf = BytesMut::make();
-    buf.extend_from_slice(slice<u8>::from_raw_parts(data, usize(5)));
+    [[unsafe]] { buf.extend_from_slice(slice<u8>::from_raw_parts(data, usize(5))); }
 
     buf.advance(usize(2));
     ASSERT_EQ(buf.len(), usize(3));
@@ -167,60 +169,70 @@ TEST(BytesMut, AdvanceAndSplitTo) {
 
 TEST(Bytes, CopyFromSliceAndAdvance) {
     rstd::byte data[] { byte { 9 }, byte { 8 }, byte { 7 } };
-    auto bytes = Bytes::copy_from_slice(rstd::slice<rstd::u8>::from_raw_parts(data, usize(3)));
+    [[unsafe]] {
+        auto bytes = Bytes::copy_from_slice(rstd::slice<rstd::u8>::from_raw_parts(data, usize(3)));
 
-    EXPECT_EQ(bytes.remaining(), usize(3));
-    bytes.advance(usize(1));
-    EXPECT_EQ(bytes.len(), usize(2));
-    EXPECT_EQ(bytes[usize()], u8(8));
+        EXPECT_EQ(bytes.remaining(), usize(3));
+        bytes.advance(usize(1));
+        EXPECT_EQ(bytes.len(), usize(2));
+        EXPECT_EQ(bytes[usize()], u8(8));
+    }
 }
 
 TEST(Bytes, CopiesLogicalValuesFromPhysicalByteStorage) {
     rstd::byte data[] { byte { 0x61 }, byte {}, byte { 0xff } };
-    auto       raw   = slice<rstd::byte>::from_raw_parts(data, usize(3));
-    auto       bytes = Bytes::copy_from_slice(rstd::as_u8_slice(raw));
+    [[unsafe]] {
+        auto raw   = slice<rstd::byte>::from_raw_parts(data, usize(3));
+        auto bytes = Bytes::copy_from_slice(rstd::as_u8_slice(raw));
 
-    ASSERT_EQ(bytes.len(), usize(3));
-    EXPECT_EQ(bytes[usize()], u8('a'));
-    EXPECT_EQ(bytes[usize(1)], u8());
-    EXPECT_EQ(bytes[usize(2)], u8(0xff));
+        ASSERT_EQ(bytes.len(), usize(3));
+        EXPECT_EQ(bytes[usize()], u8('a'));
+        EXPECT_EQ(bytes[usize(1)], u8());
+        EXPECT_EQ(bytes[usize(2)], u8(0xff));
+    }
 }
 
 TEST(ByteSlice, ProjectsPhysicalStorageAsLogicalU8WithoutCopying) {
     byte data[] { byte {}, byte { 127 }, byte { 128 }, byte { 255 } };
-    auto values = slice<u8>::from_raw_parts(data, usize(4));
-    auto raw    = rstd::as_bytes(values);
+    [[unsafe]] {
+        auto values = slice<u8>::from_raw_parts(data, usize(4));
+        auto raw    = rstd::as_bytes(values);
 
-    EXPECT_EQ(raw.as_raw_ptr(), data);
-    ASSERT_EQ(raw.len(), usize(4));
-    EXPECT_EQ(values[usize()], u8());
-    EXPECT_EQ(values[usize(1)], u8(127));
-    EXPECT_EQ(values[usize(2)], u8(128));
-    EXPECT_EQ(values[usize(3)], u8(255));
+        EXPECT_EQ(raw.as_raw_ptr(), data);
+        ASSERT_EQ(raw.len(), usize(4));
+        EXPECT_EQ(values[usize()], u8());
+        EXPECT_EQ(values[usize(1)], u8(127));
+        EXPECT_EQ(values[usize(2)], u8(128));
+        EXPECT_EQ(values[usize(3)], u8(255));
+    }
 }
 
 TEST(ByteSlice, MutatesPhysicalStorageThroughLogicalAndRawViews) {
     byte data[] { byte {}, byte {} };
-    auto values = mut_ref<u8[]>::from_raw_parts(data, usize(2));
-    auto raw    = rstd::as_bytes_mut(values);
+    [[unsafe]] {
+        auto values = mut_ref<u8[]>::from_raw_parts(data, usize(2));
+        auto raw    = rstd::as_bytes_mut(values);
 
-    values[usize()] = u8(128);
-    raw[usize(1)]   = rstd::byte { 255 };
+        values[usize()] = u8(128);
+        raw[usize(1)]   = rstd::byte { 255 };
 
-    EXPECT_EQ(data[0], rstd::byte { 128 });
-    EXPECT_EQ(data[1], rstd::byte { 255 });
-    EXPECT_EQ(values[usize()], u8(128));
-    EXPECT_EQ(values[usize(1)], u8(255));
+        EXPECT_EQ(data[0], rstd::byte { 128 });
+        EXPECT_EQ(data[1], rstd::byte { 255 });
+        EXPECT_EQ(values[usize()], u8(128));
+        EXPECT_EQ(values[usize(1)], u8(255));
+    }
 }
 
 TEST(ByteSlice, LogicalProjectionConvertsElementsToU8) {
     rstd::byte data[] { byte {}, byte { 127 }, byte { 128 }, byte { 255 } };
-    auto       raw    = slice<rstd::byte>::from_raw_parts(data, usize(4));
-    auto       values = rstd::as_u8_slice(raw);
+    [[unsafe]] {
+        auto raw    = slice<rstd::byte>::from_raw_parts(data, usize(4));
+        auto values = rstd::as_u8_slice(raw);
 
-    ASSERT_EQ(values.len(), usize(4));
-    EXPECT_EQ(values[usize()], u8());
-    EXPECT_EQ(values[usize(3)], u8(255));
+        ASSERT_EQ(values.len(), usize(4));
+        EXPECT_EQ(values[usize()], u8());
+        EXPECT_EQ(values[usize(3)], u8(255));
+    }
 }
 
 TEST(ByteSlice, EmptyLogicalProjectionIsStable) {
@@ -231,16 +243,18 @@ TEST(ByteSlice, EmptyLogicalProjectionIsStable) {
 
 TEST(Hash, RawAndOwnedByteViewsMatch) {
     rstd::byte raw[] { byte {}, byte { 127 }, byte { 128 }, byte { 255 } };
-    auto       raw_values = rstd::as_u8_slice(slice<rstd::byte>::from_raw_parts(raw, usize(4)));
-    auto       owned      = Vec<u8>::from(raw_values);
+    [[unsafe]] {
+        auto raw_values = rstd::as_u8_slice(slice<rstd::byte>::from_raw_parts(raw, usize(4)));
+        auto owned      = Vec<u8>::from(raw_values);
 
-    rstd::hash::DefaultHasher raw_hasher;
-    raw_hasher.write(raw_values);
+        rstd::hash::DefaultHasher raw_hasher;
+        raw_hasher.write(raw_values);
 
-    rstd::hash::DefaultHasher owned_hasher;
-    owned_hasher.write(owned.as_slice());
+        rstd::hash::DefaultHasher owned_hasher;
+        owned_hasher.write(owned.as_slice());
 
-    EXPECT_EQ(raw_hasher.finish(), owned_hasher.finish());
+        EXPECT_EQ(raw_hasher.finish(), owned_hasher.finish());
+    }
 }
 
 TEST(Hash, ValueUsesItsRawObjectRepresentation) {
@@ -249,12 +263,14 @@ TEST(Hash, ValueUsesItsRawObjectRepresentation) {
     rstd::hash::DefaultHasher value_hasher;
     value_hasher.write_value(value);
 
-    auto raw = slice<rstd::byte>::from_raw_parts(
-        reinterpret_cast<rstd::byte const*>(rstd::addressof(value)), usize(sizeof(value)));
-    rstd::hash::DefaultHasher raw_hasher;
-    raw_hasher.write(rstd::as_u8_slice(raw));
+    [[unsafe]] {
+        auto raw = slice<rstd::byte>::from_raw_parts(
+            reinterpret_cast<rstd::byte const*>(rstd::addressof(value)), usize(sizeof(value)));
+        rstd::hash::DefaultHasher raw_hasher;
+        raw_hasher.write(rstd::as_u8_slice(raw));
 
-    EXPECT_EQ(value_hasher.finish(), raw_hasher.finish());
+        EXPECT_EQ(value_hasher.finish(), raw_hasher.finish());
+    }
 }
 
 TEST(BytesAllocator, EmptyConstructionAndCopyUseConfiguredAllocator) {
@@ -282,21 +298,24 @@ TEST(BytesAllocator, VecAndFreezeTransferAllocation) {
     {
         auto vec = Vec<u8, SharedTrackingAllocator<>>::with_capacity_in(usize(8), tracker.clone());
         vec.extend_from_slice("abcdef"_bytes);
-        auto* storage = vec.data();
-        auto  buffer  = BytesMut::from_vec(rstd::move(vec));
-        EXPECT_EQ(buffer.data(), storage);
+        const auto storage      = allocation_address(vec.data());
+        auto*      original_vec = &vec;
+        auto       buffer       = BytesMut::from_vec(rstd::move(vec));
+        EXPECT_EQ(allocation_address(buffer.data()), storage);
         EXPECT_EQ(buffer.capacity(), usize(8));
-        EXPECT_TRUE(vec.is_empty());
+        [[unsafe]] { EXPECT_TRUE(original_vec->is_empty()); }
         buffer.advance(usize(2));
-        auto frozen = buffer.freeze();
+        auto* original_buffer = &buffer;
+        auto  frozen          = buffer.freeze();
         EXPECT_EQ(frozen.as_slice(), "cdef"_bytes);
-        EXPECT_EQ(frozen.data(), storage + 2);
-        EXPECT_TRUE(buffer.is_empty());
+        EXPECT_EQ(allocation_address(frozen.data()), storage + 2);
+        [[unsafe]] { EXPECT_TRUE(original_buffer->is_empty()); }
         EXPECT_EQ(tracker.snapshot().allocations, u64(2));
         EXPECT_EQ(tracker.snapshot().grows, u64());
-        auto moved = rstd::move(frozen);
+        auto* original_frozen = &frozen;
+        auto  moved           = rstd::move(frozen);
         EXPECT_EQ(moved.as_slice(), "cdef"_bytes);
-        EXPECT_TRUE(frozen.is_empty());
+        [[unsafe]] { EXPECT_TRUE(original_frozen->is_empty()); }
     }
     EXPECT_EQ(tracker.snapshot().live_bytes, u64());
     EXPECT_EQ(tracker.snapshot().deallocations, u64(2));
@@ -336,21 +355,25 @@ TEST(BytesAllocator, MoveAssignmentReleasesOldAllocatorDomain) {
         auto source = BytesMut::with_capacity_in(usize(8), first.clone());
         source.put_slice("abcdef"_bytes);
         source.advance(usize(2));
-        auto target = BytesMut::with_capacity_in(usize(16), second.clone());
-        target      = rstd::move(source);
-        EXPECT_TRUE(source.is_empty());
+        auto  target          = BytesMut::with_capacity_in(usize(16), second.clone());
+        auto* original_source = &source;
+        target                = rstd::move(source);
+        [[unsafe]] { EXPECT_TRUE(original_source->is_empty()); }
         EXPECT_EQ(target.as_slice(), "cdef"_bytes);
         EXPECT_EQ(second.snapshot().live_bytes, u64());
         auto frozen = target.freeze();
         frozen.advance(usize(1));
-        auto other = Bytes::copy_from_slice_in("old"_bytes, second.clone());
-        other      = rstd::move(frozen);
-        EXPECT_TRUE(frozen.is_empty());
+        auto  other           = Bytes::copy_from_slice_in("old"_bytes, second.clone());
+        auto* original_frozen = &frozen;
+        other                 = rstd::move(frozen);
+        [[unsafe]] { EXPECT_TRUE(original_frozen->is_empty()); }
         EXPECT_EQ(other.as_slice(), "def"_bytes);
         EXPECT_EQ(second.snapshot().live_bytes, u64());
         EXPECT_GT(first.snapshot().live_bytes, u64(8));
-        source.put_slice("reuse"_bytes);
-        EXPECT_EQ(source.as_slice(), "reuse"_bytes);
+        [[unsafe]] {
+            original_source->put_slice("reuse"_bytes);
+            EXPECT_EQ(original_source->as_slice(), "reuse"_bytes);
+        }
     }
     EXPECT_EQ(first.snapshot().live_bytes, u64());
     EXPECT_FALSE(first.snapshot().overflow);
@@ -374,15 +397,16 @@ TEST(BytesAllocator, LastBufferKeepsAllocatorAliveAcrossThreads) {
 }
 
 TEST(BytesAllocator, GlobalVecAndEmptyReservedVecKeepStorage) {
-    auto  vec     = Vec<u8>::with_capacity(usize(32));
-    auto* storage = vec.data();
-    auto  buffer  = BytesMut::from_vec(rstd::move(vec));
-    EXPECT_EQ(buffer.data(), storage);
+    auto       vec          = Vec<u8>::with_capacity(usize(32));
+    const auto storage      = allocation_address(vec.data());
+    auto*      original_vec = &vec;
+    auto       buffer       = BytesMut::from_vec(rstd::move(vec));
+    EXPECT_EQ(allocation_address(buffer.data()), storage);
     EXPECT_EQ(buffer.capacity(), usize(32));
-    EXPECT_TRUE(vec.is_empty());
+    [[unsafe]] { EXPECT_TRUE(original_vec->is_empty()); }
     buffer.put_slice("global"_bytes);
     auto frozen = buffer.freeze();
-    EXPECT_EQ(frozen.data(), storage);
+    EXPECT_EQ(allocation_address(frozen.data()), storage);
     EXPECT_EQ(frozen.as_slice(), "global"_bytes);
     auto empty = Bytes::from_vec(Vec<u8>::make());
     EXPECT_TRUE(empty.is_empty());
@@ -440,13 +464,14 @@ TEST(BytesAllocator, TryIntoMutReusesVisibleRangeWithAllocatorHandleAlive) {
         auto bytes = writable.freeze();
         bytes.advance(usize(2));
         bytes.truncate(usize(2));
-        auto* pointer = bytes.data();
-        auto  owner   = bytes.allocator();
-        auto  before  = tracker.snapshot();
-        auto  result  = rstd::move(bytes).try_into_mut();
+        auto* pointer        = bytes.data();
+        auto  owner          = bytes.allocator();
+        auto  before         = tracker.snapshot();
+        auto* original_bytes = &bytes;
+        auto  result         = rstd::move(bytes).try_into_mut();
         ASSERT_TRUE(result.is_ok());
         auto buffer = rstd::move(result).unwrap();
-        EXPECT_TRUE(bytes.is_empty());
+        [[unsafe]] { EXPECT_TRUE(original_bytes->is_empty()); }
         EXPECT_EQ(buffer.data(), pointer);
         EXPECT_EQ(buffer.as_slice(), "cd"_bytes);
         EXPECT_EQ(buffer.capacity(), usize(14));
@@ -471,12 +496,13 @@ TEST(BytesAllocator, TryIntoMutReturnsSharedViewUnchanged) {
     auto snapshot = bytes.clone();
     bytes.advance(usize(1));
     bytes.truncate(usize(3));
-    auto* pointer = bytes.data();
-    auto  before  = tracker.snapshot();
-    auto  result  = rstd::move(bytes).try_into_mut();
+    auto* pointer        = bytes.data();
+    auto  before         = tracker.snapshot();
+    auto* original_bytes = &bytes;
+    auto  result         = rstd::move(bytes).try_into_mut();
     ASSERT_TRUE(result.is_err());
     auto restored = rstd::move(result).unwrap_err();
-    EXPECT_TRUE(bytes.is_empty());
+    [[unsafe]] { EXPECT_TRUE(original_bytes->is_empty()); }
     EXPECT_EQ(restored.data(), pointer);
     EXPECT_EQ(restored.as_slice(), "bcd"_bytes);
     EXPECT_EQ(restored.capacity(), usize(5));
@@ -496,10 +522,11 @@ TEST(BytesAllocator, IntoMutCopiesOnlyVisibleRangeAndKeepsSnapshot) {
         auto snapshot = bytes.clone();
         bytes.advance(usize(2));
         bytes.truncate(usize(2));
-        auto* pointer  = bytes.data();
-        auto  before   = tracker.snapshot();
-        auto  writable = rstd::move(bytes).into_mut();
-        EXPECT_TRUE(bytes.is_empty());
+        auto* pointer        = bytes.data();
+        auto  before         = tracker.snapshot();
+        auto* original_bytes = &bytes;
+        auto  writable       = rstd::move(bytes).into_mut();
+        [[unsafe]] { EXPECT_TRUE(original_bytes->is_empty()); }
         EXPECT_NE(writable.data(), pointer);
         EXPECT_EQ(writable.as_slice(), "cd"_bytes);
         EXPECT_EQ(writable.capacity(), usize(2));
@@ -576,21 +603,24 @@ TEST(Bytes, TypedVecTransfersNativeBytesAndAlignment) {
     values.push(1.5f);
     values.push(-2.0f);
     float expected[] { 1.5f, -2.0f };
-    auto* pointer = reinterpret_cast<const byte*>(values.data());
-    auto  bytes   = Bytes::from_vec(rstd::move(values));
-    EXPECT_TRUE(values.is_empty());
-    EXPECT_EQ(bytes.data(), pointer);
-    EXPECT_EQ(bytes.len(), usize(sizeof(expected)));
-    EXPECT_EQ(bytes.capacity(), usize(8 * sizeof(float)));
-    EXPECT_EQ(bytes.alignment(), usize(alignof(float)));
-    EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
-    bytes.advance(usize(1));
-    EXPECT_EQ(bytes.alignment(), usize(1));
-    auto snapshot = bytes.clone();
-    auto writable = rstd::move(bytes).into_mut();
-    EXPECT_EQ(writable.alignment(), usize(alignof(float)));
-    EXPECT_EQ(writable.as_slice(), snapshot.as_slice());
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(writable.data()) % alignof(float), 0u);
+    [[unsafe]] {
+        auto* pointer         = reinterpret_cast<const byte*>(values.data());
+        auto* original_values = &values;
+        auto  bytes           = Bytes::from_vec(rstd::move(values));
+        [[unsafe]] { EXPECT_TRUE(original_values->is_empty()); }
+        EXPECT_EQ(bytes.data(), pointer);
+        EXPECT_EQ(bytes.len(), usize(sizeof(expected)));
+        EXPECT_EQ(bytes.capacity(), usize(8 * sizeof(float)));
+        EXPECT_EQ(bytes.alignment(), usize(alignof(float)));
+        EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
+        bytes.advance(usize(1));
+        EXPECT_EQ(bytes.alignment(), usize(1));
+        auto snapshot = bytes.clone();
+        auto writable = rstd::move(bytes).into_mut();
+        EXPECT_EQ(writable.alignment(), usize(alignof(float)));
+        EXPECT_EQ(writable.as_slice(), snapshot.as_slice());
+        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(writable.data()) % alignof(float), 0u);
+    }
 }
 
 TEST(BytesAllocator, DetachGrowAndSplitRetainStorageAlignment) {
@@ -609,7 +639,7 @@ TEST(BytesAllocator, DetachGrowAndSplitRetainStorageAlignment) {
         EXPECT_EQ(writable.alignment(), usize(256));
         writable.reserve(usize(1024));
         EXPECT_EQ(writable.alignment(), usize(256));
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(writable.data()) % 256, 0u);
+        [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(writable.data()) % 256, 0u); }
         auto prefix = writable.split_to(usize(2));
         EXPECT_EQ(prefix.alignment(), usize(256));
         EXPECT_EQ(prefix.as_slice(), "ef"_bytes);
@@ -662,7 +692,7 @@ TEST(Bytes, StaticViewsAndClearKeepTheirOrigin) {
     EXPECT_FALSE(bytes.is_unique());
     auto middle = bytes.slice(usize(1), usize(4));
     EXPECT_EQ(middle.as_slice(), "ell"_bytes);
-    EXPECT_EQ(middle.data(), bytes.data() + 1);
+    [[unsafe]] { EXPECT_EQ(middle.data(), bytes.data() + 1); }
     auto prefix = middle.split_to(usize(1));
     EXPECT_EQ(prefix.as_slice(), "e"_bytes);
     EXPECT_EQ(middle.as_slice(), "ll"_bytes);
@@ -692,9 +722,11 @@ TEST(BytesAllocator, SlicesAndSplitsRetainOneAllocationWithoutCopying) {
         EXPECT_EQ(suffix.as_slice(), "de"_bytes);
         EXPECT_EQ(prefix.as_slice(), "ab"_bytes);
         EXPECT_EQ(source.as_slice(), "cdef"_bytes);
-        EXPECT_EQ(middle.data(), base + 1);
-        EXPECT_EQ(suffix.data(), base + 3);
-        EXPECT_EQ(source.data(), base + 2);
+        [[unsafe]] {
+            EXPECT_EQ(middle.data(), base + 1);
+            EXPECT_EQ(suffix.data(), base + 3);
+            EXPECT_EQ(source.data(), base + 2);
+        }
         EXPECT_FALSE(middle.is_unique());
         source = Bytes::make();
         suffix = Bytes::make();
@@ -705,7 +737,7 @@ TEST(BytesAllocator, SlicesAndSplitsRetainOneAllocationWithoutCopying) {
         auto buffer = rstd::move(middle).try_into_mut().unwrap();
         EXPECT_EQ(buffer.as_slice(), "bc"_bytes);
         EXPECT_EQ(buffer.capacity(), usize(5));
-        EXPECT_EQ(buffer.data(), base + 1);
+        [[unsafe]] { EXPECT_EQ(buffer.data(), base + 1); }
         EXPECT_EQ(tracker.snapshot().allocations, before.allocations);
         EXPECT_EQ(tracker.snapshot().deallocations, before.deallocations);
         auto tail = buffer.chunk_mut();
@@ -724,12 +756,12 @@ TEST(BytesAllocator, EmptySlicesPreserveOffsetCapacityAndAllocator) {
         auto* base   = source.data();
         auto  empty  = source.slice(usize(3), usize(3));
         EXPECT_TRUE(empty.is_empty());
-        EXPECT_EQ(empty.data(), base + 3);
+        [[unsafe]] { EXPECT_EQ(empty.data(), base + 3); }
         EXPECT_EQ(empty.capacity(), usize(13));
         EXPECT_EQ(empty.alignment(), usize(1));
         source      = Bytes::make();
         auto buffer = rstd::move(empty).try_into_mut().unwrap();
-        EXPECT_EQ(buffer.data(), base + 3);
+        [[unsafe]] { EXPECT_EQ(buffer.data(), base + 3); }
         EXPECT_EQ(buffer.capacity(), usize(13));
         buffer.put_slice("!"_bytes);
         auto frozen = buffer.freeze();
@@ -759,7 +791,7 @@ TEST(Bytes, EmptyAndBoundarySplits) {
     EXPECT_EQ(bytes.data(), base);
     auto all = bytes.split_to(bytes.len());
     EXPECT_TRUE(bytes.is_empty());
-    EXPECT_EQ(bytes.data(), base + 3);
+    [[unsafe]] { EXPECT_EQ(bytes.data(), base + 3); }
     EXPECT_EQ(bytes.capacity(), usize());
     EXPECT_EQ(all.as_slice(), "abc"_bytes);
     zero = Bytes::make();
@@ -786,8 +818,9 @@ TEST(BytesAllocator, MixedBackendMovesReleaseExactlyOnce) {
     bytes         = Bytes::from_static<static_bytes>();
     EXPECT_EQ(snapshot.as_slice(), "heap"_bytes);
     EXPECT_EQ(bytes.as_slice(), "hello"_bytes);
-    bytes = rstd::move(snapshot);
-    EXPECT_TRUE(snapshot.is_empty());
+    auto* original_snapshot = &snapshot;
+    bytes                   = rstd::move(snapshot);
+    [[unsafe]] { EXPECT_TRUE(original_snapshot->is_empty()); }
     auto& alias = bytes;
     bytes       = rstd::move(alias);
     EXPECT_EQ(bytes.as_slice(), "heap"_bytes);

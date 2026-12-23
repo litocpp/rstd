@@ -209,10 +209,12 @@ TEST(TomlParser, SliceAndFromStrTraitReuseDecoder) {
     EXPECT_EQ(*from_slice, *from_trait);
 
     rstd::byte invalid[] = { rstd::byte { 0xff } };
-    auto       invalid_result =
-        rstd::toml::from_slice(rstd::slice<rstd::u8>::from_raw_parts(invalid, usize(1)));
-    ASSERT_TRUE(invalid_result.is_err());
-    EXPECT_TRUE(invalid_result.unwrap_err().is_syntax());
+    [[unsafe]] {
+        auto invalid_result =
+            rstd::toml::from_slice(rstd::slice<rstd::u8>::from_raw_parts(invalid, usize(1)));
+        ASSERT_TRUE(invalid_result.is_err());
+        EXPECT_TRUE(invalid_result.unwrap_err().is_syntax());
+    }
 }
 
 TEST(TomlParser, TracksImplicitDottedAndArrayTableLifecycle) {

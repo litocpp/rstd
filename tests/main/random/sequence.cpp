@@ -49,7 +49,7 @@ TEST(RandomSequence, MoveOnlyElements) {
         values.push(rstd::move(value));
     }
     auto source = random::Mt19937_64::from_seed(u64(123));
-    random::shuffle(values.as_mut_slice().as_mut_ref(), source).unwrap();
+    [[unsafe]] { random::shuffle(values.as_mut_slice().as_mut_ref(), source).unwrap(); }
     u32 seen {};
     for (const auto& value : values) seen |= u32(1) << u64(value[usize()].to_primitive());
     EXPECT_EQ(seen, u32(255));

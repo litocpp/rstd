@@ -24,7 +24,7 @@ struct DropCounter {
     }
     ~DropCounter() {
         if (drops != nullptr) {
-            ++*drops;
+            [[unsafe]] { ++*drops; }
         }
     }
 };

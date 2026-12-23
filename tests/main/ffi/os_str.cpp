@@ -26,8 +26,10 @@ TEST(OsStr, ToStrValid) {
 
 #if RSTD_OS_UNIX
 TEST(OsStr, ToStrInvalid) {
-    auto s = rstd::ref<OsStr>::from_encoded_bytes_unchecked("\xff\xfe"_bytes);
-    EXPECT_TRUE(s.to_str().is_none());
+    [[unsafe]] {
+        auto s = rstd::ref<OsStr>::from_encoded_bytes_unchecked("\xff\xfe"_bytes);
+        EXPECT_TRUE(s.to_str().is_none());
+    }
 }
 #endif
 
@@ -39,25 +41,29 @@ TEST(OsStr, ToStringLossy) {
     EXPECT_EQ("hello"_str, s1);
 
     // Invalid bytes become U+FFFD
-    auto invalid = rstd::ref<OsStr>::from_encoded_bytes_unchecked("h\xffi"_bytes);
-    auto s2      = invalid.to_string_lossy();
-    // "h" + U+FFFD (3 bytes) + "i" = 5 bytes
-    EXPECT_EQ(s2.len(), rstd::usize(5)); // 'h'(1) + U+FFFD(3) + 'i'(1)
+    [[unsafe]] {
+        auto invalid = rstd::ref<OsStr>::from_encoded_bytes_unchecked("h\xffi"_bytes);
+        auto s2      = invalid.to_string_lossy();
+        // "h" + U+FFFD (3 bytes) + "i" = 5 bytes
+        EXPECT_EQ(s2.len(), rstd::usize(5)); // 'h'(1) + U+FFFD(3) + 'i'(1)
+    }
 }
 #endif
 
 #if RSTD_OS_UNIX
 TEST(OsStr, PrefixAndSplitPreserveArbitraryBytes) {
-    auto value = rstd::ref<OsStr>::from_encoded_bytes_unchecked("--name=\xff"_bytes);
+    [[unsafe]] {
+        auto value = rstd::ref<OsStr>::from_encoded_bytes_unchecked("--name=\xff"_bytes);
 
-    EXPECT_TRUE(value.starts_with(rstd::ref<OsStr>("--"_str)));
-    auto stripped = value.strip_prefix(rstd::ref<OsStr>("--"_str));
-    ASSERT_TRUE(stripped.is_some());
-    auto split = stripped->split_once(rstd::u8('='));
-    ASSERT_TRUE(split.is_some());
-    EXPECT_EQ(split->template get<0>().to_str(), rstd::Some("name"_str));
-    EXPECT_EQ(split->template get<1>().len(), rstd::usize(1));
-    EXPECT_EQ(split->template get<1>().as_encoded_bytes()[rstd::usize()], rstd::u8(0xff));
+        EXPECT_TRUE(value.starts_with(rstd::ref<OsStr>("--"_str)));
+        auto stripped = value.strip_prefix(rstd::ref<OsStr>("--"_str));
+        ASSERT_TRUE(stripped.is_some());
+        auto split = stripped->split_once(rstd::u8('='));
+        ASSERT_TRUE(split.is_some());
+        EXPECT_EQ(split->template get<0>().to_str(), rstd::Some("name"_str));
+        EXPECT_EQ(split->template get<1>().len(), rstd::usize(1));
+        EXPECT_EQ(split->template get<1>().as_encoded_bytes()[rstd::usize()], rstd::u8(0xff));
+    }
 }
 #endif
 
@@ -89,17 +95,19 @@ TEST(OsString, FromRefOsStr) {
 
 #if RSTD_OS_UNIX
 TEST(OsString, ClonePreservesArbitraryBytesAndOwnership) {
-    auto bytes = rstd::ref<OsStr>::from_encoded_bytes_unchecked("a\xff"_bytes);
-    auto value = OsString::from(bytes);
-    auto copy  = value.clone();
+    [[unsafe]] {
+        auto bytes = rstd::ref<OsStr>::from_encoded_bytes_unchecked("a\xff"_bytes);
+        auto value = OsString::from(bytes);
+        auto copy  = value.clone();
 
-    value.clear();
-    EXPECT_TRUE(value.is_empty());
-    EXPECT_EQ(copy.as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
+        value.clear();
+        EXPECT_TRUE(value.is_empty());
+        EXPECT_EQ(copy.as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
 
-    auto assigned = OsString::from("old"_str);
-    assigned.clone_from(copy);
-    EXPECT_EQ(assigned.as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
+        auto assigned = OsString::from("old"_str);
+        assigned.clone_from(copy);
+        EXPECT_EQ(assigned.as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
+    }
 }
 #endif
 
@@ -120,10 +128,12 @@ TEST(OsStr, LossyReplacementGroupsIncompleteSequences) {
 }
 
 TEST(OsString, IntoStringInvalid) {
-    auto r   = rstd::ref<OsStr>::from_encoded_bytes_unchecked("\xff"_bytes);
-    auto os  = OsString::from(r);
-    auto res = os.into_string();
-    EXPECT_TRUE(res.is_err());
+    [[unsafe]] {
+        auto r   = rstd::ref<OsStr>::from_encoded_bytes_unchecked("\xff"_bytes);
+        auto os  = OsString::from(r);
+        auto res = os.into_string();
+        EXPECT_TRUE(res.is_err());
+    }
 }
 #endif
 
@@ -132,9 +142,11 @@ TEST(OsString, TryIntoStringUsesOwnedConversion) {
     auto valid = OsString::from("utf8"_str);
     EXPECT_EQ("utf8"_str, rstd::try_into<String>(rstd::move(valid)).unwrap());
 
-    auto bytes   = rstd::ref<OsStr>::from_encoded_bytes_unchecked("\xff"_bytes);
-    auto invalid = OsString::from(bytes);
-    EXPECT_EQ(rstd::try_from<String>(rstd::move(invalid)).unwrap_err().len(), rstd::usize(1));
+    [[unsafe]] {
+        auto bytes   = rstd::ref<OsStr>::from_encoded_bytes_unchecked("\xff"_bytes);
+        auto invalid = OsString::from(bytes);
+        EXPECT_EQ(rstd::try_from<String>(rstd::move(invalid)).unwrap_err().len(), rstd::usize(1));
+    }
 }
 #endif
 

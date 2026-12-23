@@ -421,11 +421,13 @@ struct ReplacePendingWrite {
     bool            started     = false;
     auto poll(mut_ref<ReplacePendingWrite> self, task::Context& cx) -> task::Poll<Output> {
         if (! self->started) {
-            auto old = async::io::write(*self->stream, self->abandoned);
-            EXPECT_TRUE(future::poll(old, cx).is_pending());
-            self->started = true;
+            [[unsafe]] {
+                auto old = async::io::write(*self->stream, self->abandoned);
+                EXPECT_TRUE(future::poll(old, cx).is_pending());
+                self->started = true;
+            }
         }
-        return async::io::poll_write(*self->stream, cx, self->replacement);
+        [[unsafe]] { return async::io::poll_write(*self->stream, cx, self->replacement); }
     }
 };
 
@@ -438,14 +440,16 @@ struct ReplacePendingRead {
     bool             started   = false;
     auto poll(mut_ref<ReplacePendingRead> self, task::Context& cx) -> task::Poll<Output> {
         if (! self->started) {
-            auto old = async::io::read(*self->stream, self->abandoned);
-            EXPECT_TRUE(future::poll(old, cx).is_pending());
-            EXPECT_TRUE(
-                self->sender->try_write(bytes::Bytes::copy_from_slice("new"_bytes)).is_ok());
-            self->started = true;
+            [[unsafe]] {
+                auto old = async::io::read(*self->stream, self->abandoned);
+                EXPECT_TRUE(future::poll(old, cx).is_pending());
+                EXPECT_TRUE(
+                    self->sender->try_write(bytes::Bytes::copy_from_slice("new"_bytes)).is_ok());
+                self->started = true;
+            }
         }
         EXPECT_TRUE(self->abandoned.is_empty());
-        return async::io::poll_read(*self->stream, cx, *self->replacement);
+        [[unsafe]] { return async::io::poll_read(*self->stream, cx, *self->replacement); }
     }
 };
 

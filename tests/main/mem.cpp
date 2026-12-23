@@ -22,14 +22,16 @@ static_assert(! CanSwap<ThrowingSwapMove> && ! CanSwap<ThrowingSwapDrop>);
 
 constexpr bool swap_proxy_handles() {
     rstd::byte data[] = { rstd::byte { 3 }, rstd::byte { 1 } };
-    auto       a      = mut_ref<u8>::from_raw_parts(data);
-    auto       b      = mut_ref<u8>::from_raw_parts(data + 1);
-    rstd::swap(a, b);
-    rstd::mem::swap(a, a);
-    if (a.as_raw_ptr() != data + 1 || b.as_raw_ptr() != data) return false;
-    if (data[0] != rstd::byte { 3 } || data[1] != rstd::byte { 1 }) return false;
-    a = b;
-    return a.as_raw_ptr() == data + 1 && data[1] == rstd::byte { 3 };
+    [[unsafe]] {
+        auto a = mut_ref<u8>::from_raw_parts(data);
+        auto b = mut_ref<u8>::from_raw_parts(data + 1);
+        rstd::swap(a, b);
+        rstd::mem::swap(a, a);
+        if (a.as_raw_ptr() != data + 1 || b.as_raw_ptr() != data) return false;
+        if (data[0] != rstd::byte { 3 } || data[1] != rstd::byte { 1 }) return false;
+        a = b;
+        return a.as_raw_ptr() == data + 1 && data[1] == rstd::byte { 3 };
+    }
 }
 static_assert(swap_proxy_handles());
 
@@ -49,11 +51,13 @@ struct SwapValue {
         ++counts.constructed;
     }
     SwapValue(SwapValue&& other) noexcept: value(other.value), counts(other.counts) {
-        ++counts->constructed;
+        [[unsafe]] { ++counts->constructed; }
     }
     SwapValue(const SwapValue&)               = delete;
     auto operator=(SwapValue&&) -> SwapValue& = delete;
-    ~SwapValue() { ++counts->destroyed; }
+    ~SwapValue() {
+        [[unsafe]] { ++counts->destroyed; }
+    }
 };
 
 TEST(Mem, SwapNonAssignableObjectsAndSelf) {
@@ -151,10 +155,12 @@ struct alignas(64) UninitValue {
         ++counts.constructed;
     }
     UninitValue(UninitValue&& other) noexcept: counts(other.counts), value(other.value) {
-        ++counts->constructed;
+        [[unsafe]] { ++counts->constructed; }
     }
     UninitValue(const UninitValue&) = delete;
-    ~UninitValue() { ++counts->destroyed; }
+    ~UninitValue() {
+        [[unsafe]] { ++counts->destroyed; }
+    }
 };
 
 static_assert(sizeof(MaybeUninit<UninitValue>) == sizeof(UninitValue));
@@ -168,16 +174,20 @@ TEST(MaybeUninit, PlacementConstructionPreservesStorage) {
         alignas(Slot) rstd::byte bytes[sizeof(Slot)];
         __builtin_memset(bytes, 0xa5, sizeof(bytes));
         Slot* slot;
-        switch (form) {
-        case 0: slot = ::new (static_cast<void*>(bytes)) Slot; break;
-        case 1: slot = ::new (static_cast<void*>(bytes)) Slot(); break;
-        default: slot = ::new (static_cast<void*>(bytes)) Slot {}; break;
+        [[unsafe]] {
+            switch (form) {
+            case 0: slot = ::new (static_cast<void*>(bytes)) Slot; break;
+            case 1: slot = ::new (static_cast<void*>(bytes)) Slot(); break;
+            default: slot = ::new (static_cast<void*>(bytes)) Slot {}; break;
+            }
         }
-        auto representation = reinterpret_cast<const rstd::byte*>(slot);
-        for (rstd::size_t i = 0; i < sizeof(Slot); ++i)
-            EXPECT_EQ(representation[i], rstd::byte(0xa5));
-        EXPECT_EQ(static_cast<void*>(slot->as_mut_ptr()), static_cast<void*>(slot));
-        rstd::destroy_at(slot);
+        [[unsafe]] {
+            auto representation = reinterpret_cast<const rstd::byte*>(slot);
+            for (rstd::size_t i = 0; i < sizeof(Slot); ++i)
+                EXPECT_EQ(representation[i], rstd::byte(0xa5));
+            EXPECT_EQ(static_cast<void*>(slot->as_mut_ptr()), static_cast<void*>(slot));
+            rstd::destroy_at(slot);
+        }
     }
 }
 
@@ -187,19 +197,23 @@ TEST(MaybeUninit, PlacementArrayConstructionPreservesStorage) {
         alignas(Slot) rstd::byte bytes[sizeof(Slot) * 3];
         __builtin_memset(bytes, 0x5a, sizeof(bytes));
         Slot* slots;
-        switch (form) {
-        case 0: slots = ::new (static_cast<void*>(bytes)) Slot[3]; break;
-        case 1: slots = ::new (static_cast<void*>(bytes)) Slot[3](); break;
-        default: slots = ::new (static_cast<void*>(bytes)) Slot[3] {}; break;
+        [[unsafe]] {
+            switch (form) {
+            case 0: slots = ::new (static_cast<void*>(bytes)) Slot[3]; break;
+            case 1: slots = ::new (static_cast<void*>(bytes)) Slot[3](); break;
+            default: slots = ::new (static_cast<void*>(bytes)) Slot[3] {}; break;
+            }
         }
-        auto representation = reinterpret_cast<const rstd::byte*>(slots);
-        for (rstd::size_t i = 0; i < sizeof(bytes); ++i)
-            EXPECT_EQ(representation[i], rstd::byte(0x5a));
-        for (int i = 0; i < 3; ++i) {
-            slots[i].write(40 + i);
-            EXPECT_EQ(slots[i].assume_init_read(), 40 + i);
-            slots[i].assume_init_drop();
-            rstd::destroy_at(slots + i);
+        [[unsafe]] {
+            auto representation = reinterpret_cast<const rstd::byte*>(slots);
+            for (rstd::size_t i = 0; i < sizeof(bytes); ++i)
+                EXPECT_EQ(representation[i], rstd::byte(0x5a));
+            for (int i = 0; i < 3; ++i) {
+                slots[i].write(40 + i);
+                EXPECT_EQ(slots[i].assume_init_read(), 40 + i);
+                slots[i].assume_init_drop();
+                rstd::destroy_at(slots + i);
+            }
         }
     }
 }
@@ -208,10 +222,12 @@ TEST(MaybeUninit, ZeroedClearsStorageWithoutConstructingValue) {
     using Slot = MaybeUninit<UninitValue>;
     alignas(Slot) rstd::byte bytes[sizeof(Slot)];
     __builtin_memset(bytes, 0xa5, sizeof(bytes));
-    auto slot           = ::new (static_cast<void*>(bytes)) Slot(Slot::zeroed());
-    auto representation = reinterpret_cast<const rstd::byte*>(slot);
-    for (rstd::size_t i = 0; i < sizeof(Slot); ++i) EXPECT_EQ(representation[i], rstd::byte());
-    rstd::destroy_at(slot);
+    [[unsafe]] {
+        auto slot           = ::new (static_cast<void*>(bytes)) Slot(Slot::zeroed());
+        auto representation = reinterpret_cast<const rstd::byte*>(slot);
+        for (rstd::size_t i = 0; i < sizeof(Slot); ++i) EXPECT_EQ(representation[i], rstd::byte());
+        rstd::destroy_at(slot);
+    }
 }
 
 TEST(MaybeUninit, HeapConstructionAndExplicitLifetime) {
@@ -219,26 +235,31 @@ TEST(MaybeUninit, HeapConstructionAndExplicitLifetime) {
     for (int form = 0; form < 4; ++form) {
         SwapLifetime counts;
         Slot*        slot;
-        switch (form) {
-        case 0: slot = new Slot; break;
-        case 1: slot = new Slot(); break;
-        case 2: slot = new Slot {}; break;
-        default: slot = new Slot(Slot::uninit()); break;
+        [[unsafe]] {
+            switch (form) {
+            case 0: slot = new Slot; break;
+            case 1: slot = new Slot(); break;
+            case 2: slot = new Slot {}; break;
+            default: slot = new Slot(Slot::uninit()); break;
+            }
         }
         EXPECT_EQ(counts.constructed, 0);
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(slot->as_mut_ptr()) % alignof(UninitValue), 0u);
-        auto value = rstd::construct_at(slot->as_mut_ptr(), counts, 42);
-        EXPECT_EQ(&slot->assume_init_ref(), value);
-        EXPECT_EQ(slot->assume_init_ref().value, 42);
-        slot->assume_init_drop();
-        EXPECT_EQ(counts.destroyed, 1);
-        slot->write(UninitValue(counts, 73));
-        EXPECT_EQ(slot->assume_init_mut().value, 73);
-        slot->assume_init_drop();
-        EXPECT_EQ(counts.constructed, counts.destroyed);
-        auto destroyed = counts.destroyed;
-        delete slot;
-        EXPECT_EQ(counts.destroyed, destroyed);
+        [[unsafe]] {
+            EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(slot->as_mut_ptr()) % alignof(UninitValue),
+                      0u);
+            auto value = rstd::construct_at(slot->as_mut_ptr(), counts, 42);
+            EXPECT_EQ(&slot->assume_init_ref(), value);
+            EXPECT_EQ(slot->assume_init_ref().value, 42);
+            slot->assume_init_drop();
+            EXPECT_EQ(counts.destroyed, 1);
+            slot->write(UninitValue(counts, 73));
+            EXPECT_EQ(slot->assume_init_mut().value, 73);
+            slot->assume_init_drop();
+            EXPECT_EQ(counts.constructed, counts.destroyed);
+            auto destroyed = counts.destroyed;
+            delete slot;
+            EXPECT_EQ(counts.destroyed, destroyed);
+        }
     }
 }
 
@@ -247,16 +268,20 @@ TEST(MaybeUninit, HeapArraysConstructOnlyWrittenValues) {
     for (int form = 0; form < 3; ++form) {
         SwapLifetime counts;
         Slot*        slots;
-        switch (form) {
-        case 0: slots = new Slot[3]; break;
-        case 1: slots = new Slot[3](); break;
-        default: slots = new Slot[3] {}; break;
+        [[unsafe]] {
+            switch (form) {
+            case 0: slots = new Slot[3]; break;
+            case 1: slots = new Slot[3](); break;
+            default: slots = new Slot[3] {}; break;
+            }
         }
-        rstd::construct_at(slots[1].as_mut_ptr(), counts, 42);
+        [[unsafe]] { rstd::construct_at(slots[1].as_mut_ptr(), counts, 42); }
         EXPECT_EQ(counts.constructed, 1);
-        EXPECT_EQ(slots[1].assume_init_ref().value, 42);
-        slots[1].assume_init_drop();
-        delete[] slots;
+        [[unsafe]] {
+            EXPECT_EQ(slots[1].assume_init_ref().value, 42);
+            slots[1].assume_init_drop();
+            delete[] slots;
+        }
         EXPECT_EQ(counts.destroyed, 1);
     }
 }
@@ -265,9 +290,9 @@ TEST(MaybeUninit, MakeConstructsValueAndRequiresExplicitDrop) {
     SwapLifetime counts;
     {
         auto slot = MaybeUninit<UninitValue>::make(UninitValue(counts, 42));
-        EXPECT_EQ(slot.assume_init_ref().value, 42);
+        [[unsafe]] { EXPECT_EQ(slot.assume_init_ref().value, 42); }
         EXPECT_EQ(counts.constructed - counts.destroyed, 1);
-        slot.assume_init_drop();
+        [[unsafe]] { slot.assume_init_drop(); }
     }
     EXPECT_EQ(counts.constructed, counts.destroyed);
 }
@@ -283,15 +308,17 @@ static_assert(noexcept(rstd::mtp::declval<MaybeUninit<UninitValue>&&>().assume_i
 TEST(MaybeUninit, AssumeInitConsumesAndAllowsReconstruction) {
     SwapLifetime             counts;
     MaybeUninit<UninitValue> slot;
-    rstd::construct_at(slot.as_mut_ptr(), counts, 42);
+    [[unsafe]] { rstd::construct_at(slot.as_mut_ptr(), counts, 42); }
     {
-        auto value = rstd::move(slot).assume_init();
-        EXPECT_EQ(value.value, 42);
-        EXPECT_EQ(counts.constructed, 2);
-        EXPECT_EQ(counts.destroyed, 1);
-        rstd::construct_at(slot.as_mut_ptr(), counts, 73);
-        EXPECT_EQ(slot.assume_init_ref().value, 73);
-        slot.assume_init_drop();
+        [[unsafe]] {
+            auto value = rstd::move(slot).assume_init();
+            EXPECT_EQ(value.value, 42);
+            EXPECT_EQ(counts.constructed, 2);
+            EXPECT_EQ(counts.destroyed, 1);
+            rstd::construct_at(slot.as_mut_ptr(), counts, 73);
+            EXPECT_EQ(slot.assume_init_ref().value, 73);
+            slot.assume_init_drop();
+        }
     }
     EXPECT_EQ(counts.constructed, counts.destroyed);
 }
@@ -304,29 +331,33 @@ struct UninitCopyValue {
     }
     UninitCopyValue(const UninitCopyValue& other) noexcept
         : counts(other.counts), value(other.value) {
-        ++counts->constructed;
+        [[unsafe]] { ++counts->constructed; }
     }
-    ~UninitCopyValue() { ++counts->destroyed; }
+    ~UninitCopyValue() {
+        [[unsafe]] { ++counts->destroyed; }
+    }
 };
 
 TEST(MaybeUninit, AssumeReadCopiesWhileBorrowsPreserveIdentity) {
     SwapLifetime                 counts;
     MaybeUninit<UninitCopyValue> slot;
-    auto                         original = rstd::construct_at(slot.as_mut_ptr(), counts, 42);
-    EXPECT_EQ(&slot.assume_init_ref(), original);
-    EXPECT_EQ(&slot.assume_init_mut(), original);
-    slot.assume_init_mut().value = 73;
-    {
-        auto copy = slot.assume_init_read();
-        EXPECT_EQ(copy.value, 73);
-        EXPECT_EQ(counts.constructed, 2);
-        EXPECT_EQ(counts.destroyed, 0);
-        copy.value = 99;
-        EXPECT_EQ(slot.assume_init_ref().value, 73);
+    [[unsafe]] {
+        auto original = rstd::construct_at(slot.as_mut_ptr(), counts, 42);
+        EXPECT_EQ(&slot.assume_init_ref(), original);
+        EXPECT_EQ(&slot.assume_init_mut(), original);
+        slot.assume_init_mut().value = 73;
+        {
+            auto copy = slot.assume_init_read();
+            EXPECT_EQ(copy.value, 73);
+            EXPECT_EQ(counts.constructed, 2);
+            EXPECT_EQ(counts.destroyed, 0);
+            copy.value = 99;
+            EXPECT_EQ(slot.assume_init_ref().value, 73);
+        }
+        EXPECT_EQ(counts.destroyed, 1);
+        slot.assume_init_drop();
+        EXPECT_EQ(counts.constructed, counts.destroyed);
     }
-    EXPECT_EQ(counts.destroyed, 1);
-    slot.assume_init_drop();
-    EXPECT_EQ(counts.constructed, counts.destroyed);
 }
 
 #if defined(__cpp_exceptions)

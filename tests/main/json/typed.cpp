@@ -25,7 +25,9 @@ struct MovedJsonMap {
 };
 
 auto text(const String& value) -> std::string {
-    return { reinterpret_cast<const char*>(value.as_raw_ptr()), value.len().to_primitive() };
+    [[unsafe]] {
+        return { reinterpret_cast<const char*>(value.as_raw_ptr()), value.len().to_primitive() };
+    }
 }
 
 } // namespace

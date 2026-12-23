@@ -4,6 +4,7 @@ module;
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 #include <fcntl.h>
+#include <memory>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -32,7 +33,9 @@ struct ReactorFailureLeaf {
     ReactorFailureLeaf(ReactorFailureLeaf&& other) noexcept
         : drops(rstd::exchange(other.drops, nullptr)), value(other.value) {}
     ~ReactorFailureLeaf() {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
     }
 };
 
@@ -81,7 +84,7 @@ auto readiness_waker_clone(voidp data) -> task::RawWaker {
 }
 
 void readiness_waker_wake(voidp data) {
-    ++*static_cast<int*>(data);
+    [[unsafe]] { ++*static_cast<int*>(data); }
 }
 
 void readiness_waker_drop(voidp) {
@@ -95,7 +98,7 @@ const task::RawWakerVTable READINESS_WAKER_VTABLE {
 };
 
 auto readiness_waker(int& wakes) -> task::Waker {
-    return task::Waker::from_raw(readiness_waker_clone(rstd::addressof(wakes)));
+    [[unsafe]] { return task::Waker::from_raw(readiness_waker_clone(rstd::addressof(wakes))); }
 }
 
 struct OrderedWake {
@@ -113,10 +116,12 @@ auto ordered_waker_clone(voidp data) -> task::RawWaker {
 }
 
 void ordered_waker_wake(voidp data) {
-    auto& record                    = *static_cast<OrderedWake*>(data);
-    auto  fields                    = record.state.fields.try_lock();
-    *record.unlocked                = *record.unlocked && fields.is_ok();
-    record.order[(*record.count)++] = record.value;
+    [[unsafe]] {
+        auto& record                    = *static_cast<OrderedWake*>(data);
+        auto  fields                    = record.state.fields.try_lock();
+        *record.unlocked                = *record.unlocked && fields.is_ok();
+        record.order[(*record.count)++] = record.value;
+    }
 }
 
 const task::RawWakerVTable ORDERED_WAKER_VTABLE {
@@ -133,9 +138,11 @@ TEST(RstdAsyncReactor, ConcurrentReadinessWakesWriteThenReadOutsideLock) {
     OrderedWake read { *state, &count, order, &unlocked, 1 };
     OrderedWake write { *state, &count, order, &unlocked, 2 };
     {
-        auto fields         = state->fields.lock().unwrap();
-        fields->read_waker  = Some(task::Waker::from_raw(ordered_waker_clone(&read)));
-        fields->write_waker = Some(task::Waker::from_raw(ordered_waker_clone(&write)));
+        auto fields = state->fields.lock().unwrap();
+        [[unsafe]] {
+            fields->read_waker  = Some(task::Waker::from_raw(ordered_waker_clone(&read)));
+            fields->write_waker = Some(task::Waker::from_raw(ordered_waker_clone(&write)));
+        }
     }
     auto key = async::RegistrationKey { u32(), u32(1) };
     async::handle_registration_event(
@@ -370,7 +377,7 @@ auto capture_owner_clone(voidp data) -> async::RawPollEventOwner {
 }
 
 void capture_owner_dispatch(voidp data, async::PollEventData event) {
-    static_cast<CapturedEvent*>(data)->value = Some(rstd::move(event));
+    [[unsafe]] { static_cast<CapturedEvent*>(data)->value = Some(rstd::move(event)); }
 }
 
 void capture_owner_drop(voidp) {
@@ -383,8 +390,10 @@ const async::RawPollEventOwnerVTable CAPTURE_OWNER_VTABLE {
 };
 
 auto capture_owner(CapturedEvent& capture) -> async::PollEventOwner {
-    return async::PollEventOwner::from_raw(async::RawPollEventOwner::from_raw_parts(
-        rstd::addressof(capture), rstd::addressof(CAPTURE_OWNER_VTABLE)));
+    [[unsafe]] {
+        return async::PollEventOwner::from_raw(async::RawPollEventOwner::from_raw_parts(
+            rstd::addressof(capture), rstd::addressof(CAPTURE_OWNER_VTABLE)));
+    }
 }
 
 void dispatch_all(async::PollBatch batch);
@@ -398,26 +407,32 @@ struct TimerCompactOwner {
 int                                         timer_compact_rank {};
 extern const async::RawPollEventOwnerVTable TIMER_COMPACT_VTABLE;
 auto timer_compact_clone(voidp data) -> async::RawPollEventOwner {
-    auto& state = *static_cast<TimerCompactOwner*>(data);
-    ++state.live;
-    ++state.clones;
-    return async::RawPollEventOwner::from_raw_parts(data, &TIMER_COMPACT_VTABLE);
+    [[unsafe]] {
+        auto& state = *static_cast<TimerCompactOwner*>(data);
+        ++state.live;
+        ++state.clones;
+        return async::RawPollEventOwner::from_raw_parts(data, &TIMER_COMPACT_VTABLE);
+    }
 }
 void timer_compact_dispatch(voidp data, async::PollEventData) {
-    static_cast<TimerCompactOwner*>(data)->rank = ++timer_compact_rank;
+    [[unsafe]] { static_cast<TimerCompactOwner*>(data)->rank = ++timer_compact_rank; }
 }
 void timer_compact_drop(voidp data) {
-    auto& state = *static_cast<TimerCompactOwner*>(data);
-    --state.live;
-    ++state.drops;
+    [[unsafe]] {
+        auto& state = *static_cast<TimerCompactOwner*>(data);
+        --state.live;
+        ++state.drops;
+    }
 }
 const async::RawPollEventOwnerVTable TIMER_COMPACT_VTABLE { &timer_compact_clone,
                                                             &timer_compact_dispatch,
                                                             &timer_compact_drop };
 auto timer_compact_owner(TimerCompactOwner& state) -> async::PollEventOwner {
     ++state.live;
-    return async::PollEventOwner::from_raw(
-        async::RawPollEventOwner::from_raw_parts(&state, &TIMER_COMPACT_VTABLE));
+    [[unsafe]] {
+        return async::PollEventOwner::from_raw(
+            async::RawPollEventOwner::from_raw_parts(&state, &TIMER_COMPACT_VTABLE));
+    }
 }
 TEST(RstdAsyncIoBackend, MixedExpiredTimersPreserveOrderAndOwnerLifetime) {
     auto init = async::Poll::init(async::IoBackendPreference::ReadinessEmulationRequired);
@@ -433,11 +448,13 @@ TEST(RstdAsyncIoBackend, MixedExpiredTimersPreserveOrderAndOwnerLifetime) {
                              { u32(4), u32(1) },
                              { u32(2), u32(2) } };
     for (int i = 0; i < 5; ++i) {
-        auto result = async::Poll::apply(
-            poll.state,
-            async::PollCommand::arm_timer(
-                keys[i], i == 0 || i == 2 ? due : later, timer_compact_owner(states[i])));
-        ASSERT_EQ(result.status(), async::PollApplyStatus::Accepted);
+        [[unsafe]] {
+            auto result = async::Poll::apply(
+                poll.state,
+                async::PollCommand::arm_timer(
+                    keys[i], i == 0 || i == 2 ? due : later, timer_compact_owner(states[i])));
+            ASSERT_EQ(result.status(), async::PollApplyStatus::Accepted);
+        }
     }
     {
         auto duplicate = async::Poll::apply(
@@ -482,33 +499,41 @@ TEST(RstdAsyncIoBackend, HeldPollBatchSurvivesLargeShutdownBatch) {
     auto          poll = rstd::move(initialized).unwrap_unchecked();
     CapturedEvent captures[260] {};
     for (rstd::uint32_t i = 0; i < 130; ++i) {
-        auto key    = async::TimerKey { u32(i), u32(1) };
-        auto result = async::Poll::apply(
-            poll.state,
-            async::PollCommand::arm_timer(key, time::Instant::now(), capture_owner(captures[i])));
-        ASSERT_EQ(result.status(), async::PollApplyStatus::Accepted);
+        auto key = async::TimerKey { u32(i), u32(1) };
+        [[unsafe]] {
+            auto result =
+                async::Poll::apply(poll.state,
+                                   async::PollCommand::arm_timer(
+                                       key, time::Instant::now(), capture_owner(captures[i])));
+            ASSERT_EQ(result.status(), async::PollApplyStatus::Accepted);
+        }
     }
     auto held = async::Poll::poll(poll.state, async::PollTimeout::Immediate);
     ASSERT_TRUE(held.is_ok());
     ASSERT_EQ(held->len(), usize(130));
     for (rstd::uint32_t i = 130; i < 260; ++i) {
-        auto key    = async::TimerKey { u32(i), u32(1) };
-        auto result = async::Poll::apply(
-            poll.state,
-            async::PollCommand::arm_timer(key,
-                                          time::Instant::now() + time::Duration::from_secs(u64(60)),
-                                          capture_owner(captures[i])));
-        ASSERT_EQ(result.status(), async::PollApplyStatus::Accepted);
+        auto key = async::TimerKey { u32(i), u32(1) };
+        [[unsafe]] {
+            auto result =
+                async::Poll::apply(poll.state,
+                                   async::PollCommand::arm_timer(
+                                       key,
+                                       time::Instant::now() + time::Duration::from_secs(u64(60)),
+                                       capture_owner(captures[i])));
+            ASSERT_EQ(result.status(), async::PollApplyStatus::Accepted);
+        }
     }
     auto closing = async::Poll::shutdown(poll.state);
     ASSERT_EQ(closing.len(), usize(130));
     dispatch_all(rstd::move(closing));
     dispatch_all(rstd::move(held).unwrap_unchecked());
     for (rstd::uint32_t i = 0; i < 260; ++i) {
-        ASSERT_TRUE(captures[i].value.is_some());
-        EXPECT_EQ(captures[i].value->timer_key(), (async::TimerKey { u32(i), u32(1) }));
-        EXPECT_EQ(captures[i].value->kind(),
-                  i < 130 ? async::PollEventKind::Timer : async::PollEventKind::BackendError);
+        [[unsafe]] {
+            ASSERT_TRUE(captures[i].value.is_some());
+            EXPECT_EQ(captures[i].value->timer_key(), (async::TimerKey { u32(i), u32(1) }));
+            EXPECT_EQ(captures[i].value->kind(),
+                      i < 130 ? async::PollEventKind::Timer : async::PollEventKind::BackendError);
+        }
     }
 }
 
@@ -529,13 +554,17 @@ void dispatch_all(async::PollBatch batch) {
 }
 
 auto read_one(os::fd::RawFd fd) -> async::coro<io::Result<async::IoCompletion>> {
-    auto source = async::CompletionSource::socket(os::fd::BorrowedFd::borrow_raw(fd));
-    co_return co_await async::IoOperation::read(source, usize(1));
+    [[unsafe]] {
+        auto source = async::CompletionSource::socket(os::fd::BorrowedFd::borrow_raw(fd));
+        co_return co_await async::IoOperation::read(source, usize(1));
+    }
 }
 
 auto read_file_one(os::fd::RawFd fd) -> async::coro<io::Result<async::IoCompletion>> {
-    auto source = async::CompletionSource::file(os::fd::BorrowedFd::borrow_raw(fd));
-    co_return co_await async::IoOperation::read(source, usize(1));
+    [[unsafe]] {
+        auto source = async::CompletionSource::file(os::fd::BorrowedFd::borrow_raw(fd));
+        co_return co_await async::IoOperation::read(source, usize(1));
+    }
 }
 
 void verify_runtime_file_backend(async::IoBackendPreference preference,
@@ -552,36 +581,40 @@ void verify_runtime_file_backend(async::IoBackendPreference preference,
 
     auto raw_fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     ASSERT_GE(raw_fd, 0);
-    auto file   = os::fd::OwnedFd::from_raw_fd(raw_fd);
-    auto result = runtime.block_on(read_file_one(file.as_raw_fd()));
-    ASSERT_TRUE(result.is_ok());
-    EXPECT_EQ(async::RuntimeBuilderConfigAccess::blocking_thread_count(runtime) != usize(),
-              expect_blocking_thread);
+    [[unsafe]] {
+        auto file   = os::fd::OwnedFd::from_raw_fd(raw_fd);
+        auto result = runtime.block_on(read_file_one(file.as_raw_fd()));
+        ASSERT_TRUE(result.is_ok());
+        EXPECT_EQ(async::RuntimeBuilderConfigAccess::blocking_thread_count(runtime) != usize(),
+                  expect_blocking_thread);
+    }
 }
 
 void verify_runtime_backend(async::IoBackendPreference preference) {
     int sockets[2] = { -1, -1 };
     ASSERT_EQ(::socketpair(AF_UNIX, ::SOCK_STREAM | ::SOCK_NONBLOCK | ::SOCK_CLOEXEC, 0, sockets),
               0);
-    auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
-    auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
-    ASSERT_EQ(::send(writer.as_raw_fd(), "w", 1, ::MSG_NOSIGNAL), 1);
+    [[unsafe]] {
+        auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
+        auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
+        ASSERT_EQ(::send(writer.as_raw_fd(), "w", 1, ::MSG_NOSIGNAL), 1);
 
-    auto builder = async::RuntimeBuilder::multi_thread();
-    builder.worker_threads(usize(1));
-    builder.enable_io();
-    async::RuntimeBuilderConfigAccess::set_io_backend(builder, preference);
-    auto built = builder.build();
-    if (built.is_err()) {
-        GTEST_SKIP() << "requested runtime backend is unavailable";
+        auto builder = async::RuntimeBuilder::multi_thread();
+        builder.worker_threads(usize(1));
+        builder.enable_io();
+        async::RuntimeBuilderConfigAccess::set_io_backend(builder, preference);
+        auto built = builder.build();
+        if (built.is_err()) {
+            GTEST_SKIP() << "requested runtime backend is unavailable";
+        }
+        auto runtime = rstd::move(built).unwrap_unchecked();
+        auto result  = runtime.block_on(read_one(reader.as_raw_fd()));
+
+        ASSERT_TRUE(result.is_ok());
+        auto completion = rstd::move(result).unwrap_unchecked();
+        EXPECT_EQ(completion.transferred(), usize(1));
+        EXPECT_EQ(completion.data()[usize()], u8('w'));
     }
-    auto runtime = rstd::move(built).unwrap_unchecked();
-    auto result  = runtime.block_on(read_one(reader.as_raw_fd()));
-
-    ASSERT_TRUE(result.is_ok());
-    auto completion = rstd::move(result).unwrap_unchecked();
-    EXPECT_EQ(completion.transferred(), usize(1));
-    EXPECT_EQ(completion.data()[usize()], u8('w'));
 }
 
 void verify_socket_completion(async::IoBackendPreference preference, bool expect_file) {
@@ -597,60 +630,65 @@ void verify_socket_completion(async::IoBackendPreference preference, bool expect
     int sockets[2] = { -1, -1 };
     ASSERT_EQ(::socketpair(AF_UNIX, ::SOCK_STREAM | ::SOCK_NONBLOCK | ::SOCK_CLOEXEC, 0, sockets),
               0);
-    auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
-    auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
+    [[unsafe]] {
+        auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
+        auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
 
-    char          byte {};
-    CapturedEvent capture {};
-    auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
-    operation.set_source_key(async::SourceKey { u32(), u32(1) });
-    auto operation_key = reserve_operation(poll.state, capture_owner(capture));
-    auto applied       = async::Poll::apply(
-        poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
-    ASSERT_EQ(applied.status(), async::PollApplyStatus::Accepted);
+        char          byte {};
+        CapturedEvent capture {};
+        auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
+        operation.set_source_key(async::SourceKey { u32(), u32(1) });
+        auto operation_key = reserve_operation(poll.state, capture_owner(capture));
+        auto applied       = async::Poll::apply(
+            poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
+        ASSERT_EQ(applied.status(), async::PollApplyStatus::Accepted);
 
-    auto pending = async::Poll::poll(poll.state, async::PollTimeout::Immediate);
-    ASSERT_TRUE(pending.is_ok());
-    dispatch_all(rstd::move(pending).unwrap_unchecked());
-    ASSERT_TRUE(capture.value.is_none());
-    ASSERT_EQ(::send(writer.as_raw_fd(), "b", 1, ::MSG_NOSIGNAL), 1);
+        auto pending = async::Poll::poll(poll.state, async::PollTimeout::Immediate);
+        ASSERT_TRUE(pending.is_ok());
+        dispatch_all(rstd::move(pending).unwrap_unchecked());
+        ASSERT_TRUE(capture.value.is_none());
+        ASSERT_EQ(::send(writer.as_raw_fd(), "b", 1, ::MSG_NOSIGNAL), 1);
 
-    auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
-    ASSERT_TRUE(completed.is_ok());
-    dispatch_all(rstd::move(completed).unwrap_unchecked());
-    ASSERT_TRUE(capture.value.is_some());
-    ASSERT_EQ(capture.value->kind(), async::PollEventKind::Completion);
-    auto record = capture.value->take_completion();
-    ASSERT_FALSE(record.is_error());
-    EXPECT_EQ(record.result(), isize(1));
-    EXPECT_EQ(byte, 'b');
+        auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
+        ASSERT_TRUE(completed.is_ok());
+        dispatch_all(rstd::move(completed).unwrap_unchecked());
+        ASSERT_TRUE(capture.value.is_some());
+        ASSERT_EQ(capture.value->kind(), async::PollEventKind::Completion);
+        auto record = capture.value->take_completion();
+        ASSERT_FALSE(record.is_error());
+        EXPECT_EQ(record.result(), isize(1));
+        EXPECT_EQ(byte, 'b');
 
-    auto released = async::Poll::apply(poll.state,
-                                       async::PollCommand::release_completion_source(
-                                           async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
-    EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
-    ASSERT_TRUE(released.has_event());
-    released.take_event().dispatch();
+        auto released =
+            async::Poll::apply(poll.state,
+                               async::PollCommand::release_completion_source(
+                                   async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
+        EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
+        ASSERT_TRUE(released.has_event());
+        released.take_event().dispatch();
 
-    ASSERT_EQ(::send(writer.as_raw_fd(), "c", 1, ::MSG_NOSIGNAL), 1);
-    CapturedEvent second_capture {};
-    auto second_operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
-    second_operation.set_source_key(async::SourceKey { u32(1), u32(1) });
-    auto second_key = reserve_operation(poll.state, capture_owner(second_capture), u32(1));
-    EXPECT_EQ(second_key.slot, operation_key.slot);
-    EXPECT_NE(second_key.generation, operation_key.generation);
-    auto stale_cancel =
-        async::Poll::apply(poll.state, async::PollCommand::cancel_operation(operation_key));
-    ASSERT_EQ(stale_cancel.status(), async::PollApplyStatus::Accepted);
-    auto second_applied = async::Poll::apply(
-        poll.state, async::PollCommand::submit_operation(second_key, rstd::move(second_operation)));
-    ASSERT_EQ(second_applied.status(), async::PollApplyStatus::Accepted);
-    auto second_completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
-    ASSERT_TRUE(second_completed.is_ok());
-    dispatch_all(rstd::move(second_completed).unwrap_unchecked());
-    ASSERT_TRUE(second_capture.value.is_some());
-    EXPECT_EQ(byte, 'c');
-    dispatch_all(async::Poll::shutdown(poll.state));
+        ASSERT_EQ(::send(writer.as_raw_fd(), "c", 1, ::MSG_NOSIGNAL), 1);
+        CapturedEvent second_capture {};
+        auto          second_operation =
+            async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
+        second_operation.set_source_key(async::SourceKey { u32(1), u32(1) });
+        auto second_key = reserve_operation(poll.state, capture_owner(second_capture), u32(1));
+        EXPECT_EQ(second_key.slot, operation_key.slot);
+        EXPECT_NE(second_key.generation, operation_key.generation);
+        auto stale_cancel =
+            async::Poll::apply(poll.state, async::PollCommand::cancel_operation(operation_key));
+        ASSERT_EQ(stale_cancel.status(), async::PollApplyStatus::Accepted);
+        auto second_applied = async::Poll::apply(
+            poll.state,
+            async::PollCommand::submit_operation(second_key, rstd::move(second_operation)));
+        ASSERT_EQ(second_applied.status(), async::PollApplyStatus::Accepted);
+        auto second_completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
+        ASSERT_TRUE(second_completed.is_ok());
+        dispatch_all(rstd::move(second_completed).unwrap_unchecked());
+        ASSERT_TRUE(second_capture.value.is_some());
+        EXPECT_EQ(byte, 'c');
+        dispatch_all(async::Poll::shutdown(poll.state));
+    }
 }
 
 void verify_cancellation(async::IoBackendPreference preference) {
@@ -663,34 +701,37 @@ void verify_cancellation(async::IoBackendPreference preference) {
     int sockets[2] = { -1, -1 };
     ASSERT_EQ(::socketpair(AF_UNIX, ::SOCK_STREAM | ::SOCK_NONBLOCK | ::SOCK_CLOEXEC, 0, sockets),
               0);
-    auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
-    auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
+    [[unsafe]] {
+        auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
+        auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
 
-    char          byte {};
-    CapturedEvent capture {};
-    auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
-    operation.set_source_key(async::SourceKey { u32(), u32(1) });
-    auto operation_key = reserve_operation(poll.state, capture_owner(capture));
-    auto submitted     = async::Poll::apply(
-        poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
-    ASSERT_EQ(submitted.status(), async::PollApplyStatus::Accepted);
+        char          byte {};
+        CapturedEvent capture {};
+        auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
+        operation.set_source_key(async::SourceKey { u32(), u32(1) });
+        auto operation_key = reserve_operation(poll.state, capture_owner(capture));
+        auto submitted     = async::Poll::apply(
+            poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
+        ASSERT_EQ(submitted.status(), async::PollApplyStatus::Accepted);
 
-    auto canceled =
-        async::Poll::apply(poll.state, async::PollCommand::cancel_operation(operation_key));
-    ASSERT_EQ(canceled.status(), async::PollApplyStatus::Accepted);
+        auto canceled =
+            async::Poll::apply(poll.state, async::PollCommand::cancel_operation(operation_key));
+        ASSERT_EQ(canceled.status(), async::PollApplyStatus::Accepted);
 
-    auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
-    ASSERT_TRUE(completed.is_ok());
-    dispatch_all(rstd::move(completed).unwrap_unchecked());
-    ASSERT_TRUE(capture.value.is_some());
-    ASSERT_EQ(capture.value->kind(), async::PollEventKind::Completion);
-    EXPECT_TRUE(capture.value->take_completion().is_error());
+        auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
+        ASSERT_TRUE(completed.is_ok());
+        dispatch_all(rstd::move(completed).unwrap_unchecked());
+        ASSERT_TRUE(capture.value.is_some());
+        ASSERT_EQ(capture.value->kind(), async::PollEventKind::Completion);
+        EXPECT_TRUE(capture.value->take_completion().is_error());
 
-    auto released = async::Poll::apply(poll.state,
-                                       async::PollCommand::release_completion_source(
-                                           async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
-    EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
-    dispatch_all(async::Poll::shutdown(poll.state));
+        auto released =
+            async::Poll::apply(poll.state,
+                               async::PollCommand::release_completion_source(
+                                   async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
+        EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
+        dispatch_all(async::Poll::shutdown(poll.state));
+    }
 }
 
 void verify_cancel_before_submit(async::IoBackendPreference preference) {
@@ -703,35 +744,38 @@ void verify_cancel_before_submit(async::IoBackendPreference preference) {
     int sockets[2] = { -1, -1 };
     ASSERT_EQ(::socketpair(AF_UNIX, ::SOCK_STREAM | ::SOCK_NONBLOCK | ::SOCK_CLOEXEC, 0, sockets),
               0);
-    auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
-    auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
-    (void)writer;
+    [[unsafe]] {
+        auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
+        auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
+        (void)writer;
 
-    char          byte {};
-    CapturedEvent capture {};
-    auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
-    operation.set_source_key(async::SourceKey { u32(), u32(1) });
-    auto operation_key = reserve_operation(poll.state, capture_owner(capture));
+        char          byte {};
+        CapturedEvent capture {};
+        auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
+        operation.set_source_key(async::SourceKey { u32(), u32(1) });
+        auto operation_key = reserve_operation(poll.state, capture_owner(capture));
 
-    auto canceled =
-        async::Poll::apply(poll.state, async::PollCommand::cancel_operation(operation_key));
-    ASSERT_EQ(canceled.status(), async::PollApplyStatus::Accepted);
-    auto submitted = async::Poll::apply(
-        poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
-    ASSERT_EQ(submitted.status(), async::PollApplyStatus::Accepted);
+        auto canceled =
+            async::Poll::apply(poll.state, async::PollCommand::cancel_operation(operation_key));
+        ASSERT_EQ(canceled.status(), async::PollApplyStatus::Accepted);
+        auto submitted = async::Poll::apply(
+            poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
+        ASSERT_EQ(submitted.status(), async::PollApplyStatus::Accepted);
 
-    auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
-    ASSERT_TRUE(completed.is_ok());
-    dispatch_all(rstd::move(completed).unwrap_unchecked());
-    ASSERT_TRUE(capture.value.is_some());
-    ASSERT_EQ(capture.value->kind(), async::PollEventKind::Completion);
-    EXPECT_TRUE(capture.value->take_completion().is_error());
+        auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
+        ASSERT_TRUE(completed.is_ok());
+        dispatch_all(rstd::move(completed).unwrap_unchecked());
+        ASSERT_TRUE(capture.value.is_some());
+        ASSERT_EQ(capture.value->kind(), async::PollEventKind::Completion);
+        EXPECT_TRUE(capture.value->take_completion().is_error());
 
-    auto released = async::Poll::apply(poll.state,
-                                       async::PollCommand::release_completion_source(
-                                           async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
-    EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
-    dispatch_all(async::Poll::shutdown(poll.state));
+        auto released =
+            async::Poll::apply(poll.state,
+                               async::PollCommand::release_completion_source(
+                                   async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
+        EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
+        dispatch_all(async::Poll::shutdown(poll.state));
+    }
 }
 
 TEST(RstdAsyncIoBackend, NativeCompletionContract) {
@@ -761,21 +805,21 @@ TEST(RstdAsyncIoBackend, ReadinessFileCompletionStartsSharedBlockingPool) {
 TEST(RstdAsyncBlockingPool, GrowsToConfiguredLimit) {
     auto runtime =
         async::RuntimeBuilder::current_thread().max_blocking_threads(usize(2)).build().unwrap();
-    auto entered = std::atomic<size_t> { 0 };
-    auto release = std::atomic<bool> { false };
+    auto entered = std::make_shared<std::atomic<size_t>>(0);
+    auto release = std::make_shared<std::atomic<bool>>(false);
     auto jobs    = Vec<async::JoinHandle<void>>::make();
     for (auto index = usize(); index < usize(4); ++index) {
-        auto submitted = runtime.spawn_blocking([&] {
-            entered.fetch_add(1, std::memory_order_release);
-            while (! release.load(std::memory_order_acquire)) hint::spin_loop();
+        auto submitted = runtime.spawn_blocking([entered, release] {
+            entered->fetch_add(1, std::memory_order_release);
+            while (! release->load(std::memory_order_acquire)) hint::spin_loop();
         });
         ASSERT_TRUE(submitted.is_ok());
         jobs.push(rstd::move(submitted).unwrap_unchecked());
     }
 
-    while (entered.load(std::memory_order_acquire) != 2) hint::spin_loop();
+    while (entered->load(std::memory_order_acquire) != 2) hint::spin_loop();
     EXPECT_EQ(async::RuntimeBuilderConfigAccess::blocking_thread_count(runtime), usize(2));
-    release.store(true, std::memory_order_release);
+    release->store(true, std::memory_order_release);
     while (! jobs.is_empty()) {
         EXPECT_TRUE(runtime.block_on(rstd::move(jobs.pop()).unwrap_unchecked()).is_ok());
     }
@@ -813,14 +857,14 @@ TEST(RstdAsyncBlockingPool, IdleWorkerExpiresAndRestarts) {
 TEST(RstdAsyncBlockingPool, FirstWorkerSpawnFailureRejectsSubmission) {
     auto runtime = async::RuntimeBuilder::current_thread().build().unwrap();
     async::RuntimeBuilderConfigAccess::fail_next_blocking_spawn(runtime);
-    auto ran       = false;
-    auto submitted = runtime.spawn_blocking([&] {
-        ran = true;
+    auto ran       = std::make_shared<std::atomic<bool>>(false);
+    auto submitted = runtime.spawn_blocking([ran] {
+        ran->store(true);
     });
     ASSERT_TRUE(submitted.is_err());
     EXPECT_EQ(rstd::move(submitted).unwrap_err_unchecked().kind(),
               io::ErrorKind { io::ErrorKind::Other });
-    EXPECT_FALSE(ran);
+    EXPECT_FALSE(ran->load());
     EXPECT_EQ(async::RuntimeBuilderConfigAccess::blocking_thread_count(runtime), usize());
 
     auto rejected = runtime.spawn_blocking([] {
@@ -923,48 +967,52 @@ TEST(RstdAsyncIoBackend, ReadinessEmulationSharesExplicitReadinessSource) {
     int sockets[2] = { -1, -1 };
     ASSERT_EQ(::socketpair(AF_UNIX, ::SOCK_STREAM | ::SOCK_NONBLOCK | ::SOCK_CLOEXEC, 0, sockets),
               0);
-    auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
-    auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
+    [[unsafe]] {
+        auto reader = os::fd::OwnedFd::from_raw_fd(sockets[0]);
+        auto writer = os::fd::OwnedFd::from_raw_fd(sockets[1]);
 
-    auto          readiness_key = async::RegistrationKey { u32(), u32(1) };
-    CapturedEvent readiness_capture {};
-    auto          registered =
-        async::Poll::apply(poll.state,
-                           async::PollCommand::register_source(readiness_key,
-                                                               reader.as_raw_fd(),
-                                                               async::Interest::readable(),
-                                                               capture_owner(readiness_capture)));
-    ASSERT_EQ(registered.status(), async::PollApplyStatus::Accepted);
+        auto          readiness_key = async::RegistrationKey { u32(), u32(1) };
+        CapturedEvent readiness_capture {};
+        auto          registered = async::Poll::apply(
+            poll.state,
+            async::PollCommand::register_source(readiness_key,
+                                                reader.as_raw_fd(),
+                                                async::Interest::readable(),
+                                                capture_owner(readiness_capture)));
+        ASSERT_EQ(registered.status(), async::PollApplyStatus::Accepted);
 
-    char          byte {};
-    CapturedEvent completion_capture {};
-    auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
-    operation.set_source_key(async::SourceKey { u32(), u32(1) });
-    auto operation_key = reserve_operation(poll.state, capture_owner(completion_capture));
-    auto submitted     = async::Poll::apply(
-        poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
-    ASSERT_EQ(submitted.status(), async::PollApplyStatus::Accepted);
-    ASSERT_EQ(::send(writer.as_raw_fd(), "r", 1, ::MSG_NOSIGNAL), 1);
+        char          byte {};
+        CapturedEvent completion_capture {};
+        auto operation = async::PollOperation::read_socket(reader.as_raw_fd(), &byte, usize(1));
+        operation.set_source_key(async::SourceKey { u32(), u32(1) });
+        auto operation_key = reserve_operation(poll.state, capture_owner(completion_capture));
+        auto submitted     = async::Poll::apply(
+            poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
+        ASSERT_EQ(submitted.status(), async::PollApplyStatus::Accepted);
+        ASSERT_EQ(::send(writer.as_raw_fd(), "r", 1, ::MSG_NOSIGNAL), 1);
 
-    auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
-    ASSERT_TRUE(completed.is_ok());
-    dispatch_all(rstd::move(completed).unwrap_unchecked());
-    ASSERT_TRUE(readiness_capture.value.is_some());
-    EXPECT_EQ(readiness_capture.value->kind(), async::PollEventKind::Readiness);
-    ASSERT_TRUE(completion_capture.value.is_some());
-    EXPECT_EQ(completion_capture.value->kind(), async::PollEventKind::Completion);
-    EXPECT_EQ(byte, 'r');
+        auto completed = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
+        ASSERT_TRUE(completed.is_ok());
+        dispatch_all(rstd::move(completed).unwrap_unchecked());
+        ASSERT_TRUE(readiness_capture.value.is_some());
+        EXPECT_EQ(readiness_capture.value->kind(), async::PollEventKind::Readiness);
+        ASSERT_TRUE(completion_capture.value.is_some());
+        EXPECT_EQ(completion_capture.value->kind(), async::PollEventKind::Completion);
+        EXPECT_EQ(byte, 'r');
 
-    auto deregistered = async::Poll::apply(
-        poll.state, async::PollCommand::deregister_source(readiness_key, async::PollEventOwner {}));
-    ASSERT_EQ(deregistered.status(), async::PollApplyStatus::Accepted);
-    ASSERT_TRUE(deregistered.has_event());
-    deregistered.take_event().dispatch();
-    auto released = async::Poll::apply(poll.state,
-                                       async::PollCommand::release_completion_source(
-                                           async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
-    EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
-    dispatch_all(async::Poll::shutdown(poll.state));
+        auto deregistered = async::Poll::apply(
+            poll.state,
+            async::PollCommand::deregister_source(readiness_key, async::PollEventOwner {}));
+        ASSERT_EQ(deregistered.status(), async::PollApplyStatus::Accepted);
+        ASSERT_TRUE(deregistered.has_event());
+        deregistered.take_event().dispatch();
+        auto released =
+            async::Poll::apply(poll.state,
+                               async::PollCommand::release_completion_source(
+                                   async::SourceKey { u32(), u32(1) }, reader.as_raw_fd()));
+        EXPECT_EQ(released.status(), async::PollApplyStatus::Accepted);
+        dispatch_all(async::Poll::shutdown(poll.state));
+    }
 }
 
 void verify_closed_readiness_reuse(bool reuse_before_deregister) {
@@ -973,49 +1021,53 @@ void verify_closed_readiness_reuse(bool reuse_before_deregister) {
     auto poll = rstd::move(initialized).unwrap();
     int  fds[2];
     ASSERT_EQ(::pipe2(fds, O_NONBLOCK | O_CLOEXEC), 0);
-    auto          old_fd = fds[0];
-    auto          reader = Some(os::fd::OwnedFd::from_raw_fd(fds[0]));
-    auto          writer = os::fd::OwnedFd::from_raw_fd(fds[1]);
-    auto          key    = async::RegistrationKey { u32(), u32(1) };
-    CapturedEvent capture {};
-    auto          registered =
-        async::Poll::apply(poll.state,
-                           async::PollCommand::register_source(
-                               key, old_fd, async::Interest::readable(), capture_owner(capture)));
-    ASSERT_EQ(registered.status(), async::PollApplyStatus::Accepted);
-    reader                  = None();
-    auto replacement_reader = None<os::fd::OwnedFd>();
-    auto replacement_writer = None<os::fd::OwnedFd>();
-    auto replace            = [&] {
-        if (::pipe2(fds, O_NONBLOCK | O_CLOEXEC) != 0) return false;
-        replacement_reader = Some(os::fd::OwnedFd::from_raw_fd(fds[0]));
-        replacement_writer = Some(os::fd::OwnedFd::from_raw_fd(fds[1]));
-        return fds[0] == old_fd;
-    };
-    if (reuse_before_deregister) ASSERT_TRUE(replace());
-    auto removed = async::Poll::apply(
-        poll.state, async::PollCommand::deregister_source(key, capture_owner(capture)));
-    ASSERT_EQ(removed.status(), async::PollApplyStatus::Accepted);
-    ASSERT_TRUE(removed.has_event());
-    removed.take_event().dispatch();
-    ASSERT_TRUE(capture.value.is_some());
-    EXPECT_FALSE(capture.value->has_backend_error());
-    if (! reuse_before_deregister) ASSERT_TRUE(replace());
-    capture.value    = None();
-    auto replacement = async::Poll::apply(
-        poll.state,
-        async::PollCommand::register_source(async::RegistrationKey { u32(), u32(2) },
-                                            old_fd,
-                                            async::Interest::readable(),
-                                            capture_owner(capture)));
-    ASSERT_EQ(replacement.status(), async::PollApplyStatus::Accepted);
-    ASSERT_EQ(::write(replacement_writer->as_raw_fd(), "r", 1), 1);
-    auto ready = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
-    ASSERT_TRUE(ready.is_ok());
-    dispatch_all(rstd::move(ready).unwrap());
-    ASSERT_TRUE(capture.value.is_some());
-    EXPECT_EQ(capture.value->kind(), async::PollEventKind::Readiness);
-    dispatch_all(async::Poll::shutdown(poll.state));
+    auto old_fd = fds[0];
+    [[unsafe]] {
+        auto          reader = Some(os::fd::OwnedFd::from_raw_fd(fds[0]));
+        auto          writer = os::fd::OwnedFd::from_raw_fd(fds[1]);
+        auto          key    = async::RegistrationKey { u32(), u32(1) };
+        CapturedEvent capture {};
+        auto          registered = async::Poll::apply(
+            poll.state,
+            async::PollCommand::register_source(
+                key, old_fd, async::Interest::readable(), capture_owner(capture)));
+        ASSERT_EQ(registered.status(), async::PollApplyStatus::Accepted);
+        reader                  = None();
+        auto replacement_reader = None<os::fd::OwnedFd>();
+        auto replacement_writer = None<os::fd::OwnedFd>();
+        auto replace            = [&] {
+            if (::pipe2(fds, O_NONBLOCK | O_CLOEXEC) != 0) return false;
+            [[unsafe]] {
+                replacement_reader = Some(os::fd::OwnedFd::from_raw_fd(fds[0]));
+                replacement_writer = Some(os::fd::OwnedFd::from_raw_fd(fds[1]));
+            }
+            return fds[0] == old_fd;
+        };
+        if (reuse_before_deregister) ASSERT_TRUE(replace());
+        auto removed = async::Poll::apply(
+            poll.state, async::PollCommand::deregister_source(key, capture_owner(capture)));
+        ASSERT_EQ(removed.status(), async::PollApplyStatus::Accepted);
+        ASSERT_TRUE(removed.has_event());
+        removed.take_event().dispatch();
+        ASSERT_TRUE(capture.value.is_some());
+        EXPECT_FALSE(capture.value->has_backend_error());
+        if (! reuse_before_deregister) ASSERT_TRUE(replace());
+        capture.value    = None();
+        auto replacement = async::Poll::apply(
+            poll.state,
+            async::PollCommand::register_source(async::RegistrationKey { u32(), u32(2) },
+                                                old_fd,
+                                                async::Interest::readable(),
+                                                capture_owner(capture)));
+        ASSERT_EQ(replacement.status(), async::PollApplyStatus::Accepted);
+        ASSERT_EQ(::write(replacement_writer->as_raw_fd(), "r", 1), 1);
+        auto ready = async::Poll::poll(poll.state, async::PollTimeout::Infinite);
+        ASSERT_TRUE(ready.is_ok());
+        dispatch_all(rstd::move(ready).unwrap());
+        ASSERT_TRUE(capture.value.is_some());
+        EXPECT_EQ(capture.value->kind(), async::PollEventKind::Readiness);
+        dispatch_all(async::Poll::shutdown(poll.state));
+    }
 }
 
 TEST(RstdAsyncIoBackend, ClosedReadinessDescriptorCanBeReused) {
@@ -1033,30 +1085,34 @@ TEST(RstdAsyncIoBackend, ReadinessEmulationRejectsFileOperations) {
 
     int fds[2] = { -1, -1 };
     ASSERT_EQ(::pipe2(fds, O_NONBLOCK | O_CLOEXEC), 0);
-    auto reader = os::fd::OwnedFd::from_raw_fd(fds[0]);
-    auto writer = os::fd::OwnedFd::from_raw_fd(fds[1]);
-    char byte {};
-    auto operation = async::PollOperation::read(reader.as_raw_fd(), &byte, usize(1));
-    operation.set_source_key(async::SourceKey { u32(), u32(1) });
-    CapturedEvent capture {};
-    auto          operation_key = reserve_operation(poll.state, capture_owner(capture));
-    auto          applied       = async::Poll::apply(
-        poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
+    [[unsafe]] {
+        auto reader = os::fd::OwnedFd::from_raw_fd(fds[0]);
+        auto writer = os::fd::OwnedFd::from_raw_fd(fds[1]);
+        char byte {};
+        auto operation = async::PollOperation::read(reader.as_raw_fd(), &byte, usize(1));
+        operation.set_source_key(async::SourceKey { u32(), u32(1) });
+        CapturedEvent capture {};
+        auto          operation_key = reserve_operation(poll.state, capture_owner(capture));
+        auto          applied       = async::Poll::apply(
+            poll.state, async::PollCommand::submit_operation(operation_key, rstd::move(operation)));
 
-    EXPECT_EQ(applied.status(), async::PollApplyStatus::Accepted);
-    ASSERT_TRUE(applied.has_event());
-    applied.take_event().dispatch();
-    ASSERT_TRUE(capture.value.is_some());
-    EXPECT_EQ(capture.value->kind(), async::PollEventKind::BackendError);
-    dispatch_all(async::Poll::shutdown(poll.state));
+        EXPECT_EQ(applied.status(), async::PollApplyStatus::Accepted);
+        ASSERT_TRUE(applied.has_event());
+        applied.take_event().dispatch();
+        ASSERT_TRUE(capture.value.is_some());
+        EXPECT_EQ(capture.value->kind(), async::PollEventKind::BackendError);
+        dispatch_all(async::Poll::shutdown(poll.state));
+    }
 }
 
 TEST(RstdAsyncIoBackend, ReadCompletionRejectsMoreThanRequested) {
-    auto source = async::CompletionSource::file(os::fd::BorrowedFd::borrow_raw(0));
-    auto state  = async::IoOperationState(rstd::move(source), usize(3));
-    auto result = state.finish(async::PollCompletion::success(isize(4)));
-    EXPECT_TRUE(result.is_err());
-    EXPECT_EQ(state.payload.as<async::PollOperationKind::Read>().buffer.len(), usize());
+    [[unsafe]] {
+        auto source = async::CompletionSource::file(os::fd::BorrowedFd::borrow_raw(0));
+        auto state  = async::IoOperationState(rstd::move(source), usize(3));
+        auto result = state.finish(async::PollCompletion::success(isize(4)));
+        EXPECT_TRUE(result.is_err());
+        EXPECT_EQ(state.payload.as<async::PollOperationKind::Read>().buffer.len(), usize());
+    }
 }
 
 } // namespace

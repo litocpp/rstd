@@ -44,7 +44,9 @@ struct alignas(64) ArcDynPayload {
     }
 
     ~ArcDynPayload() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 
     auto value() const noexcept -> int { return stored; }
@@ -207,8 +209,9 @@ TEST(ArcBasic, MoveDoesNotChangeStrong) {
     auto a = Arc<int>::make(9);
     EXPECT_EQ(a.strong_count(), rstd::usize(1));
 
-    auto b = std::move(a);
-    EXPECT_FALSE(a);
+    auto* original_a = &a;
+    auto  b          = std::move(a);
+    [[unsafe]] { EXPECT_FALSE(*original_a); }
     EXPECT_TRUE(b);
     EXPECT_EQ(b.strong_count(), rstd::usize(1));
 }
@@ -281,9 +284,10 @@ TEST(ArcUnwrap, TryUnwrapSuccess) {
     auto a = Arc<Payload>::make(Payload { 5 });
 
     EXPECT_EQ(a.strong_count(), rstd::usize(1));
-    auto res = a.try_unwrap();
+    auto* original_a = &a;
+    auto  res        = a.try_unwrap();
     EXPECT_EQ(res.is_ok(), true);
-    EXPECT_FALSE(a); // consumed
+    [[unsafe]] { EXPECT_FALSE(*original_a); } // consumed
 }
 
 TEST(ArcUnwrap, TryUnwrapEndsStoredValueLifetime) {
@@ -292,9 +296,10 @@ TEST(ArcUnwrap, TryUnwrapEndsStoredValueLifetime) {
         auto arc = Arc<DropCounter>::make(DropCounter { 19 });
         EXPECT_EQ(DropCounter::live.load(), 1);
 
-        auto result = arc.try_unwrap();
+        auto* original_arc = &arc;
+        auto  result       = arc.try_unwrap();
         ASSERT_TRUE(result.is_ok());
-        EXPECT_FALSE(arc);
+        [[unsafe]] { EXPECT_FALSE(*original_arc); }
         EXPECT_EQ(DropCounter::live.load(), 1);
     }
     EXPECT_EQ(DropCounter::live.load(), 0);
@@ -315,16 +320,19 @@ TEST(ArcUnwrap, TryUnwrapFailsWhenNotUnique) {
 }
 
 TEST(ArcRaw, IntoRawFromRawRoundtrip) {
-    auto a = Arc<int>::make(77);
-    auto p = a.into_raw();
-    EXPECT_FALSE(a); // ownership leaked
+    auto  a          = Arc<int>::make(77);
+    auto* original_a = &a;
+    auto  p          = a.into_raw();
+    [[unsafe]] { EXPECT_FALSE(*original_a); } // ownership leaked
     ASSERT_NE((p.as_ptr()), nullptr);
-    EXPECT_EQ(*(p.as_ptr()), 77);
+    [[unsafe]] {
+        EXPECT_EQ(*(p.as_ptr()), 77);
 
-    auto b = Arc<int>::from_raw(p);
-    EXPECT_TRUE(b);
-    EXPECT_EQ(*b, 77);
-    EXPECT_EQ(b.strong_count(), rstd::usize(1));
+        auto b = Arc<int>::from_raw(p);
+        EXPECT_TRUE(b);
+        EXPECT_EQ(*b, 77);
+        EXPECT_EQ(b.strong_count(), rstd::usize(1));
+    }
 }
 
 TEST(ArcThread, CloneDropAcrossThreads) {
@@ -457,7 +465,7 @@ TEST(ArcDyn, DispatchCloneWeakAndRawRoundtrip) {
     auto arc   = ArcDyn::make(ArcDynPayload { drops, 41 });
 
     EXPECT_EQ(arc->value(), 41);
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(arc.as_ptr().as_raw_ptr()) % 64, 0u);
+    [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(arc.as_ptr().as_raw_ptr()) % 64, 0u); }
 
     auto clone  = arc.clone();
     auto weak   = arc.downgrade();
@@ -469,22 +477,25 @@ TEST(ArcDyn, DispatchCloneWeakAndRawRoundtrip) {
     clone.reset();
     shared.reset();
 
-    auto raw      = arc.into_raw();
-    auto pointer  = raw.into_ptr();
-    auto metadata = pointer.metadata();
-    auto restored = ArcDyn::from_raw(ArcDynRaw::from_ptr(pointer));
+    auto* original_arc = &arc;
+    auto  raw          = arc.into_raw();
+    auto  pointer      = raw.into_ptr();
+    auto  metadata     = pointer.metadata();
+    [[unsafe]] {
+        auto restored = ArcDyn::from_raw(ArcDynRaw::from_ptr(pointer));
 
-    EXPECT_FALSE(arc);
-    EXPECT_EQ(restored->value(), 41);
-    EXPECT_EQ(restored.as_ptr().metadata(), metadata);
-    EXPECT_EQ(weak.as_ptr().metadata(), metadata);
+        [[unsafe]] { EXPECT_FALSE(*original_arc); }
+        EXPECT_EQ(restored->value(), 41);
+        EXPECT_EQ(restored.as_ptr().metadata(), metadata);
+        EXPECT_EQ(weak.as_ptr().metadata(), metadata);
 
-    restored.reset();
-    EXPECT_EQ(drops, 1);
-    EXPECT_TRUE(weak.expired());
+        restored.reset();
+        EXPECT_EQ(drops, 1);
+        EXPECT_TRUE(weak.expired());
 
-    weak.reset();
-    EXPECT_EQ(drops, 1);
+        weak.reset();
+        EXPECT_EQ(drops, 1);
+    }
 }
 
 TEST(ArcDyn, EmptyWeakHasNullFatPointer) {
@@ -507,38 +518,42 @@ TEST(ArcDyn, EmptyConcreteUsesDynamicLayout) {
 TEST(ArcRaw, RetainReleaseAndAllocatorOwnerKeepSeparateLifetimes) {
     using rstd::usize;
     using rstd::u64;
-    auto tracker   = rstd::alloc::SharedTrackingAllocator<>::make();
-    int  drops     = 0;
-    auto owner     = Arc<ArcDynPayload>::make_in(tracker.clone(), drops, 17);
-    auto pointer   = owner.into_raw().into_ptr();
-    auto allocator = Arc<ArcDynPayload>::allocator_owner_from_raw(pointer);
-    EXPECT_EQ(Arc<ArcDynPayload>::strong_count_from_raw(pointer), usize(1));
-    Arc<ArcDynPayload>::increment_strong_count(pointer);
-    EXPECT_EQ(Arc<ArcDynPayload>::strong_count_from_raw(pointer), usize(2));
-    Arc<ArcDynPayload>::decrement_strong_count(pointer);
-    EXPECT_EQ(drops, 0);
-    auto adopted = Arc<ArcDynPayload>::from_raw(ArcRaw<ArcDynPayload>::from_ptr(pointer));
-    EXPECT_EQ(adopted.strong_count(), usize(1));
-    adopted.reset();
-    EXPECT_EQ(drops, 1);
-    EXPECT_GT(tracker.snapshot().live_bytes, u64());
-    allocator = {};
-    EXPECT_EQ(drops, 1);
-    EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+    auto tracker = rstd::alloc::SharedTrackingAllocator<>::make();
+    int  drops   = 0;
+    auto owner   = Arc<ArcDynPayload>::make_in(tracker.clone(), drops, 17);
+    auto pointer = owner.into_raw().into_ptr();
+    [[unsafe]] {
+        auto allocator = Arc<ArcDynPayload>::allocator_owner_from_raw(pointer);
+        EXPECT_EQ(Arc<ArcDynPayload>::strong_count_from_raw(pointer), usize(1));
+        Arc<ArcDynPayload>::increment_strong_count(pointer);
+        EXPECT_EQ(Arc<ArcDynPayload>::strong_count_from_raw(pointer), usize(2));
+        Arc<ArcDynPayload>::decrement_strong_count(pointer);
+        EXPECT_EQ(drops, 0);
+        auto adopted = Arc<ArcDynPayload>::from_raw(ArcRaw<ArcDynPayload>::from_ptr(pointer));
+        EXPECT_EQ(adopted.strong_count(), usize(1));
+        adopted.reset();
+        EXPECT_EQ(drops, 1);
+        EXPECT_GT(tracker.snapshot().live_bytes, u64());
+        allocator = {};
+        EXPECT_EQ(drops, 1);
+        EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+    }
 }
 
 TEST(ArcRaw, DynamicRetainReleasePreservesMetadata) {
     int  drops   = 0;
     auto owner   = ArcDyn::make(ArcDynPayload(drops, 29));
     auto pointer = owner.into_raw().into_ptr();
-    ArcDyn::increment_strong_count(pointer);
-    auto adopted = ArcDyn::from_raw(ArcDynRaw::from_ptr(pointer));
-    EXPECT_EQ(adopted->value(), 29);
-    EXPECT_EQ(ArcDyn::strong_count_from_raw(pointer), rstd::usize(2));
-    adopted.reset();
-    EXPECT_EQ(drops, 0);
-    ArcDyn::decrement_strong_count(pointer);
-    EXPECT_EQ(drops, 1);
+    [[unsafe]] {
+        ArcDyn::increment_strong_count(pointer);
+        auto adopted = ArcDyn::from_raw(ArcDynRaw::from_ptr(pointer));
+        EXPECT_EQ(adopted->value(), 29);
+        EXPECT_EQ(ArcDyn::strong_count_from_raw(pointer), rstd::usize(2));
+        adopted.reset();
+        EXPECT_EQ(drops, 0);
+        ArcDyn::decrement_strong_count(pointer);
+        EXPECT_EQ(drops, 1);
+    }
 }
 
 namespace
@@ -588,8 +603,11 @@ TEST(ArcCloneFromRef, ClonesAlignedSliceAndRetainsItsAllocator) {
     EXPECT_EQ(arc.deref().len(), usize(2));
     EXPECT_EQ(arc.deref()[usize()].value, 7);
     EXPECT_EQ(arc.deref()[usize(1)].value, 13);
-    EXPECT_EQ(
-        reinterpret_cast<rstd::uintptr_t>(arc.as_ptr().as_raw_ptr()) % alignof(SliceCloneValue), 0);
+    [[unsafe]] {
+        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(arc.as_ptr().as_raw_ptr()) %
+                      alignof(SliceCloneValue),
+                  0);
+    }
     EXPECT_EQ(counts.clones, 2);
     EXPECT_EQ(tracker.snapshot().allocations, u64(1));
 

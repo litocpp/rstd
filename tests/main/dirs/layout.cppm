@@ -505,45 +505,48 @@ TEST(DirsXdg, ListsKeepValidEntriesInOrderAndRemoveDuplicates) {
 }
 
 TEST(DirsXdg, PreservesNativeBytesInHomeOverridesListsAndProjectPaths) {
-    auto home    = ref<OsStr>::from_encoded_bytes_unchecked("/rstd-dirs-tests/home/\xff"_bytes);
-    auto config  = ref<OsStr>::from_encoded_bytes_unchecked("/rstd-dirs-tests/config/\xfe"_bytes);
-    auto systems = ref<OsStr>::from_encoded_bytes_unchecked(
-        "/rstd-dirs-tests/system/\xfd:/rstd-dirs-tests/system/\xfc:"
-        "/rstd-dirs-tests/system/\xfd"_bytes);
-    auto base = resolve(XdgEnvironment {
-        .home        = Some(PathBuf::from(OsString::from(home))),
-        .config_home = Some(OsString::from(config)),
-        .config_dirs = Some(OsString::from(systems)),
-        .data_dirs   = Some(OsString::from(systems)),
-    });
-    ASSERT_TRUE(base.home_dir().is_some());
-    ASSERT_TRUE(base.config_dir().is_some());
-    ASSERT_TRUE(base.data_dir().is_some());
-    EXPECT_TRUE(base.home_dir()->to_str().is_none());
-    EXPECT_EQ(base.home_dir()->as_os_str().as_encoded_bytes(), home.as_encoded_bytes());
-    EXPECT_EQ(base.config_dir()->as_os_str().as_encoded_bytes(), config.as_encoded_bytes());
-    EXPECT_EQ(base.data_dir()->as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/home/\xff/.local/share"_bytes);
-    ASSERT_EQ(base.config_dirs().len(), usize(2));
-    ASSERT_EQ(base.data_dirs().len(), usize(2));
-    EXPECT_EQ(base.config_dirs()[usize()].as_path().as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/system/\xfd"_bytes);
-    EXPECT_EQ(base.data_dirs()[usize(1)].as_path().as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/system/\xfc"_bytes);
+    [[unsafe]] {
+        auto home = ref<OsStr>::from_encoded_bytes_unchecked("/rstd-dirs-tests/home/\xff"_bytes);
+        auto config =
+            ref<OsStr>::from_encoded_bytes_unchecked("/rstd-dirs-tests/config/\xfe"_bytes);
+        auto systems = ref<OsStr>::from_encoded_bytes_unchecked(
+            "/rstd-dirs-tests/system/\xfd:/rstd-dirs-tests/system/\xfc:"
+            "/rstd-dirs-tests/system/\xfd"_bytes);
+        auto base = resolve(XdgEnvironment {
+            .home        = Some(PathBuf::from(OsString::from(home))),
+            .config_home = Some(OsString::from(config)),
+            .config_dirs = Some(OsString::from(systems)),
+            .data_dirs   = Some(OsString::from(systems)),
+        });
+        ASSERT_TRUE(base.home_dir().is_some());
+        ASSERT_TRUE(base.config_dir().is_some());
+        ASSERT_TRUE(base.data_dir().is_some());
+        EXPECT_TRUE(base.home_dir()->to_str().is_none());
+        EXPECT_EQ(base.home_dir()->as_os_str().as_encoded_bytes(), home.as_encoded_bytes());
+        EXPECT_EQ(base.config_dir()->as_os_str().as_encoded_bytes(), config.as_encoded_bytes());
+        EXPECT_EQ(base.data_dir()->as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/home/\xff/.local/share"_bytes);
+        ASSERT_EQ(base.config_dirs().len(), usize(2));
+        ASSERT_EQ(base.data_dirs().len(), usize(2));
+        EXPECT_EQ(base.config_dirs()[usize()].as_path().as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/system/\xfd"_bytes);
+        EXPECT_EQ(base.data_dirs()[usize(1)].as_path().as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/system/\xfc"_bytes);
 
-    auto project = ProjectDirs::from(base, AppId::parse("Qcm"_str).unwrap());
-    ASSERT_TRUE(project.config_dir().is_some());
-    ASSERT_TRUE(project.data_dir().is_some());
-    EXPECT_EQ(project.config_dir()->as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/config/\xfe/Qcm"_bytes);
-    EXPECT_EQ(project.data_dir()->as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/home/\xff/.local/share/Qcm"_bytes);
-    auto search = project.data_search_dirs();
-    ASSERT_EQ(search.len(), usize(3));
-    EXPECT_EQ(search[usize(1)].as_path().as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/system/\xfd/Qcm"_bytes);
-    EXPECT_EQ(search[usize(2)].as_path().as_os_str().as_encoded_bytes(),
-              "/rstd-dirs-tests/system/\xfc/Qcm"_bytes);
+        auto project = ProjectDirs::from(base, AppId::parse("Qcm"_str).unwrap());
+        ASSERT_TRUE(project.config_dir().is_some());
+        ASSERT_TRUE(project.data_dir().is_some());
+        EXPECT_EQ(project.config_dir()->as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/config/\xfe/Qcm"_bytes);
+        EXPECT_EQ(project.data_dir()->as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/home/\xff/.local/share/Qcm"_bytes);
+        auto search = project.data_search_dirs();
+        ASSERT_EQ(search.len(), usize(3));
+        EXPECT_EQ(search[usize(1)].as_path().as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/system/\xfd/Qcm"_bytes);
+        EXPECT_EQ(search[usize(2)].as_path().as_os_str().as_encoded_bytes(),
+                  "/rstd-dirs-tests/system/\xfc/Qcm"_bytes);
+    }
 }
 
 TEST(DirsSnapshot, CapturedEnvironmentAndLaterResolutionDoNotChangeExistingObjects) {

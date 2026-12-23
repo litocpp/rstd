@@ -28,7 +28,9 @@ struct DropProbe {
     DropProbe(DropProbe const&) = delete;
     DropProbe(DropProbe&& other) noexcept: drops(other.drops) { other.drops = nullptr; }
     ~DropProbe() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -149,8 +151,10 @@ TEST(OnceLock, PreservesAlignment) {
     auto cell = sync::OnceLock<AlignedValue>::make();
     cell.set(AlignedValue { 5 });
 
-    auto address = reinterpret_cast<std::uintptr_t>(cell.get().unwrap().as_raw_ptr());
-    EXPECT_EQ(address % alignof(AlignedValue), 0U);
+    [[unsafe]] {
+        auto address = reinterpret_cast<std::uintptr_t>(cell.get().unwrap().as_raw_ptr());
+        EXPECT_EQ(address % alignof(AlignedValue), 0U);
+    }
 }
 
 TEST(OnceLock, DropsStoredValueExactlyOnce) {

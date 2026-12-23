@@ -15,7 +15,9 @@ static constinit sync::Once STATIC_ONCE = sync::Once::make();
 struct RvalueOnly {
     int* calls;
 
-    void operator()() && { ++*calls; }
+    void operator()() && {
+        [[unsafe]] { ++*calls; }
+    }
     void operator()() & = delete;
 };
 

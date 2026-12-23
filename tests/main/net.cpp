@@ -14,8 +14,10 @@ namespace
 {
 
 auto copied_bytes(const void* data, rstd::size_t len) -> bytes::Bytes {
-    auto raw = slice<byte>::from_raw_parts(static_cast<byte const*>(data), usize(len));
-    return bytes::Bytes::copy_from_slice(rstd::as_u8_slice(raw));
+    [[unsafe]] {
+        auto raw = slice<byte>::from_raw_parts(static_cast<byte const*>(data), usize(len));
+        return bytes::Bytes::copy_from_slice(rstd::as_u8_slice(raw));
+    }
 }
 
 struct WakerCounts {
@@ -28,21 +30,23 @@ struct WakerCounts {
 extern const task::RawWakerVTable COUNT_WAKER_VTABLE;
 
 auto count_clone(voidp data) -> task::RawWaker {
-    auto* counts = static_cast<WakerCounts*>(data);
-    ++counts->clones;
-    return task::RawWaker::from_raw_parts(data, rstd::addressof(COUNT_WAKER_VTABLE));
+    [[unsafe]] {
+        auto* counts = static_cast<WakerCounts*>(data);
+        ++counts->clones;
+        return task::RawWaker::from_raw_parts(data, rstd::addressof(COUNT_WAKER_VTABLE));
+    }
 }
 
 void count_wake(voidp data) {
-    ++static_cast<WakerCounts*>(data)->wakes;
+    [[unsafe]] { ++static_cast<WakerCounts*>(data)->wakes; }
 }
 
 void count_wake_by_ref(voidp data) {
-    ++static_cast<WakerCounts*>(data)->wake_refs;
+    [[unsafe]] { ++static_cast<WakerCounts*>(data)->wake_refs; }
 }
 
 void count_drop(voidp data) {
-    ++static_cast<WakerCounts*>(data)->drops;
+    [[unsafe]] { ++static_cast<WakerCounts*>(data)->drops; }
 }
 
 const task::RawWakerVTable COUNT_WAKER_VTABLE {
@@ -444,26 +448,28 @@ TEST(NetTcp, ReadinessFutureDropCancelsWaiter) {
     ASSERT_TRUE(addr.is_ok());
 
     auto counts = WakerCounts {};
-    auto waker  = task::Waker::from_raw(
-        task::RawWaker::from_raw_parts(&counts, rstd::addressof(COUNT_WAKER_VTABLE)));
-    auto cx = task::Context { waker };
+    [[unsafe]] {
+        auto waker = task::Waker::from_raw(
+            task::RawWaker::from_raw_parts(&counts, rstd::addressof(COUNT_WAKER_VTABLE)));
+        auto cx = task::Context { waker };
 
-    {
-        auto readable = tcp_listener.readable();
-        auto first    = future::poll(readable, cx);
-        EXPECT_TRUE(first.is_pending());
+        {
+            auto readable = tcp_listener.readable();
+            auto first    = future::poll(readable, cx);
+            EXPECT_TRUE(first.is_pending());
+        }
+
+        EXPECT_EQ(counts.clones.load(), 1);
+        EXPECT_EQ(counts.drops.load(), 1);
+
+        auto client = async::block_on(net::TcpStream::connect(rstd::move(addr).unwrap_unchecked()));
+        ASSERT_TRUE(client.is_ok());
+
+        auto accepted = async::block_on(tcp_listener.accept());
+        ASSERT_TRUE(accepted.is_ok());
+        EXPECT_EQ(counts.wakes.load(), 0);
+        EXPECT_EQ(counts.wake_refs.load(), 0);
     }
-
-    EXPECT_EQ(counts.clones.load(), 1);
-    EXPECT_EQ(counts.drops.load(), 1);
-
-    auto client = async::block_on(net::TcpStream::connect(rstd::move(addr).unwrap_unchecked()));
-    ASSERT_TRUE(client.is_ok());
-
-    auto accepted = async::block_on(tcp_listener.accept());
-    ASSERT_TRUE(accepted.is_ok());
-    EXPECT_EQ(counts.wakes.load(), 0);
-    EXPECT_EQ(counts.wake_refs.load(), 0);
 }
 
 TEST(NetTcp, RepeatedWouldBlockWaitsForNextReadiness) {

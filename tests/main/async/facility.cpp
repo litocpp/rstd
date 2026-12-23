@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 import rstd;
@@ -8,9 +9,9 @@ using namespace rstd::prelude;
 namespace
 {
 
-auto await_completion(async::Completion<int> completion, std::atomic<bool>& entered)
+auto await_completion(async::Completion<int> completion, std::shared_ptr<std::atomic<bool>> entered)
     -> async::coro<Result<int, async::CompletionError<empty>>> {
-    entered.store(true, std::memory_order_release);
+    entered->store(true, std::memory_order_release);
     co_return co_await rstd::move(completion);
 }
 
@@ -40,24 +41,25 @@ auto consume_closed_queue(async::CompletionQueue<int> queue) -> async::coro<int>
     co_return *first_value + *second_value;
 }
 
-auto await_executor_once(async::AnyExecutor executor, std::atomic<rstd::uint64_t>& thread_id)
+auto await_executor_once(async::AnyExecutor                           executor,
+                         std::shared_ptr<std::atomic<rstd::uint64_t>> thread_id)
     -> async::coro<bool> {
     auto accepted = co_await executor;
-    thread_id.store(thread::current().id().as_u64().get().to_primitive(),
-                    std::memory_order_release);
+    thread_id->store(thread::current().id().as_u64().get().to_primitive(),
+                     std::memory_order_release);
     co_return accepted;
 }
 
-auto await_executor_twice(async::AnyExecutor executor, std::atomic<int>& continuations)
-    -> async::coro<bool> {
+auto await_executor_twice(async::AnyExecutor                executor,
+                          std::shared_ptr<std::atomic<int>> continuations) -> async::coro<bool> {
     if (! co_await executor) {
         co_return false;
     }
-    continuations.fetch_add(1, std::memory_order_relaxed);
+    continuations->fetch_add(1, std::memory_order_relaxed);
     if (! co_await executor) {
         co_return false;
     }
-    continuations.fetch_add(1, std::memory_order_relaxed);
+    continuations->fetch_add(1, std::memory_order_relaxed);
     co_return true;
 }
 
@@ -102,10 +104,10 @@ TEST(RstdAsyncFacility, CompletionFromAnotherThreadWakesCurrentRuntime) {
     auto pair       = async::Completion<int>::make().unwrap();
     auto completion = rstd::move(pair.get<0>());
     auto handle     = rstd::move(pair.get<1>());
-    auto entered    = std::atomic<bool> { false };
+    auto entered    = std::make_shared<std::atomic<bool>>(false);
 
-    auto producer = thread::spawn([handle = rstd::move(handle), &entered]() mutable {
-                        while (! entered.load(std::memory_order_acquire)) {
+    auto producer = thread::spawn([handle = rstd::move(handle), entered]() mutable {
+                        while (! entered->load(std::memory_order_acquire)) {
                             hint::spin_loop();
                         }
                         thread::sleep(time::Duration::from_millis(u64(1)));
@@ -143,62 +145,62 @@ TEST(RstdAsyncFacility, ClosedCompletionQueueDrainsOwnedItemsInOrder) {
 }
 
 TEST(RstdAsyncFacility, ExecutorJobConsumesRunOrCancelExactlyOnce) {
-    int  runs    = 0;
-    int  cancels = 0;
+    auto runs    = std::make_shared<int>(0);
+    auto cancels = std::make_shared<int>(0);
     auto run_job = async::ExecutorJob::make(
-        [&runs] {
-            ++runs;
+        [runs] {
+            ++*runs;
         },
-        [&cancels] {
-            ++cancels;
+        [cancels] {
+            ++*cancels;
         });
 
     run_job.run();
     run_job.run();
     run_job.cancel();
-    EXPECT_EQ(runs, 1);
-    EXPECT_EQ(cancels, 0);
+    EXPECT_EQ(*runs, 1);
+    EXPECT_EQ(*cancels, 0);
 
     {
         auto cancel_job = async::ExecutorJob::make(
-            [&runs] {
-                ++runs;
+            [runs] {
+                ++*runs;
             },
-            [&cancels] {
-                ++cancels;
+            [cancels] {
+                ++*cancels;
             });
     }
-    EXPECT_EQ(runs, 1);
-    EXPECT_EQ(cancels, 1);
+    EXPECT_EQ(*runs, 1);
+    EXPECT_EQ(*cancels, 1);
 }
 
 TEST(RstdAsyncFacility, ClosedExecutorDrainsAcceptedJobAndRejectsNewJob) {
     auto context  = async::LocalExecutorContext::make();
     auto executor = context.executor();
-    int  runs     = 0;
-    int  cancels  = 0;
+    auto runs     = std::make_shared<int>(0);
+    auto cancels  = std::make_shared<int>(0);
 
-    EXPECT_TRUE(executor.post([&runs] {
-        ++runs;
+    EXPECT_TRUE(executor.post([runs] {
+        ++*runs;
     }));
     context.close();
     EXPECT_FALSE(executor.post_job(async::ExecutorJob::make(
         [] {
         },
-        [&cancels] {
-            ++cancels;
+        [cancels] {
+            ++*cancels;
         })));
 
-    EXPECT_EQ(cancels, 1);
+    EXPECT_EQ(*cancels, 1);
     EXPECT_EQ(context.run_ready(), usize { 1 });
-    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(*runs, 1);
 }
 
 TEST(RstdAsyncFacility, ExecutorAwaitUsesOneExternalJob) {
     auto context  = async::LocalExecutorContext::make();
     auto executor = async::AnyExecutor::from_executor(context.executor());
     auto runtime  = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
-    auto thread_id = std::atomic<rstd::uint64_t> { 0 };
+    auto thread_id = std::make_shared<std::atomic<rstd::uint64_t>>(0);
     auto caller_id = thread::current().id().as_u64().get().to_primitive();
     auto joined    = runtime.spawn(await_executor_once(executor.clone(), thread_id));
 
@@ -209,14 +211,14 @@ TEST(RstdAsyncFacility, ExecutorAwaitUsesOneExternalJob) {
     ASSERT_TRUE(out.is_ok());
     EXPECT_TRUE(rstd::move(out).unwrap());
     EXPECT_EQ(ran, usize { 1 });
-    EXPECT_EQ(thread_id.load(std::memory_order_acquire), caller_id);
+    EXPECT_EQ(thread_id->load(std::memory_order_acquire), caller_id);
 }
 
 TEST(RstdAsyncFacility, ConsecutiveExecutorAwaitsIssueDistinctJobs) {
     auto context  = async::LocalExecutorContext::make();
     auto executor = async::AnyExecutor::from_executor(context.executor());
     auto runtime  = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
-    auto continuations = std::atomic<int> { 0 };
+    auto continuations = std::make_shared<std::atomic<int>>(0);
     auto joined        = runtime.spawn(await_executor_twice(executor.clone(), continuations));
 
     auto ran = run_executor_until_finished(context, joined);
@@ -226,14 +228,14 @@ TEST(RstdAsyncFacility, ConsecutiveExecutorAwaitsIssueDistinctJobs) {
     ASSERT_TRUE(out.is_ok());
     EXPECT_TRUE(rstd::move(out).unwrap());
     EXPECT_EQ(ran, usize { 2 });
-    EXPECT_EQ(continuations.load(std::memory_order_relaxed), 2);
+    EXPECT_EQ(continuations->load(std::memory_order_relaxed), 2);
 }
 
 TEST(RstdAsyncFacility, ClosedExecutorRejectsWithoutPostingJob) {
     auto context  = async::LocalExecutorContext::make();
     auto executor = async::AnyExecutor::from_executor(context.executor());
     context.close();
-    auto thread_id = std::atomic<rstd::uint64_t> { 0 };
+    auto thread_id = std::make_shared<std::atomic<rstd::uint64_t>>(0);
 
     EXPECT_FALSE(async::block_on(await_executor_once(executor.clone(), thread_id)));
     EXPECT_EQ(context.run_ready(), usize { 0 });
@@ -242,30 +244,30 @@ TEST(RstdAsyncFacility, ClosedExecutorRejectsWithoutPostingJob) {
 TEST(RstdAsyncFacility, ThreadPoolExecutorRunsAndCancelsJobsExactlyOnce) {
     auto pool     = thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
     auto executor = async::ThreadPoolExecutor::from_handle(pool.handle());
-    auto entered  = std::atomic<bool> { false };
-    auto release  = std::atomic<bool> { false };
-    auto runs     = std::atomic<int> { 0 };
-    auto cancels  = std::atomic<int> { 0 };
+    auto entered  = std::make_shared<std::atomic<bool>>(false);
+    auto release  = std::make_shared<std::atomic<bool>>(false);
+    auto runs     = std::make_shared<std::atomic<int>>(0);
+    auto cancels  = std::make_shared<std::atomic<int>>(0);
 
-    EXPECT_TRUE(executor.post_job(async::ExecutorJob::make([&] {
-        entered.store(true, std::memory_order_release);
-        while (! release.load(std::memory_order_acquire)) hint::spin_loop();
-        runs.fetch_add(1, std::memory_order_relaxed);
+    EXPECT_TRUE(executor.post_job(async::ExecutorJob::make([entered, release, runs] {
+        entered->store(true, std::memory_order_release);
+        while (! release->load(std::memory_order_acquire)) hint::spin_loop();
+        runs->fetch_add(1, std::memory_order_relaxed);
     })));
-    while (! entered.load(std::memory_order_acquire)) hint::spin_loop();
+    while (! entered->load(std::memory_order_acquire)) hint::spin_loop();
     EXPECT_TRUE(executor.post_job(async::ExecutorJob::make(
-        [&] {
-            runs.fetch_add(10, std::memory_order_relaxed);
+        [runs] {
+            runs->fetch_add(10, std::memory_order_relaxed);
         },
-        [&] {
-            cancels.fetch_add(1, std::memory_order_relaxed);
+        [cancels] {
+            cancels->fetch_add(1, std::memory_order_relaxed);
         })));
 
     EXPECT_EQ(pool.cancel_pending(), usize(1));
-    release.store(true, std::memory_order_release);
+    release->store(true, std::memory_order_release);
     rstd::move(pool).join();
-    EXPECT_EQ(runs.load(std::memory_order_relaxed), 1);
-    EXPECT_EQ(cancels.load(std::memory_order_relaxed), 1);
+    EXPECT_EQ(runs->load(std::memory_order_relaxed), 1);
+    EXPECT_EQ(cancels->load(std::memory_order_relaxed), 1);
     EXPECT_TRUE(executor.is_closed());
 }
 
@@ -274,14 +276,14 @@ TEST(RstdAsyncFacility, ThreadPoolExecutorRunsExternalSegmentOnPoolWorker) {
     auto adapter  = async::ThreadPoolExecutor::from_handle(pool.handle());
     auto executor = async::AnyExecutor::from_executor(adapter.clone());
     auto runtime  = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
-    auto pool_id  = std::atomic<rstd::uint64_t> { 0 };
-    auto seen_id  = std::atomic<rstd::uint64_t> { 0 };
+    auto pool_id  = std::make_shared<std::atomic<rstd::uint64_t>>(0);
+    auto seen_id  = std::make_shared<std::atomic<rstd::uint64_t>>(0);
 
-    ASSERT_TRUE(adapter.post([&] {
-        pool_id.store(thread::current().id().as_u64().get().to_primitive(),
-                      std::memory_order_release);
+    ASSERT_TRUE(adapter.post([pool_id] {
+        pool_id->store(thread::current().id().as_u64().get().to_primitive(),
+                       std::memory_order_release);
     }));
-    while (pool_id.load(std::memory_order_acquire) == 0) hint::spin_loop();
+    while (pool_id->load(std::memory_order_acquire) == 0) hint::spin_loop();
 
     auto joined = runtime.spawn(await_executor_once(executor.clone(), seen_id));
     for (int attempt = 0; attempt < 1000 && ! joined.is_finished(); ++attempt) {
@@ -291,7 +293,7 @@ TEST(RstdAsyncFacility, ThreadPoolExecutorRunsExternalSegmentOnPoolWorker) {
     auto out = runtime.block_on(rstd::move(joined));
     ASSERT_TRUE(out.is_ok());
     EXPECT_TRUE(rstd::move(out).unwrap());
-    EXPECT_EQ(seen_id.load(std::memory_order_acquire), pool_id.load(std::memory_order_acquire));
+    EXPECT_EQ(seen_id->load(std::memory_order_acquire), pool_id->load(std::memory_order_acquire));
 
     rstd::move(pool).join();
 }
@@ -300,7 +302,7 @@ TEST(RstdAsyncFacility, ClosedThreadPoolExecutorRejectsAwait) {
     auto pool      = thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
     auto adapter   = async::ThreadPoolExecutor::from_handle(pool.handle());
     auto executor  = async::AnyExecutor::from_executor(adapter.clone());
-    auto thread_id = std::atomic<rstd::uint64_t> { 0 };
+    auto thread_id = std::make_shared<std::atomic<rstd::uint64_t>>(0);
     pool.close();
 
     EXPECT_FALSE(async::block_on(await_executor_once(executor.clone(), thread_id)));

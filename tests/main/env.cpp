@@ -8,9 +8,9 @@ using namespace rstd::literals;
 
 #if RSTD_OS_UNIX
 static void iterate_invalid_unicode_arg() {
-    const char  invalid[] = { 'v', static_cast<char>(0xff), '\0' };
-    const char* argv[]    = { "prog", invalid };
-    rstd::env::args_init(2, argv);
+    static const char  invalid[] = { 'v', static_cast<char>(0xff), '\0' };
+    static const char* argv[]    = { "prog", invalid };
+    [[unsafe]] { rstd::env::args_init(2, argv); }
 
     auto args = rstd::env::args();
     (void)args.next();
@@ -85,8 +85,10 @@ TEST(Env, SetAndGet) {
 
 TEST(Env, VarOsPreservesInvalidUnicode) {
 #if RSTD_OS_UNIX
-    auto invalid = rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("v\xff"_bytes);
-    rstd::env::set_var("RSTD_TEST_VAR_OS"_str, invalid);
+    [[unsafe]] {
+        auto invalid = rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("v\xff"_bytes);
+        rstd::env::set_var("RSTD_TEST_VAR_OS"_str, invalid);
+    }
 
     auto value = rstd::env::var_os("RSTD_TEST_VAR_OS"_str);
     ASSERT_TRUE(value.is_some());
@@ -132,8 +134,8 @@ TEST(Env, Args) {
 
 #if RSTD_OS_UNIX
 TEST(Env, ArgsManualInit) {
-    const char* argv[] = { "prog", "--flag", "value" };
-    rstd::env::args_init(3, argv);
+    static const char* argv[] = { "prog", "--flag", "value" };
+    [[unsafe]] { rstd::env::args_init(3, argv); }
 
     auto collected = rstd::env::args().collect<rstd::vec::Vec<rstd::string::String>>();
     ASSERT_EQ(collected.len(), rstd::usize(3));
@@ -150,9 +152,9 @@ TEST(Env, ArgsManualInit) {
 }
 
 TEST(Env, ArgsOsPreservesBytes) {
-    const char  invalid[] = { 'v', static_cast<char>(0xff), '\0' };
-    const char* argv[]    = { "prog", invalid };
-    rstd::env::args_init(2, argv);
+    static const char  invalid[] = { 'v', static_cast<char>(0xff), '\0' };
+    static const char* argv[]    = { "prog", invalid };
+    [[unsafe]] { rstd::env::args_init(2, argv); }
 
     auto args = rstd::env::args_os();
     EXPECT_EQ(rstd::as<rstd::iter::ExactSizeIterator>(args).len(), rstd::usize(2));

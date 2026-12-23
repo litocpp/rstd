@@ -109,12 +109,12 @@ TEST(IterSlice, ReadOnlyIterationFromMutableView) {
     const auto view   = mut_ref<int[]>::from_array(data);
     auto       pairs  = view.windows(2_usize);
     static_assert(rstd::mtp::same_as<decltype(pairs)::Item, slice<int>>);
-    EXPECT_EQ(pairs.next_back()->as_raw_ptr(), data + 2);
+    [[unsafe]] { EXPECT_EQ(pairs.next_back()->as_raw_ptr(), data + 2); }
     auto chunks = view.chunks(2_usize);
     auto copy   = chunks;
     EXPECT_EQ(chunks.next()->as_raw_ptr(), data);
     EXPECT_EQ(copy.next()->as_raw_ptr(), data);
-    EXPECT_EQ(view.chunks_exact(2_usize).remainder().as_raw_ptr(), data + 4);
+    [[unsafe]] { EXPECT_EQ(view.chunks_exact(2_usize).remainder().as_raw_ptr(), data + 4); }
     auto increasing = [](const int& a, const int& b) {
         return a < b;
     };
@@ -126,19 +126,21 @@ TEST(IterSlice, ReadOnlyIterationFromMutableView) {
 
 constexpr auto slice_chunks() -> bool {
     const int data[] = { 1, 2, 3, 4, 5 };
-    auto      source = slice<int>::from_raw_parts(data, 5_usize);
-    auto      chunks = source.chunks(2_usize);
-    if (chunks.len() != 3_usize) return false;
-    auto tail = chunks.next_back().unwrap();
-    if (tail.len() != 1_usize || tail.as_raw_ptr() != &data[4]) return false;
-    if (chunks.next()->as_raw_ptr() != data) return false;
-    if (chunks.next_back()->as_raw_ptr() != &data[2]) return false;
-    if (chunks.next().is_some() || chunks.len() != 0_usize) return false;
-    auto exact = source.chunks_exact(2_usize);
-    if (exact.remainder().as_raw_ptr() != &data[4] || exact.remainder().len() != 1_usize)
-        return false;
-    if (exact.next_back()->len() != 2_usize || exact.next()->len() != 2_usize) return false;
-    return exact.next().is_none() && exact.remainder()[0_usize] == 5;
+    [[unsafe]] {
+        auto source = slice<int>::from_raw_parts(data, 5_usize);
+        auto chunks = source.chunks(2_usize);
+        if (chunks.len() != 3_usize) return false;
+        auto tail = chunks.next_back().unwrap();
+        if (tail.len() != 1_usize || tail.as_raw_ptr() != &data[4]) return false;
+        if (chunks.next()->as_raw_ptr() != data) return false;
+        if (chunks.next_back()->as_raw_ptr() != &data[2]) return false;
+        if (chunks.next().is_some() || chunks.len() != 0_usize) return false;
+        auto exact = source.chunks_exact(2_usize);
+        if (exact.remainder().as_raw_ptr() != &data[4] || exact.remainder().len() != 1_usize)
+            return false;
+        if (exact.next_back()->len() != 2_usize || exact.next()->len() != 2_usize) return false;
+        return exact.next().is_none() && exact.remainder()[0_usize] == 5;
+    }
 }
 
 constexpr auto slice_windows() -> bool {
@@ -180,19 +182,21 @@ TEST(IterSlice, EmptyAndOversizedWidths) {
     EXPECT_TRUE(slices::chunks(empty, usize::MAX).next().is_none());
     EXPECT_TRUE(slices::windows(empty, usize::MAX).next().is_none());
     const int data[] = { 1 };
-    auto      source = slice<int>::from_raw_parts(data, 1_usize);
-    EXPECT_EQ(slices::chunks(source, usize::MAX).next()->len(), 1_usize);
-    auto exact = slices::chunks_exact(source, usize::MAX);
-    EXPECT_TRUE(exact.next().is_none());
-    EXPECT_EQ(exact.remainder().len(), 1_usize);
-    EXPECT_TRUE(slices::windows(source, usize::MAX).next().is_none());
-    int  value[] = { 1 };
-    auto values  = mut_ref<int[]>::from_array(value);
-    EXPECT_EQ(values.chunks_mut(usize::MAX).next_back()->len(), 1_usize);
-    auto edits = values.chunks_exact_mut(usize::MAX);
-    EXPECT_TRUE(edits.next_back().is_none());
-    EXPECT_EQ(rstd::move(edits).into_remainder().as_raw_ptr(), value);
-    EXPECT_TRUE(mut_ref<int[]>().chunks_mut(1_usize).next().is_none());
+    [[unsafe]] {
+        auto source = slice<int>::from_raw_parts(data, 1_usize);
+        EXPECT_EQ(slices::chunks(source, usize::MAX).next()->len(), 1_usize);
+        auto exact = slices::chunks_exact(source, usize::MAX);
+        EXPECT_TRUE(exact.next().is_none());
+        EXPECT_EQ(exact.remainder().len(), 1_usize);
+        EXPECT_TRUE(slices::windows(source, usize::MAX).next().is_none());
+        int  value[] = { 1 };
+        auto values  = mut_ref<int[]>::from_array(value);
+        EXPECT_EQ(values.chunks_mut(usize::MAX).next_back()->len(), 1_usize);
+        auto edits = values.chunks_exact_mut(usize::MAX);
+        EXPECT_TRUE(edits.next_back().is_none());
+        EXPECT_EQ(rstd::move(edits).into_remainder().as_raw_ptr(), value);
+        EXPECT_TRUE(mut_ref<int[]>().chunks_mut(1_usize).next().is_none());
+    }
 }
 
 TEST(IterSlice, ZeroWidthRejected) {
@@ -205,11 +209,13 @@ TEST(IterSlice, ZeroWidthRejected) {
 
 TEST(IterSlice, ReversePredicateKeepsArgumentOrder) {
     const int data[] = { 1, 2, 3, 0, 1 };
-    auto groups = slices::chunk_by(slice<int>::from_raw_parts(data, 5_usize), [](int a, int b) {
-        return a < b;
-    });
-    EXPECT_EQ(groups.next_back()->len(), 2_usize);
-    EXPECT_EQ(groups.next()->len(), 3_usize);
+    [[unsafe]] {
+        auto groups = slices::chunk_by(slice<int>::from_raw_parts(data, 5_usize), [](int a, int b) {
+            return a < b;
+        });
+        EXPECT_EQ(groups.next_back()->len(), 2_usize);
+        EXPECT_EQ(groups.next()->len(), 3_usize);
+    }
 }
 
 TEST(IterFactory, SeparatorsAreLazy) {

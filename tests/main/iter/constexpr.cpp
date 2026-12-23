@@ -18,24 +18,26 @@ struct ExpectedItem {
 
 constexpr auto slice_queries() -> bool {
     const int values[] = { 1, 2, 3, 4 };
-    auto      source   = iter::from_slice(slice<int>::from_raw_parts(values, 4_usize));
-    if (! source.any([](auto value) {
-            return *value == 2;
-        }))
-        return false;
-    auto found = source.next();
-    if (found.is_none() || found->as_raw_ptr() != &values[2]) return false;
-    if (source.all([](auto value) {
-            return *value < 4;
-        }))
-        return false;
-    if (source.next().is_some()) return false;
-    auto empty = iter::from_slice(slice<int>::from_raw_parts(nullptr, usize {}));
-    return empty.is_empty() && empty.all([](auto) {
-        return false;
-    }) && ! empty.any([](auto) {
-        return true;
-    });
+    [[unsafe]] {
+        auto source = iter::from_slice(slice<int>::from_raw_parts(values, 4_usize));
+        if (! source.any([](auto value) {
+                return *value == 2;
+            }))
+            return false;
+        auto found = source.next();
+        if (found.is_none() || found->as_raw_ptr() != &values[2]) return false;
+        if (source.all([](auto value) {
+                return *value < 4;
+            }))
+            return false;
+        if (source.next().is_some()) return false;
+        auto empty = iter::from_slice(slice<int>::from_raw_parts(nullptr, usize {}));
+        return empty.is_empty() && empty.all([](auto) {
+            return false;
+        }) && ! empty.any([](auto) {
+            return true;
+        });
+    }
 }
 
 constexpr auto mutable_slice() -> bool {
@@ -138,8 +140,10 @@ constexpr auto generators_and_selection() -> bool {
 
 constexpr auto stateful_adapters() -> bool {
     auto peeked = iter::range(1_i32, 4_i32).peekable();
-    if (*peeked.peek() != 1_i32 || peeked.len() != 3_usize) return false;
-    *peeked.peek_mut() = 9_i32;
+    [[unsafe]] {
+        if (*peeked.peek() != 1_i32 || peeked.len() != 3_usize) return false;
+        *peeked.peek_mut() = 9_i32;
+    }
     if (peeked.next_if_eq(1_i32).is_some() || peeked.next_if_eq(9_i32) != ExpectedItem(9_i32))
         return false;
     if (peeked.next_back() != ExpectedItem(3_i32) || peeked.next() != ExpectedItem(2_i32))
@@ -263,8 +267,10 @@ struct rstd::Impl<iter::FromIterator<int>, ConstexprValues> {
     template<iter::has_next I>
     static constexpr auto from_iter(I source) -> ConstexprValues {
         ConstexprValues result;
-        for (auto value = source.next(); value.is_some(); value = source.next())
-            result.values[result.length++] = *value;
+        [[unsafe]] {
+            for (auto value = source.next(); value.is_some(); value = source.next())
+                result.values[result.length++] = *value;
+        }
         return result;
     }
 };

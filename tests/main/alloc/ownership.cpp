@@ -1,3 +1,4 @@
+#include "../allocation_address.hpp"
 #include <rstd/test/gtest.hpp>
 
 import rstd;
@@ -43,9 +44,13 @@ struct OwnershipAllocator {
     }
     ~OwnershipAllocator() { release(); }
     void release() {
-        if (state && --state->handles == 0) ++state->releases;
+        [[unsafe]] {
+            if (state && --state->handles == 0) ++state->releases;
+        }
     }
-    auto clone() const -> OwnershipAllocator { return OwnershipAllocator(*state); }
+    auto clone() const -> OwnershipAllocator {
+        [[unsafe]] { return OwnershipAllocator(*state); }
+    }
 };
 
 namespace rstd
@@ -61,41 +66,47 @@ struct Impl<clone::Clone, OwnershipAllocator> : ImplBase<OwnershipAllocator> {
 template<>
 struct Impl<alloc::Allocator, OwnershipAllocator> : ImplBase<OwnershipAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
-        auto& state = *this->self().state;
-        ++state.allocation_attempts;
-        if (state.fail || state.allocation_attempts == state.fail_at) return Err(AllocError {});
-        if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), usize() });
-        auto actual = Layout::from_size_align(layout.size() + state.extra, layout.align()).unwrap();
-        auto result = as<Allocator>(::alloc::GLOBAL).allocate(actual);
-        if (result.is_err()) return result;
-        auto allocation = result.unwrap_unchecked();
-        rstd::mem::memset(allocation.pointer, u8(0xcd), allocation.size);
-        for (auto& block : state.blocks) {
-            if (! block.pointer) {
-                block = { allocation.pointer, layout, actual };
-                ++state.allocations;
-                state.live += layout.size();
-                return Ok(allocation);
+        [[unsafe]] {
+            auto& state = *this->self().state;
+            ++state.allocation_attempts;
+            if (state.fail || state.allocation_attempts == state.fail_at) return Err(AllocError {});
+            if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), usize() });
+            auto actual =
+                Layout::from_size_align(layout.size() + state.extra, layout.align()).unwrap();
+            auto result = as<Allocator>(::alloc::GLOBAL).allocate(actual);
+            if (result.is_err()) return result;
+            auto allocation = result.unwrap_unchecked();
+            rstd::mem::memset(allocation.pointer, u8(0xcd), allocation.size);
+            for (auto& block : state.blocks) {
+                if (! block.pointer) {
+                    block = { allocation.pointer, layout, actual };
+                    ++state.allocations;
+                    state.live += layout.size();
+                    return Ok(allocation);
+                }
             }
+            rstd::panic { "test block capacity exceeded" };
         }
-        rstd::panic { "test block capacity exceeded" };
     }
     void deallocate(void* pointer, Layout layout) const noexcept {
         if (layout.size() == usize()) return;
-        auto& state = *this->self().state;
-        for (auto& block : state.blocks) {
-            if (block.pointer == pointer) {
-                if (layout.align() != block.requested.align() ||
-                    layout.size() < block.requested.size() || layout.size() > block.actual.size())
-                    ++state.invalid_releases;
-                state.live -= block.requested.size();
-                ++state.deallocations;
-                as<Allocator>(::alloc::GLOBAL).deallocate(pointer, block.actual);
-                block.pointer = nullptr;
-                return;
+        [[unsafe]] {
+            auto& state = *this->self().state;
+            for (auto& block : state.blocks) {
+                if (block.pointer == pointer) {
+                    if (layout.align() != block.requested.align() ||
+                        layout.size() < block.requested.size() ||
+                        layout.size() > block.actual.size())
+                        ++state.invalid_releases;
+                    state.live -= block.requested.size();
+                    ++state.deallocations;
+                    as<Allocator>(::alloc::GLOBAL).deallocate(pointer, block.actual);
+                    block.pointer = nullptr;
+                    return;
+                }
             }
+            ++state.invalid_releases;
         }
-        ++state.invalid_releases;
     }
 };
 } // namespace rstd
@@ -124,7 +135,9 @@ struct alignas(256) OwnershipValue {
     OwnershipValue(OwnershipValue&& other) noexcept
         : drops(rstd::exchange(other.drops, nullptr)), value(other.value) {}
     ~OwnershipValue() {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
     }
 };
 
@@ -143,9 +156,11 @@ TEST(AllocationOwnership, BoxCloneMoveAndRawKeepDomain) {
         right = rstd::move(cloned);
         EXPECT_EQ(second.live, usize());
         EXPECT_EQ(right.allocator().state, &first);
-        auto raw      = rstd::move(right).into_raw_with_allocator();
-        auto restored = OwnedBox::from_raw_in(raw.get<0>(), rstd::move(raw.get<1>()));
-        EXPECT_EQ(*restored, 22);
+        auto raw = rstd::move(right).into_raw_with_allocator();
+        [[unsafe]] {
+            auto restored = OwnedBox::from_raw_in(raw.get<0>(), rstd::move(raw.get<1>()));
+            EXPECT_EQ(*restored, 22);
+        }
     }
     EXPECT_EQ(first.live, usize());
     EXPECT_EQ(second.live, usize());
@@ -173,7 +188,7 @@ TEST(AllocationOwnership, BoxDynDowncastAndFailurePreserveOwner) {
         auto concrete = rstd::move(original).downcast<OwnershipValue>().unwrap();
         EXPECT_EQ(concrete->value, 9);
         EXPECT_EQ(concrete.allocator().state, &state);
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(concrete.get()) % 256, 0u);
+        [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(concrete.get()) % 256, 0u); }
     }
     EXPECT_EQ(drops, 1);
     EXPECT_EQ(state.live, usize());
@@ -186,23 +201,29 @@ TEST(AllocationOwnership, DefaultResizeHandlesBothAlignmentDirectionsAndFailure)
     auto           original         = Layout::from_size_align(usize(32), usize(16)).unwrap();
     auto           larger_alignment = Layout::from_size_align(usize(32), usize(256)).unwrap();
     auto           allocation       = rstd::as<Allocator>(owner).allocate(original).unwrap();
-    static_cast<unsigned char*>(allocation.pointer)[0] = 87;
-    state.fail                                         = true;
-    EXPECT_TRUE(
-        rstd::as<Allocator>(owner).shrink(allocation.pointer, original, larger_alignment).is_err());
-    EXPECT_EQ(static_cast<unsigned char*>(allocation.pointer)[0], 87);
+    [[unsafe]] { static_cast<unsigned char*>(allocation.pointer)[0] = 87; }
+    state.fail = true;
+    [[unsafe]] {
+        EXPECT_TRUE(rstd::as<Allocator>(owner)
+                        .shrink(allocation.pointer, original, larger_alignment)
+                        .is_err());
+        EXPECT_EQ(static_cast<unsigned char*>(allocation.pointer)[0], 87);
+    }
     state.fail = false;
-    auto aligned =
-        rstd::as<Allocator>(owner).shrink(allocation.pointer, original, larger_alignment).unwrap();
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(aligned.pointer) % 256, 0u);
-    auto smaller =
-        rstd::as<Allocator>(owner).shrink(aligned.pointer, larger_alignment, original).unwrap();
-    EXPECT_EQ(static_cast<unsigned char*>(smaller.pointer)[0], 87);
-    auto grown =
-        rstd::as<Allocator>(owner).grow(smaller.pointer, original, larger_alignment).unwrap();
-    rstd::as<Allocator>(owner).deallocate(grown.pointer, larger_alignment);
-    EXPECT_EQ(state.live, usize());
-    EXPECT_EQ(state.invalid_releases, 0);
+    [[unsafe]] {
+        auto aligned = rstd::as<Allocator>(owner)
+                           .shrink(allocation.pointer, original, larger_alignment)
+                           .unwrap();
+        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(aligned.pointer) % 256, 0u);
+        auto smaller =
+            rstd::as<Allocator>(owner).shrink(aligned.pointer, larger_alignment, original).unwrap();
+        EXPECT_EQ(static_cast<unsigned char*>(smaller.pointer)[0], 87);
+        auto grown =
+            rstd::as<Allocator>(owner).grow(smaller.pointer, original, larger_alignment).unwrap();
+        rstd::as<Allocator>(owner).deallocate(grown.pointer, larger_alignment);
+        EXPECT_EQ(state.live, usize());
+        EXPECT_EQ(state.invalid_releases, 0);
+    }
 }
 
 TEST(AllocationOwnership, VecBoxTransferRollsBackFailedShrinkAndKeepsAllocator) {
@@ -213,12 +234,12 @@ TEST(AllocationOwnership, VecBoxTransferRollsBackFailedShrinkAndKeepsAllocator) 
             usize(20), OwnershipAllocator(state));
         values.push(3);
         values.push(5);
-        auto pointer = values.data();
-        state.fail   = true;
-        auto failed  = values.try_into_boxed_slice();
+        const auto pointer = allocation_address(values.data());
+        state.fail         = true;
+        auto failed        = values.try_into_boxed_slice();
         ASSERT_TRUE(failed.is_err());
         auto restored = failed.unwrap_err();
-        EXPECT_EQ(restored.data(), pointer);
+        EXPECT_EQ(allocation_address(restored.data()), pointer);
         EXPECT_EQ(restored.len(), usize(2));
         EXPECT_EQ(restored.capacity(), usize(20));
         EXPECT_EQ(restored[usize(1)], 5);
@@ -350,27 +371,29 @@ TEST(AllocationOwnership, ArcRawAndLastWeakReleaseOnAnotherThread) {
     auto           weak     = owner.downgrade();
     auto           before   = root->snapshot();
     auto           raw      = owner.into_raw().into_raw();
-    auto           restored =
-        Arc<OwnershipValue>::from_raw(alloc::sync::ArcRaw<OwnershipValue>::from_raw(raw));
-    EXPECT_EQ(restored->value, 45);
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(restored.as_ptr().as_raw_ptr()) % 256, 0u);
-    auto clone = restored.clone();
-    EXPECT_EQ(root->snapshot().allocations, before.allocations);
-    clone.reset();
-    root = None();
-    restored.reset();
-    EXPECT_EQ(drops, 1);
-    EXPECT_TRUE(weak.expired());
-    EXPECT_FALSE(observer.expired());
-    auto worker = rstd::thread::spawn([weak = rstd::move(weak)]() mutable {
-                      weak.reset();
-                  }).unwrap();
-    EXPECT_TRUE(rstd::move(worker).join().is_ok());
-    EXPECT_TRUE(observer.expired());
-    EXPECT_TRUE(observer.snapshot().is_none());
-    EXPECT_EQ(state.live, usize());
-    EXPECT_EQ(state.handles, 0);
-    EXPECT_EQ(state.invalid_releases, 0);
+    [[unsafe]] {
+        auto restored =
+            Arc<OwnershipValue>::from_raw(alloc::sync::ArcRaw<OwnershipValue>::from_raw(raw));
+        EXPECT_EQ(restored->value, 45);
+        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(restored.as_ptr().as_raw_ptr()) % 256, 0u);
+        auto clone = restored.clone();
+        EXPECT_EQ(root->snapshot().allocations, before.allocations);
+        clone.reset();
+        root = None();
+        restored.reset();
+        EXPECT_EQ(drops, 1);
+        EXPECT_TRUE(weak.expired());
+        EXPECT_FALSE(observer.expired());
+        auto worker = rstd::thread::spawn([weak = rstd::move(weak)]() mutable {
+                          weak.reset();
+                      }).unwrap();
+        EXPECT_TRUE(rstd::move(worker).join().is_ok());
+        EXPECT_TRUE(observer.expired());
+        EXPECT_TRUE(observer.snapshot().is_none());
+        EXPECT_EQ(state.live, usize());
+        EXPECT_EQ(state.handles, 0);
+        EXPECT_EQ(state.invalid_releases, 0);
+    }
 }
 
 TEST(AllocationOwnership, ArcDynFailureUninitAndTryUnwrap) {
@@ -392,11 +415,13 @@ TEST(AllocationOwnership, ArcDynFailureUninitAndTryUnwrap) {
         weak.reset();
         auto uninit = Arc<int>::make_uninit_in(root.clone());
         uninit.get_mut().unwrap()->write(61);
-        auto initialized = uninit.assume_init();
-        auto last        = initialized.downgrade();
-        EXPECT_EQ(initialized.try_unwrap().unwrap(), 61);
-        EXPECT_TRUE(last.expired());
-        last.reset();
+        [[unsafe]] {
+            auto initialized = uninit.assume_init();
+            auto last        = initialized.downgrade();
+            EXPECT_EQ(initialized.try_unwrap().unwrap(), 61);
+            EXPECT_TRUE(last.expired());
+            last.reset();
+        }
     }
     EXPECT_EQ(root.snapshot().live_bytes, u64());
     EXPECT_EQ(state.invalid_releases, 0);
@@ -467,7 +492,9 @@ struct ForwardAllocator {
     ForwardAllocator(const ForwardAllocator&)     = delete;
     ForwardAllocator(ForwardAllocator&&) noexcept = default;
     void called(int index) const {
-        counts->calls[index].fetch_add(usize(1), rstd::sync::atomic::Ordering::Relaxed);
+        [[unsafe]] {
+            counts->calls[index].fetch_add(usize(1), rstd::sync::atomic::Ordering::Relaxed);
+        }
     }
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
         called(0);
@@ -479,22 +506,28 @@ struct ForwardAllocator {
     }
     void deallocate(void* pointer, Layout layout) const noexcept {
         called(2);
-        rstd::as<Allocator>(alloc::GLOBAL).deallocate(pointer, layout);
+        [[unsafe]] { rstd::as<Allocator>(alloc::GLOBAL).deallocate(pointer, layout); }
     }
     auto grow(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
         called(3);
-        return rstd::as<Allocator>(alloc::GLOBAL).grow(pointer, old_layout, new_layout);
+        [[unsafe]] {
+            return rstd::as<Allocator>(alloc::GLOBAL).grow(pointer, old_layout, new_layout);
+        }
     }
     auto grow_zeroed(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
         called(4);
-        return rstd::as<Allocator>(alloc::GLOBAL).grow_zeroed(pointer, old_layout, new_layout);
+        [[unsafe]] {
+            return rstd::as<Allocator>(alloc::GLOBAL).grow_zeroed(pointer, old_layout, new_layout);
+        }
     }
     auto shrink(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
         called(5);
-        return rstd::as<Allocator>(alloc::GLOBAL).shrink(pointer, old_layout, new_layout);
+        [[unsafe]] {
+            return rstd::as<Allocator>(alloc::GLOBAL).shrink(pointer, old_layout, new_layout);
+        }
     }
 };
 
@@ -512,7 +545,7 @@ struct rstd::Impl<Allocator, AlignedAllocator> : rstd::ImplBase<AlignedAllocator
         return this->self().owner.allocate(layout);
     }
     void deallocate(void* pointer, Layout layout) const noexcept {
-        this->self().owner.deallocate(pointer, layout);
+        [[unsafe]] { this->self().owner.deallocate(pointer, layout); }
     }
 };
 
@@ -529,17 +562,21 @@ void check_forwarding(A allocator, ForwardCounts& counts) {
     auto medium = Layout::array<u8>(usize(32)).unwrap();
     auto large  = Layout::array<u8>(usize(64)).unwrap();
     auto raw    = rstd::as<Allocator>(allocator).allocate(small).unwrap();
-    raw         = rstd::as<Allocator>(allocator).grow(raw.pointer, small, medium).unwrap();
-    raw         = rstd::as<Allocator>(allocator).grow_zeroed(raw.pointer, medium, large).unwrap();
-    EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[63], 0);
-    raw = rstd::as<Allocator>(allocator).shrink(raw.pointer, large, small).unwrap();
-    rstd::as<Allocator>(allocator).deallocate(raw.pointer, small);
+    [[unsafe]] {
+        raw = rstd::as<Allocator>(allocator).grow(raw.pointer, small, medium).unwrap();
+        raw = rstd::as<Allocator>(allocator).grow_zeroed(raw.pointer, medium, large).unwrap();
+        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[63], 0);
+        raw = rstd::as<Allocator>(allocator).shrink(raw.pointer, large, small).unwrap();
+        rstd::as<Allocator>(allocator).deallocate(raw.pointer, small);
+    }
     raw = rstd::as<Allocator>(allocator).allocate_zeroed(small).unwrap();
-    EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[0], 0);
-    rstd::as<Allocator>(allocator).deallocate(raw.pointer, small);
-    for (int index = 0; index < 6; ++index)
-        EXPECT_EQ(counts.calls[index].load(rstd::sync::atomic::Ordering::Relaxed),
-                  usize(index == 2 ? 2 : 1));
+    [[unsafe]] {
+        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[0], 0);
+        rstd::as<Allocator>(allocator).deallocate(raw.pointer, small);
+        for (int index = 0; index < 6; ++index)
+            EXPECT_EQ(counts.calls[index].load(rstd::sync::atomic::Ordering::Relaxed),
+                      usize(index == 2 ? 2 : 1));
+    }
 }
 
 TEST(AllocationOwnership, AllocatorHandlesAndTrackingForwardEveryOperation) {
@@ -623,13 +660,15 @@ TEST(AllocationOwnership, BudgetGrowthKeepsOldAndNewOverlapSemantics) {
     auto small   = Layout::array<u8>(usize(40)).unwrap();
     auto large   = Layout::array<u8>(usize(64)).unwrap();
     auto raw     = tracked.allocate(small).unwrap();
-    static_cast<unsigned char*>(raw.pointer)[0] = 99;
-    EXPECT_TRUE(tracked.grow(raw.pointer, small, large).is_err());
-    EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[0], 99);
+    [[unsafe]] {
+        static_cast<unsigned char*>(raw.pointer)[0] = 99;
+        EXPECT_TRUE(tracked.grow(raw.pointer, small, large).is_err());
+        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[0], 99);
+    }
     EXPECT_EQ(budget.statistics().live_bytes, usize(40));
     EXPECT_EQ(tracked.snapshot().failures, u64(1));
     EXPECT_EQ(tracked.snapshot().live_bytes, u64(40));
-    tracked.deallocate(raw.pointer, small);
+    [[unsafe]] { tracked.deallocate(raw.pointer, small); }
     {
         auto box  = Box<int, decltype(budget)>::make_in(budget.clone(), 7);
         auto copy = box.clone();
@@ -703,7 +742,7 @@ TEST(AllocationOwnership, MoveOnlyBoxAndByteArrayCloning) {
     values.push(u8(9));
     auto boxed = values.into_boxed_slice();
     auto clone = boxed.clone();
-    EXPECT_EQ(u8(clone.as_ptr()[usize(1)]), u8(9));
+    [[unsafe]] { EXPECT_EQ(u8(clone.as_ptr()[usize(1)]), u8(9)); }
 }
 
 TEST(AllocationOwnership, PartialOwningIteratorCollectRetainsSharedAllocator) {
@@ -815,19 +854,21 @@ struct rstd::Impl<Allocator, InPlaceAllocator> : rstd::ImplBase<InPlaceAllocator
         return rstd::as<Allocator>(this->self().owner).allocate(layout);
     }
     void deallocate(void* pointer, Layout layout) const noexcept {
-        rstd::as<Allocator>(this->self().owner).deallocate(pointer, layout);
+        [[unsafe]] { rstd::as<Allocator>(this->self().owner).deallocate(pointer, layout); }
     }
     auto shrink(void* pointer, Layout old_layout, Layout new_layout) const
         -> Result<Allocation, AllocError> {
-        auto& state = *this->self().owner.state;
-        for (auto& block : state.blocks) {
-            if (block.pointer == pointer && old_layout.align() == new_layout.align()) {
-                state.live -= old_layout.size() - new_layout.size();
-                block.requested = new_layout;
-                return Ok(Allocation { pointer, block.actual.size() });
+        [[unsafe]] {
+            auto& state = *this->self().owner.state;
+            for (auto& block : state.blocks) {
+                if (block.pointer == pointer && old_layout.align() == new_layout.align()) {
+                    state.live -= old_layout.size() - new_layout.size();
+                    block.requested = new_layout;
+                    return Ok(Allocation { pointer, block.actual.size() });
+                }
             }
+            return Err(AllocError {});
         }
-        return Err(AllocError {});
     }
 };
 
@@ -842,14 +883,16 @@ struct rstd::Impl<Allocator, ZeroStorageAllocator> : rstd::ImplBase<ZeroStorageA
             physical = Layout::from_size_align(usize(1), physical.align()).unwrap();
         auto result = rstd::as<Allocator>(alloc::GLOBAL).allocate(physical);
         if (result.is_err()) return result;
-        ++*this->self().live;
+        [[unsafe]] { ++*this->self().live; }
         return Ok(Allocation { result.unwrap_unchecked().pointer, layout.size() });
     }
     void deallocate(void* pointer, Layout layout) const noexcept {
         if (layout.size() == usize())
             layout = Layout::from_size_align(usize(1), layout.align()).unwrap();
-        --*this->self().live;
-        rstd::as<Allocator>(alloc::GLOBAL).deallocate(pointer, layout);
+        [[unsafe]] {
+            --*this->self().live;
+            rstd::as<Allocator>(alloc::GLOBAL).deallocate(pointer, layout);
+        }
     }
 };
 
@@ -859,9 +902,9 @@ TEST(AllocationOwnership, InPlaceShrinkAndEmptyBoxNeedNoExtraAllocation) {
         auto vector = alloc::vec::Vec<int, InPlaceAllocator>::with_capacity_in(
             usize(16), InPlaceAllocator { OwnershipAllocator(state) });
         vector.push(77);
-        auto pointer = vector.data();
-        auto boxed   = vector.into_boxed_slice();
-        EXPECT_EQ(boxed.get(), pointer);
+        const auto pointer = allocation_address(vector.data());
+        auto       boxed   = vector.into_boxed_slice();
+        EXPECT_EQ(allocation_address(boxed.get()), pointer);
         EXPECT_EQ(state.allocations, 1);
     }
     EXPECT_EQ(state.invalid_releases, 0);
@@ -886,14 +929,18 @@ TEST(AllocationOwnership, DefaultResizeReleasesZeroSizedBackendAllocations) {
     auto small     = Layout::from_size_align(usize(8), usize(8)).unwrap();
     auto raw       = rstd::as<Allocator>(allocator).allocate(zero).unwrap();
     EXPECT_EQ(live, 1);
-    raw = rstd::as<Allocator>(allocator).grow(raw.pointer, zero, small).unwrap();
+    [[unsafe]] { raw = rstd::as<Allocator>(allocator).grow(raw.pointer, zero, small).unwrap(); }
     EXPECT_EQ(live, 1);
-    raw = rstd::as<Allocator>(allocator).shrink(raw.pointer, small, zero).unwrap();
+    [[unsafe]] { raw = rstd::as<Allocator>(allocator).shrink(raw.pointer, small, zero).unwrap(); }
     EXPECT_EQ(live, 1);
-    raw = rstd::as<Allocator>(allocator).grow_zeroed(raw.pointer, zero, small).unwrap();
+    [[unsafe]] {
+        raw = rstd::as<Allocator>(allocator).grow_zeroed(raw.pointer, zero, small).unwrap();
+    }
     EXPECT_EQ(live, 1);
-    EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[7], 0);
-    rstd::as<Allocator>(allocator).deallocate(raw.pointer, small);
+    [[unsafe]] {
+        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[7], 0);
+        rstd::as<Allocator>(allocator).deallocate(raw.pointer, small);
+    }
     EXPECT_EQ(live, 0);
 }
 
@@ -901,14 +948,16 @@ TEST(AllocationOwnership, DynErrorRawRoundtripPreservesFormattingAndAllocator) {
     OwnershipState state;
     using B = Box<rstd::dyn<rstd::error::Error>, OwnershipAllocator>;
     {
-        auto boxed    = B::make_in(OwnershipAllocator(state), rstd::alloc::AllocError {});
-        auto parts    = rstd::move(boxed).into_raw_with_allocator();
-        auto restored = B::from_raw_in(parts.get<0>(), rstd::move(parts.get<1>()));
-        auto text     = rstd::format("{}", restored);
-        using namespace rstd::literals;
-        EXPECT_EQ(text.as_str(), "memory allocation failed"_str);
-        auto concrete = rstd::move(restored).downcast<rstd::alloc::AllocError>().unwrap();
-        EXPECT_EQ(concrete.allocator().state, &state);
+        auto boxed = B::make_in(OwnershipAllocator(state), rstd::alloc::AllocError {});
+        auto parts = rstd::move(boxed).into_raw_with_allocator();
+        [[unsafe]] {
+            auto restored = B::from_raw_in(parts.get<0>(), rstd::move(parts.get<1>()));
+            auto text     = rstd::format("{}", restored);
+            using namespace rstd::literals;
+            EXPECT_EQ(text.as_str(), "memory allocation failed"_str);
+            auto concrete = rstd::move(restored).downcast<rstd::alloc::AllocError>().unwrap();
+            EXPECT_EQ(concrete.allocator().state, &state);
+        }
     }
     EXPECT_EQ(state.live, usize());
     EXPECT_EQ(state.invalid_releases, 0);
@@ -921,14 +970,16 @@ TEST(AllocationOwnership, ZeroedAllocationInitializesReturnedExcessCapacity) {
     auto small     = Layout::array<u8>(usize(8)).unwrap();
     auto large     = Layout::array<u8>(usize(16)).unwrap();
     auto raw       = rstd::as<Allocator>(allocator).allocate_zeroed(small).unwrap();
-    for (rstd::size_t i = 0; i < raw.size.to_primitive(); ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[i], 0);
-    static_cast<unsigned char*>(raw.pointer)[0] = 42;
-    raw = rstd::as<Allocator>(allocator).grow_zeroed(raw.pointer, small, large).unwrap();
-    EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[0], 42);
-    for (rstd::size_t i = small.size().to_primitive(); i < raw.size.to_primitive(); ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[i], 0);
-    rstd::as<Allocator>(allocator).deallocate(raw.pointer, large);
+    [[unsafe]] {
+        for (rstd::size_t i = 0; i < raw.size.to_primitive(); ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[i], 0);
+        static_cast<unsigned char*>(raw.pointer)[0] = 42;
+        raw = rstd::as<Allocator>(allocator).grow_zeroed(raw.pointer, small, large).unwrap();
+        EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[0], 42);
+        for (rstd::size_t i = small.size().to_primitive(); i < raw.size.to_primitive(); ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(raw.pointer)[i], 0);
+        rstd::as<Allocator>(allocator).deallocate(raw.pointer, large);
+    }
     EXPECT_EQ(state.live, usize());
     EXPECT_EQ(state.invalid_releases, 0);
 }
@@ -960,7 +1011,9 @@ struct AllocationDropReader {
     AllocationDropReader(AllocationDropReader&& other) noexcept
         : drops(rstd::exchange(other.drops, nullptr)) {}
     ~AllocationDropReader() {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
     }
 };
 
@@ -976,8 +1029,10 @@ struct Impl<io::Read, AllocationReader> : ImplBase<AllocationReader> {
         if (call == reader.failure_call)
             return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::PermissionDenied }));
         if (reader.invalid_count) {
-            if (! buffer.advance_unchecked(buffer.capacity() + usize(1)))
-                return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::InvalidData }));
+            [[unsafe]] {
+                if (! buffer.advance_unchecked(buffer.capacity() + usize(1)))
+                    return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::InvalidData }));
+            }
         }
         if (reader.check_initialized) {
             auto target = buffer.ensure_init();
@@ -986,10 +1041,14 @@ struct Impl<io::Read, AllocationReader> : ImplBase<AllocationReader> {
         }
         auto count =
             min(min(reader.input.len() - reader.position, buffer.capacity()), reader.limit);
-        buffer.append(slice<u8>::from_raw_parts(
-            reader.input.as_raw_ptr() + reader.position.to_primitive(), count));
+        [[unsafe]] {
+            buffer.append(slice<u8>::from_raw_parts(
+                reader.input.as_raw_ptr() + reader.position.to_primitive(), count));
+        }
         reader.position += count;
-        if (reader.fail_after_read) reader.fail_after_read->fail = true;
+        [[unsafe]] {
+            if (reader.fail_after_read) reader.fail_after_read->fail = true;
+        }
         return Ok(empty {});
     }
 };
@@ -1004,7 +1063,9 @@ struct Impl<io::Write, AllocationWriter> : ImplBase<AllocationWriter> {
                 return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::PermissionDenied }));
         }
         auto count = min(input.len(), usize(2));
-        writer.output.extend_from_slice(slice<u8>::from_raw_parts(input.as_raw_ptr(), count));
+        [[unsafe]] {
+            writer.output.extend_from_slice(slice<u8>::from_raw_parts(input.as_raw_ptr(), count));
+        }
         return Ok(count);
     }
     auto flush() -> io::Result<empty> { return Ok(empty {}); }
@@ -1038,8 +1099,11 @@ TEST(IoAllocation, CursorWriteFailurePreservesContentAndPosition) {
         rstd::as<rstd::io::Seek>(cursor).seek(rstd::io::SeekFrom::from_start(u64())).unwrap();
         EXPECT_EQ(rstd::as<rstd::io::BufRead>(cursor).fill_buf().unwrap().len(), usize(101));
         rstd::byte out[3] {};
-        rstd::io::read_exact(cursor, rstd::mut_ref<u8[]>::from_raw_parts(out, usize(3))).unwrap();
-        EXPECT_EQ(rstd::slice<u8>::from_raw_parts(out, usize(3)), "abc"_bytes);
+        [[unsafe]] {
+            rstd::io::read_exact(cursor, rstd::mut_ref<u8[]>::from_raw_parts(out, usize(3)))
+                .unwrap();
+            EXPECT_EQ(rstd::slice<u8>::from_raw_parts(out, usize(3)), "abc"_bytes);
+        }
         cursor.set_position(u64::MAX);
         EXPECT_TRUE(rstd::as<rstd::io::Write>(cursor).write("z"_bytes).is_err());
         EXPECT_EQ(cursor.position(), u64::MAX);
@@ -1140,18 +1204,21 @@ TEST(IoAllocation, BufferedReaderAndDynHandleRetainAllocators) {
                                 Cursor("abcdef"_bytes), OwnershipAllocator(buffer_state), usize(4))
                                 .unwrap();
         rstd::byte value[1] {};
-        auto       target = rstd::mut_ref<u8[]>::from_raw_parts(value, usize(1));
-        rstd::io::read_exact(reader, target).unwrap();
-        EXPECT_EQ(value[0], rstd::byte('a'));
-        EXPECT_EQ(
-            rstd::as<rstd::io::Seek>(reader).seek(rstd::io::SeekFrom::from_current(i64())).unwrap(),
-            u64(1));
-        auto handle = rstd::io::BasicReadSeekHandle<OwnershipAllocator>::make_in(
-            OwnershipAllocator(handle_state), rstd::move(reader));
-        EXPECT_EQ(handle->read(target).unwrap(), usize(1));
-        EXPECT_EQ(value[0], rstd::byte('b'));
-        EXPECT_TRUE(buffer_state.live > usize());
-        EXPECT_TRUE(handle_state.live > usize());
+        [[unsafe]] {
+            auto target = rstd::mut_ref<u8[]>::from_raw_parts(value, usize(1));
+            rstd::io::read_exact(reader, target).unwrap();
+            EXPECT_EQ(value[0], rstd::byte('a'));
+            EXPECT_EQ(rstd::as<rstd::io::Seek>(reader)
+                          .seek(rstd::io::SeekFrom::from_current(i64()))
+                          .unwrap(),
+                      u64(1));
+            auto handle = rstd::io::BasicReadSeekHandle<OwnershipAllocator>::make_in(
+                OwnershipAllocator(handle_state), rstd::move(reader));
+            EXPECT_EQ(handle->read(target).unwrap(), usize(1));
+            EXPECT_EQ(value[0], rstd::byte('b'));
+            EXPECT_TRUE(buffer_state.live > usize());
+            EXPECT_TRUE(handle_state.live > usize());
+        }
     }
     EXPECT_EQ(buffer_state.live + handle_state.live, usize());
     EXPECT_EQ(buffer_state.invalid_releases + handle_state.invalid_releases, 0);
@@ -1390,7 +1457,10 @@ TEST(IoAllocation, ZeroCapacityBuffersAndSeekableHandlesKeepOwnership) {
         auto reader  = rstd::io::BufReader<Cursor, OwnershipAllocator>::make_in(
             Cursor("abc"_bytes), OwnershipAllocator(state), usize());
         rstd::byte bytes[3] {};
-        rstd::io::read_exact(reader, rstd::mut_ref<u8[]>::from_raw_parts(bytes, usize(3))).unwrap();
+        [[unsafe]] {
+            rstd::io::read_exact(reader, rstd::mut_ref<u8[]>::from_raw_parts(bytes, usize(3)))
+                .unwrap();
+        }
         EXPECT_EQ(bytes[2], rstd::byte('c'));
         EXPECT_EQ(
             rstd::as<rstd::io::Seek>(reader).seek(rstd::io::SeekFrom::from_start(u64())).unwrap(),
@@ -1416,7 +1486,7 @@ TEST(IoAllocation, ZeroCapacityBuffersAndSeekableHandlesKeepOwnership) {
             Owned(Vec<u8, OwnershipAllocator>::make_in(OwnershipAllocator(state))));
         both->write("xyz"_bytes).unwrap();
         both->seek(rstd::io::SeekFrom::from_start(u64())).unwrap();
-        both->read(rstd::mut_ref<u8[]>::from_raw_parts(bytes, usize(3))).unwrap();
+        [[unsafe]] { both->read(rstd::mut_ref<u8[]>::from_raw_parts(bytes, usize(3))).unwrap(); }
         EXPECT_EQ(bytes[2], rstd::byte('z'));
     }
     EXPECT_EQ(state.live, usize());
@@ -1434,8 +1504,10 @@ struct rstd::Impl<rstd::io::ReadAt, AllocationReadAt> : rstd::ImplBase<Allocatio
         if (offset >= u64(bytes.len().to_primitive())) return Ok(empty {});
         auto start = usize(offset.to_primitive());
         auto count = rstd::min(target.capacity(), bytes.len() - start);
-        target.append(
-            rstd::slice<u8>::from_raw_parts(bytes.as_raw_ptr() + start.to_primitive(), count));
+        [[unsafe]] {
+            target.append(
+                rstd::slice<u8>::from_raw_parts(bytes.as_raw_ptr() + start.to_primitive(), count));
+        }
         return Ok(empty {});
     }
 };
@@ -1452,8 +1524,10 @@ TEST(IoAllocation, RangeBufferAndDynHandleOwnIndependentAllocationDomains) {
         auto handle = rstd::io::BasicReadSeekHandle<OwnershipAllocator>::make_in(
             OwnershipAllocator(state), rstd::move(reader));
         rstd::byte bytes[4] {};
-        EXPECT_EQ(handle->read(rstd::mut_ref<u8[]>::from_raw_parts(bytes, usize(4))).unwrap(),
-                  usize(4));
+        [[unsafe]] {
+            EXPECT_EQ(handle->read(rstd::mut_ref<u8[]>::from_raw_parts(bytes, usize(4))).unwrap(),
+                      usize(4));
+        }
         EXPECT_EQ(bytes[0], rstd::byte('b'));
         EXPECT_EQ(bytes[3], rstd::byte('e'));
     }
@@ -1532,18 +1606,20 @@ TEST(AllocationOwnership, UninitBoxPreservesBytesLayoutAndAllocator) {
                        usize(3), OwnershipAllocator(state))
                        .unwrap();
         EXPECT_EQ(box.as_ptr().len(), usize(3));
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(box.as_ptr().as_raw_ptr()) % 256, 0u);
-        auto representation = reinterpret_cast<const rstd::byte*>(box.as_ptr().as_raw_ptr());
-        EXPECT_EQ(representation[0], rstd::byte(0xcd));
-        EXPECT_EQ(representation[sizeof(OwnershipValue) * 3 - 1], rstd::byte(0xcd));
-        auto moved = rstd::move(box);
-        EXPECT_EQ(moved.allocator().state, &state);
-        int  drops = 0;
-        auto slots = moved.as_mut_ptr().as_raw_ptr();
-        slots[0].write(OwnershipValue(drops, 7));
-        EXPECT_EQ(slots[0].assume_init_ref().value, 7);
-        slots[0].assume_init_drop();
-        EXPECT_EQ(drops, 1);
+        [[unsafe]] {
+            EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(box.as_ptr().as_raw_ptr()) % 256, 0u);
+            auto representation = reinterpret_cast<const rstd::byte*>(box.as_ptr().as_raw_ptr());
+            EXPECT_EQ(representation[0], rstd::byte(0xcd));
+            EXPECT_EQ(representation[sizeof(OwnershipValue) * 3 - 1], rstd::byte(0xcd));
+            auto moved = rstd::move(box);
+            EXPECT_EQ(moved.allocator().state, &state);
+            int  drops = 0;
+            auto slots = moved.as_mut_ptr().as_raw_ptr();
+            slots[0].write(OwnershipValue(drops, 7));
+            EXPECT_EQ(slots[0].assume_init_ref().value, 7);
+            slots[0].assume_init_drop();
+            EXPECT_EQ(drops, 1);
+        }
     }
     EXPECT_EQ(state.allocations, 1);
     EXPECT_EQ(state.live, usize());
@@ -1625,14 +1701,16 @@ TEST(IoAllocation, BufReaderStorageStartsUninitializedAndNeverGrows) {
         auto reader  = Reader::make_in(
             rstd::io::Cursor("abcdefgh"_bytes), OwnershipAllocator(state), usize(4));
         EXPECT_EQ(state.allocations, 1);
-        auto pointer = static_cast<const rstd::byte*>(state.blocks[0].pointer);
-        EXPECT_EQ(pointer[0], rstd::byte(0xcd));
-        EXPECT_EQ(pointer[3], rstd::byte(0xcd));
-        state.fail = true;
-        EXPECT_EQ(rstd::as<rstd::io::BufRead>(reader).fill_buf().unwrap(), "abcd"_bytes);
-        rstd::as<rstd::io::BufRead>(reader).consume(usize(4));
-        EXPECT_EQ(rstd::as<rstd::io::BufRead>(reader).fill_buf().unwrap(), "efgh"_bytes);
-        EXPECT_EQ(state.allocation_attempts, 1);
+        [[unsafe]] {
+            auto pointer = static_cast<const rstd::byte*>(state.blocks[0].pointer);
+            EXPECT_EQ(pointer[0], rstd::byte(0xcd));
+            EXPECT_EQ(pointer[3], rstd::byte(0xcd));
+            state.fail = true;
+            EXPECT_EQ(rstd::as<rstd::io::BufRead>(reader).fill_buf().unwrap(), "abcd"_bytes);
+            rstd::as<rstd::io::BufRead>(reader).consume(usize(4));
+            EXPECT_EQ(rstd::as<rstd::io::BufRead>(reader).fill_buf().unwrap(), "efgh"_bytes);
+            EXPECT_EQ(state.allocation_attempts, 1);
+        }
     }
     EXPECT_EQ(state.live, usize());
     EXPECT_EQ(state.invalid_releases, 0);
@@ -1646,9 +1724,9 @@ TEST(AllocationOwnership, BytesRetainSharedAllocatorAndOriginalLayout) {
         auto vec       = Vec<u8, SharedOwner>::with_capacity_in(usize(8), allocator.clone());
         vec.push(u8(1));
         vec.push(u8(2));
-        auto* storage = vec.data();
-        auto  bytes   = rstd::bytes::Bytes::from_vec(rstd::move(vec));
-        EXPECT_EQ(bytes.data(), storage);
+        const auto storage = allocation_address(vec.data());
+        auto       bytes   = rstd::bytes::Bytes::from_vec(rstd::move(vec));
+        EXPECT_EQ(allocation_address(bytes.data()), storage);
         EXPECT_EQ(bytes.capacity(), usize(8));
         auto buffer = rstd::bytes::BytesMut::with_capacity_in(usize(8), bytes.allocator());
         buffer.put_slice(bytes.as_slice());
@@ -1732,20 +1810,22 @@ TEST(AllocationOwnership, BytesTypedConversionPreservesOriginalLayoutAndRelease)
         auto allocator = SharedOwner::make(OwnershipAllocator(state));
         auto values    = Vec<u32, SharedOwner>::with_capacity_in(usize(8), allocator.clone());
         values.push(u32(0x12345678));
-        auto* pointer = reinterpret_cast<const byte*>(values.data());
-        auto  before  = state.allocations;
-        auto  raw     = rstd::move(values).into_bytes();
-        EXPECT_EQ(state.allocations, before);
-        EXPECT_EQ(raw.capacity(), usize(8 * sizeof(u32)));
-        auto bytes = rstd::bytes::Bytes::from_buffer(rstd::move(raw));
-        EXPECT_EQ(bytes.data(), pointer);
-        EXPECT_EQ(state.allocations, before + 1);
-        auto snapshot = bytes.clone();
-        auto writable = rstd::move(bytes).into_mut();
-        EXPECT_EQ(writable.alignment(), usize(alignof(u32)));
-        writable.reserve(usize(128));
-        EXPECT_EQ(writable.alignment(), usize(alignof(u32)));
-        EXPECT_EQ(state.invalid_releases, 0);
+        [[unsafe]] {
+            auto* pointer = reinterpret_cast<const byte*>(values.data());
+            auto  before  = state.allocations;
+            auto  raw     = rstd::move(values).into_bytes();
+            EXPECT_EQ(state.allocations, before);
+            EXPECT_EQ(raw.capacity(), usize(8 * sizeof(u32)));
+            auto bytes = rstd::bytes::Bytes::from_buffer(rstd::move(raw));
+            EXPECT_EQ(bytes.data(), pointer);
+            EXPECT_EQ(state.allocations, before + 1);
+            auto snapshot = bytes.clone();
+            auto writable = rstd::move(bytes).into_mut();
+            EXPECT_EQ(writable.alignment(), usize(alignof(u32)));
+            writable.reserve(usize(128));
+            EXPECT_EQ(writable.alignment(), usize(alignof(u32)));
+            EXPECT_EQ(state.invalid_releases, 0);
+        }
     }
     EXPECT_EQ(state.allocations, state.deallocations);
     EXPECT_EQ(state.invalid_releases, 0);

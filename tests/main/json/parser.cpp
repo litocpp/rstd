@@ -261,14 +261,16 @@ TEST(JsonParser, SliceAndFromStrTraitReuseParser) {
     EXPECT_EQ(*from_slice, *from_trait);
 
     rstd::byte invalid[] = { rstd::byte { 0xff } };
-    auto       invalid_result =
-        rstd::json::from_slice(rstd::slice<rstd::u8>::from_raw_parts(invalid, usize(1)));
-    EXPECT_TRUE(invalid_result.is_err());
-    EXPECT_TRUE(invalid_result.unwrap_err().is_syntax());
+    [[unsafe]] {
+        auto invalid_result =
+            rstd::json::from_slice(rstd::slice<rstd::u8>::from_raw_parts(invalid, usize(1)));
+        EXPECT_TRUE(invalid_result.is_err());
+        EXPECT_TRUE(invalid_result.unwrap_err().is_syntax());
 
-    auto empty = rstd::json::from_slice(rstd::slice<rstd::u8>());
-    ASSERT_TRUE(empty.is_err());
-    EXPECT_TRUE(empty.unwrap_err().is_eof());
+        auto empty = rstd::json::from_slice(rstd::slice<rstd::u8>());
+        ASSERT_TRUE(empty.is_err());
+        EXPECT_TRUE(empty.unwrap_err().is_eof());
+    }
 }
 
 TEST(JsonParser, TracksOneBasedLineAndColumn) {

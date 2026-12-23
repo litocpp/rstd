@@ -18,12 +18,14 @@ namespace rstd
 template<>
 struct Impl<alloc::Allocator, ::RangeMetadata> : ImplBase<::RangeMetadata> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
-        ++this->self().state->calls;
-        if (this->self().state->fail) return Err(alloc::AllocError {});
+        [[unsafe]] {
+            ++this->self().state->calls;
+            if (this->self().state->fail) return Err(alloc::AllocError {});
+        }
         return as<alloc::Allocator>(::alloc::GLOBAL).allocate(layout);
     }
     void deallocate(void* p, alloc::Layout l) const noexcept {
-        as<alloc::Allocator>(::alloc::GLOBAL).deallocate(p, l);
+        [[unsafe]] { as<alloc::Allocator>(::alloc::GLOBAL).deallocate(p, l); }
     }
 };
 } // namespace rstd
@@ -38,8 +40,10 @@ TEST(Range, ModelAndCoalescing) {
             auto index = usize(random % live.len().to_primitive());
             auto value = live.remove(index);
             for (auto i = value.offset; i < value.offset + value.size; ++i) {
-                EXPECT_TRUE(occupied[i]);
-                occupied[i] = false;
+                [[unsafe]] {
+                    EXPECT_TRUE(occupied[i]);
+                    occupied[i] = false;
+                }
             }
             EXPECT_TRUE(ranges.deallocate(value.id).is_ok());
             EXPECT_TRUE(ranges.deallocate(value.id).is_err());
@@ -49,7 +53,9 @@ TEST(Range, ModelAndCoalescing) {
             bool possible  = false;
             for (unsigned offset = 0; offset + size <= 4096; offset += alignment) {
                 bool free = true;
-                for (unsigned i = offset; i < offset + size; ++i) free &= ! occupied[i];
+                [[unsafe]] {
+                    for (unsigned i = offset; i < offset + size; ++i) free &= ! occupied[i];
+                }
                 possible |= free;
             }
             auto result = ranges.allocate(size, alignment);
@@ -58,8 +64,10 @@ TEST(Range, ModelAndCoalescing) {
                 auto value = result.unwrap_unchecked();
                 EXPECT_EQ(value.offset % alignment, 0u);
                 for (auto i = value.offset; i < value.offset + value.size; ++i) {
-                    EXPECT_FALSE(occupied[i]);
-                    occupied[i] = true;
+                    [[unsafe]] {
+                        EXPECT_FALSE(occupied[i]);
+                        occupied[i] = true;
+                    }
                 }
                 live.push(rstd::move(value));
             }
@@ -167,8 +175,10 @@ TEST(Range, CpuArenaAndContainers) {
         for (int i = 0; i < 1000; ++i) EXPECT_EQ(vec[usize(i)], i);
         auto layout = rstd::alloc::Layout::from_size_align(usize(64), usize(256)).unwrap();
         auto mem    = rstd::as<rstd::alloc::Allocator>(allocator).allocate(layout).unwrap();
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(mem.pointer) % 256, 0u);
-        arena.deallocate(mem.pointer, layout);
+        [[unsafe]] {
+            EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(mem.pointer) % 256, 0u);
+            arena.deallocate(mem.pointer, layout);
+        }
     }
     EXPECT_EQ(arena.statistics().allocation_count, 0u);
     EXPECT_EQ(arena.statistics().largest_free_range, 65536u);
@@ -178,17 +188,19 @@ TEST(Range, GrowZeroedPreservesDataAndReleasesOldRange) {
     auto              allocator = arena.allocator();
     auto              small = rstd::alloc::Layout::from_size_align(usize(16), usize(8)).unwrap();
     auto              large = rstd::alloc::Layout::from_size_align(usize(64), usize(8)).unwrap();
-    auto  allocation        = rstd::as<rstd::alloc::Allocator>(allocator).allocate(small).unwrap();
-    auto* bytes             = static_cast<rstd::uint8_t*>(allocation.pointer);
-    for (unsigned i = 0; i < 16; ++i) bytes[i] = rstd::uint8_t(i + 1);
-    auto grown = rstd::as<rstd::alloc::Allocator>(allocator)
-                     .grow_zeroed(allocation.pointer, small, large)
-                     .unwrap();
-    bytes      = static_cast<rstd::uint8_t*>(grown.pointer);
-    for (unsigned i = 0; i < 64; ++i) EXPECT_EQ(bytes[i], i < 16 ? i + 1 : 0);
-    EXPECT_EQ(arena.statistics().allocation_count, 1u);
-    arena.deallocate(grown.pointer, large);
-    EXPECT_EQ(arena.statistics().allocation_count, 0u);
+    auto allocation         = rstd::as<rstd::alloc::Allocator>(allocator).allocate(small).unwrap();
+    [[unsafe]] {
+        auto* bytes = static_cast<rstd::uint8_t*>(allocation.pointer);
+        for (unsigned i = 0; i < 16; ++i) bytes[i] = rstd::uint8_t(i + 1);
+        auto grown = rstd::as<rstd::alloc::Allocator>(allocator)
+                         .grow_zeroed(allocation.pointer, small, large)
+                         .unwrap();
+        bytes      = static_cast<rstd::uint8_t*>(grown.pointer);
+        for (unsigned i = 0; i < 64; ++i) EXPECT_EQ(bytes[i], i < 16 ? i + 1 : 0);
+        EXPECT_EQ(arena.statistics().allocation_count, 1u);
+        arena.deallocate(grown.pointer, large);
+        EXPECT_EQ(arena.statistics().allocation_count, 0u);
+    }
 }
 TEST(Range, CpuMetadataFailureAndFailedGrowth) {
     RangeFailState    state;
@@ -200,17 +212,19 @@ TEST(Range, CpuMetadataFailureAndFailedGrowth) {
     auto              large = rstd::alloc::Layout::from_size_align(usize(1024), usize(8)).unwrap();
     state.fail              = true;
     EXPECT_TRUE(arena.allocate(small).is_err());
-    state.fail                                       = false;
-    auto allocation                                  = arena.allocate(small).unwrap();
-    *static_cast<unsigned char*>(allocation.pointer) = 42;
-    EXPECT_TRUE(rstd::as<rstd::alloc::Allocator>(allocator)
-                    .grow_zeroed(allocation.pointer, small, large)
-                    .is_err());
-    EXPECT_EQ(*static_cast<unsigned char*>(allocation.pointer), 42u);
+    state.fail      = false;
+    auto allocation = arena.allocate(small).unwrap();
+    [[unsafe]] {
+        *static_cast<unsigned char*>(allocation.pointer) = 42;
+        EXPECT_TRUE(rstd::as<rstd::alloc::Allocator>(allocator)
+                        .grow_zeroed(allocation.pointer, small, large)
+                        .is_err());
+        EXPECT_EQ(*static_cast<unsigned char*>(allocation.pointer), 42u);
+    }
     EXPECT_EQ(arena.statistics().allocation_count, 1u);
     auto calls = state.calls;
     state.fail = true;
-    arena.deallocate(allocation.pointer, small);
+    [[unsafe]] { arena.deallocate(allocation.pointer, small); }
     EXPECT_EQ(calls, state.calls);
     EXPECT_EQ(arena.statistics().allocation_count, 0u);
 }

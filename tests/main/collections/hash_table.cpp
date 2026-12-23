@@ -173,11 +173,14 @@ TEST(HashTable, MoveOnlyAlignedElementsAndPartialOwningIterationReleaseExactlyOn
                 },
                 hash);
             auto stored = rstd::move(entry.as_Vacant().value).insert(TableValue(u32(i)));
-            EXPECT_EQ(reinterpret_cast<rstd::size_t>(&stored.get()) % alignof(TableValue),
-                      rstd::size_t(0));
+            [[unsafe]] {
+                EXPECT_EQ(reinterpret_cast<rstd::size_t>(&stored.get()) % alignof(TableValue),
+                          rstd::size_t(0));
+            }
         }
-        auto moved = rstd::move(table);
-        EXPECT_TRUE(table.is_empty());
+        auto* original_table = &table;
+        auto  moved          = rstd::move(table);
+        [[unsafe]] { EXPECT_TRUE(original_table->is_empty()); }
         auto iter = rstd::move(moved).into_iter();
         {
             auto first = iter.next();

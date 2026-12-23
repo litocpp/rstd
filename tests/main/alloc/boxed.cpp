@@ -49,7 +49,9 @@ struct CallbackDropProbe {
     }
 
     ~CallbackDropProbe() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 
     void operator()() {}
@@ -59,7 +61,7 @@ TEST(BoxTest, MakeAndAccess) {
     {
         auto b = Box<int>::make(42);
         ASSERT_NE(b.get(), nullptr);
-        EXPECT_EQ(*b.get(), 42);
+        [[unsafe]] { EXPECT_EQ(*b.get(), 42); }
     }
 
     // Counter 版本：确保构造/析构生命周期正确
@@ -115,7 +117,9 @@ TEST(BoxTest, DynFnMutWithByteSliceDestructs) {
                 seen = bytes.len();
             });
         auto value = rstd::byte {};
-        callback->operator()(rstd::slice<rstd::byte>::from_raw_parts(&value, rstd::usize(1)));
+        [[unsafe]] {
+            callback->operator()(rstd::slice<rstd::byte>::from_raw_parts(&value, rstd::usize(1)));
+        }
     }
     EXPECT_EQ(seen, rstd::usize(1));
 }
@@ -127,16 +131,20 @@ TEST(BoxTest, U8SliceUsesByteStorageAndLogicalElementAccess) {
     values.push(rstd::u8(5));
 
     auto boxed = values.into_boxed_slice();
-    EXPECT_EQ(boxed.get()[1], rstd::byte { 3 });
-    EXPECT_EQ(boxed.as_ptr()[rstd::usize(2)], rstd::u8(5));
+    [[unsafe]] {
+        EXPECT_EQ(boxed.get()[1], rstd::byte { 3 });
+        EXPECT_EQ(boxed.as_ptr()[rstd::usize(2)], rstd::u8(5));
 
-    boxed.as_mut_ptr()[rstd::usize()] = rstd::u8(7);
-    EXPECT_EQ(boxed.get()[0], rstd::byte { 7 });
+        boxed.as_mut_ptr()[rstd::usize()] = rstd::u8(7);
+        EXPECT_EQ(boxed.get()[0], rstd::byte { 7 });
+    }
     EXPECT_EQ(boxed.as_ref()[rstd::usize()], rstd::u8(7));
 
-    for (auto value : boxed) value = rstd::u8(value.get().to_primitive() + 1);
-    EXPECT_EQ(boxed.get()[0], rstd::byte { 8 });
-    EXPECT_EQ(boxed.get()[2], rstd::byte { 6 });
+    [[unsafe]] {
+        for (auto value : boxed) value = rstd::u8(value.get().to_primitive() + 1);
+        EXPECT_EQ(boxed.get()[0], rstd::byte { 8 });
+        EXPECT_EQ(boxed.get()[2], rstd::byte { 6 });
+    }
 }
 
 TEST(BoxTest, SliceIntoIteratorPreservesOwnedAndBorrowedItems) {
@@ -146,21 +154,23 @@ TEST(BoxTest, SliceIntoIteratorPreservesOwnedAndBorrowedItems) {
     values.push(rstd::u8(5));
     auto boxed = values.into_boxed_slice();
 
-    auto borrowed =
-        rstd::iter::into_iter(rstd::ref<Box<rstd::u8[]>>::from_raw_parts(rstd::addressof(boxed)));
-    static_assert(rstd::mtp::same_as<typename decltype(borrowed)::Item, rstd::ref<rstd::u8>>);
-    EXPECT_EQ(**borrowed.next(), rstd::u8(2));
+    [[unsafe]] {
+        auto borrowed = rstd::iter::into_iter(
+            rstd::ref<Box<rstd::u8[]>>::from_raw_parts(rstd::addressof(boxed)));
+        static_assert(rstd::mtp::same_as<typename decltype(borrowed)::Item, rstd::ref<rstd::u8>>);
+        EXPECT_EQ(**borrowed.next(), rstd::u8(2));
 
-    auto mutable_borrow = rstd::iter::into_iter(
-        rstd::mut_ref<Box<rstd::u8[]>>::from_raw_parts(rstd::addressof(boxed)));
-    **mutable_borrow.next() = rstd::u8(7);
+        auto mutable_borrow = rstd::iter::into_iter(
+            rstd::mut_ref<Box<rstd::u8[]>>::from_raw_parts(rstd::addressof(boxed)));
+        **mutable_borrow.next() = rstd::u8(7);
 
-    auto owned = rstd::iter::into_iter(rstd::move(boxed));
-    static_assert(rstd::mtp::same_as<typename decltype(owned)::Item, rstd::u8>);
-    EXPECT_EQ(owned.next(), rstd::Some(rstd::u8(7)));
-    EXPECT_EQ(owned.next_back(), rstd::Some(rstd::u8(5)));
-    EXPECT_EQ(owned.next(), rstd::Some(rstd::u8(3)));
-    EXPECT_TRUE(owned.next().is_none());
+        auto owned = rstd::iter::into_iter(rstd::move(boxed));
+        static_assert(rstd::mtp::same_as<typename decltype(owned)::Item, rstd::u8>);
+        EXPECT_EQ(owned.next(), rstd::Some(rstd::u8(7)));
+        EXPECT_EQ(owned.next_back(), rstd::Some(rstd::u8(5)));
+        EXPECT_EQ(owned.next(), rstd::Some(rstd::u8(3)));
+        EXPECT_TRUE(owned.next().is_none());
+    }
 }
 
 TEST(BoxTest, DynDropUsesConcreteDropAndLayout) {
@@ -228,72 +238,88 @@ TEST(BoxTest, MoveAssignRestoresMovedFromBox) {
 
 TEST(BoxDeathTest, UseAfterMovePanics) {
     auto b = Box<Counter>::make(Counter { 5 });
-    auto c = rstd::move(b);
+    // These death tests deliberately inspect the C++ object after ownership transfer.
+    auto* original_b = &b;
+    auto  c          = rstd::move(b);
 
-    EXPECT_DEATH(static_cast<void>(b.get()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(b.as_ptr()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(b.as_mut_ptr()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(b.as_ref()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(b.deref_mut()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(*b), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(b.operator->()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(b.clone()), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(Box<Counter>(rstd::move(b))), "Box used after move");
-    EXPECT_DEATH(static_cast<void>(rstd::move(b).into_raw()), "Box used after move");
+    [[unsafe]] {
+        EXPECT_DEATH(static_cast<void>(original_b->get()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(original_b->as_ptr()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(original_b->as_mut_ptr()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(original_b->as_ref()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(original_b->deref_mut()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(**original_b), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(original_b->operator->()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(original_b->clone()), "Box used after move");
+        EXPECT_DEATH(static_cast<void>(Box<Counter>(rstd::move(*original_b))),
+                     "Box used after move");
+        EXPECT_DEATH(static_cast<void>(rstd::move(*original_b).into_raw()), "Box used after move");
+    }
 
-    const auto& const_b = b;
-    EXPECT_DEATH(static_cast<void>(const_b.as_ref()), "Box used after move");
+    [[unsafe]] {
+        const auto& const_b = *original_b;
+        EXPECT_DEATH(static_cast<void>(const_b.as_ref()), "Box used after move");
+    }
     EXPECT_EQ(c->v, 5);
 }
 
 TEST(BoxDeathTest, CloneFromMovedBoxPanics) {
-    auto source       = Box<int>::make(1);
-    auto moved_source = rstd::move(source);
-    auto target       = Box<int>::make(2);
+    auto  source          = Box<int>::make(1);
+    auto* original_source = &source;
+    auto  moved_source    = rstd::move(source);
+    auto  target          = Box<int>::make(2);
 
-    EXPECT_DEATH(target.clone_from(source), "Box used after move");
+    [[unsafe]] { EXPECT_DEATH(target.clone_from(*original_source), "Box used after move"); }
 
-    auto moved_target = rstd::move(target);
-    EXPECT_DEATH(target.clone_from(moved_source), "Box used after move");
+    auto* original_target = &target;
+    auto  moved_target    = rstd::move(target);
+    [[unsafe]] { EXPECT_DEATH(original_target->clone_from(moved_source), "Box used after move"); }
     EXPECT_EQ(*moved_source, 1);
     EXPECT_EQ(*moved_target, 2);
 }
 
 TEST(BoxDeathTest, DynAndArrayUseAfterMovePanics) {
-    using Callback      = rstd::dyn<rstd::FnMut<void()>>;
-    auto callback       = Box<Callback>::make([] {
+    using Callback          = rstd::dyn<rstd::FnMut<void()>>;
+    auto  callback          = Box<Callback>::make([] {
     });
-    auto moved_callback = rstd::move(callback);
-    EXPECT_DEATH(callback->operator()(), "Box used after move");
+    auto* original_callback = &callback;
+    auto  moved_callback    = rstd::move(callback);
+    [[unsafe]] { EXPECT_DEATH((*original_callback)->operator()(), "Box used after move"); }
 
     auto values = rstd::vec::Vec<int>::make();
     values.push(1);
     values.push(2);
-    auto array       = values.into_boxed_slice();
-    auto moved_array = rstd::move(array);
-    EXPECT_DEATH(static_cast<void>(array.clone()), "Box used after move");
+    auto  array          = values.into_boxed_slice();
+    auto* original_array = &array;
+    auto  moved_array    = rstd::move(array);
+    [[unsafe]] { EXPECT_DEATH(static_cast<void>(original_array->clone()), "Box used after move"); }
 
     moved_callback->operator()();
     EXPECT_EQ(moved_array.as_ref().len(), rstd::usize(2));
 }
 
 TEST(BoxDeathTest, FromNullPanics) {
-    EXPECT_DEATH(static_cast<void>(Box<int>::from_raw(rstd::mut_ptr<int>::from_raw_parts(nullptr))),
-                 "Box cannot be constructed from null");
+    [[unsafe]] {
+        EXPECT_DEATH(
+            static_cast<void>(Box<int>::from_raw(rstd::mut_ptr<int>::from_raw_parts(nullptr))),
+            "Box cannot be constructed from null");
+    }
 }
 
 TEST(BoxTest, FromRawTakesOwnership) {
     EXPECT_EQ(Counter::alive, 0);
     {
-        auto* raw = new Counter(99);
-        EXPECT_EQ(Counter::alive, 1);
+        [[unsafe]] {
+            auto* raw = new Counter(99);
+            EXPECT_EQ(Counter::alive, 1);
 
-        {
-            auto b = Box<Counter>::from_raw(rstd::mut_ptr<Counter>::from_raw_parts(raw));
-            EXPECT_EQ(b->v, 99);
-        } // should delete raw here
+            {
+                auto b = Box<Counter>::from_raw(rstd::mut_ptr<Counter>::from_raw_parts(raw));
+                EXPECT_EQ(b->v, 99);
+            } // should delete raw here
 
-        EXPECT_EQ(Counter::alive, 0);
+            EXPECT_EQ(Counter::alive, 0);
+        }
     }
 }
 
@@ -307,12 +333,12 @@ TEST(BoxTest, IntoRawReleasesOwnership) {
 
         raw = rstd::move(b).into_raw(); // ownership released to caller
         ASSERT_NE(raw, nullptr);
-        EXPECT_EQ(raw->v, 123);
+        [[unsafe]] { EXPECT_EQ(raw->v, 123); }
         // b is moved-from; its destructor should NOT delete raw
     }
 
     EXPECT_EQ(Counter::alive, 1);
-    delete raw; // caller responsibility after into_raw
+    [[unsafe]] { delete raw; } // caller responsibility after into_raw
     EXPECT_EQ(Counter::alive, 0);
 }
 

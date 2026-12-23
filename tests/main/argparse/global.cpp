@@ -80,7 +80,7 @@ TEST(ArgparseGlobal, ParsesAtEveryCommandDepthWithTypedKeys) {
         ASSERT_TRUE(verbose->is_some());
         EXPECT_EQ(***verbose, u8(2));
     };
-    verify(ref<Matches>::from_raw_parts(rstd::addressof(matches)));
+    [[unsafe]] { verify(ref<Matches>::from_raw_parts(rstd::addressof(matches))); }
     verify(*outer);
     verify(*inner);
     EXPECT_EQ(matches.occurrences("verbose"_str), usize(2));

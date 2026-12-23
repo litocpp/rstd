@@ -20,12 +20,12 @@ auto native_bytes(slice<u8> value) -> Vec<u8> {
 
 template<rstd::size_t N>
 auto logical_bytes(const byte (&values)[N]) -> slice<u8> {
-    return slice<u8>::from_raw_parts(values, usize(N));
+    [[unsafe]] { return slice<u8>::from_raw_parts(values, usize(N)); }
 }
 
 template<rstd::size_t N>
 auto logical_bytes(byte (&values)[N]) -> mut_ref<u8[]> {
-    return mut_ref<u8[]>::from_raw_parts(values, usize(N));
+    [[unsafe]] { return mut_ref<u8[]>::from_raw_parts(values, usize(N)); }
 }
 
 // ── ErrorKind ─────────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ TEST(Io, LastOsError) {
 #if RSTD_OS_WINDOWS
     SetLastError(2);
 #else
-    errno = ENOENT;
+    [[unsafe]] { errno = ENOENT; }
 #endif
     auto e = Error::last_os_error();
 #if RSTD_OS_WINDOWS
@@ -123,12 +123,15 @@ struct BufWrite {
 template<>
 struct rstd::Impl<io::Write, BufWrite> : ImplBase<BufWrite> {
     auto write(slice<u8> buf) -> io::Result<usize> {
-        auto& self        = this->self();
-        usize n           = rstd::min(buf.len(), usize(sizeof(self.data)) - self.pos);
-        auto  destination = mut_ref<u8[]>::from_raw_parts(self.data + self.pos.to_primitive(), n);
-        rstd::mem::memcpy(destination.as_raw_ptr(), buf.as_raw_ptr(), n);
-        self.pos += n;
-        return Ok(n);
+        auto& self = this->self();
+        usize n    = rstd::min(buf.len(), usize(sizeof(self.data)) - self.pos);
+        [[unsafe]] {
+            auto destination =
+                mut_ref<u8[]>::from_raw_parts(self.data + self.pos.to_primitive(), n);
+            rstd::mem::memcpy(destination.as_raw_ptr(), buf.as_raw_ptr(), n);
+            self.pos += n;
+            return Ok(n);
+        }
     }
     auto flush() -> io::Result<empty> { return Ok(empty {}); }
 };
@@ -159,7 +162,9 @@ struct MemReadAt {
         auto position = try_from<usize>(offset);
         if (position.is_err() || *position >= len) return Ok(empty {});
         auto count = rstd::min(buf.capacity(), len - *position);
-        buf.append(slice<u8>::from_raw_parts(data + position->to_primitive(), count));
+        [[unsafe]] {
+            buf.append(slice<u8>::from_raw_parts(data + position->to_primitive(), count));
+        }
         return Ok(empty {});
     }
 };
@@ -194,7 +199,9 @@ struct rstd::Impl<io::Read, MemRead> : rstd::ImplBase<MemRead> {
     auto read_buf(io::BorrowedCursor buf) -> io::Result<empty> {
         auto& self = this->self();
         usize n    = rstd::min(buf.capacity(), self.len - self.pos);
-        buf.append(slice<u8>::from_raw_parts(self.data + self.pos.to_primitive(), n));
+        [[unsafe]] {
+            buf.append(slice<u8>::from_raw_parts(self.data + self.pos.to_primitive(), n));
+        }
         self.pos += n;
         return Ok(empty {});
     }
@@ -378,19 +385,21 @@ TEST(Io, CursorAcceptsExternalRawBuffers) {
     auto reader = io::Cursor<Vec<u8>>(rstd::move(source));
 
     byte destination[3] {};
-    auto writable = mut_ref<u8[]>::from_raw_parts(destination, usize(3));
-    EXPECT_EQ(as<io::Read>(reader).read(writable).unwrap_unchecked(), usize(3));
-    EXPECT_EQ(destination[0], byte {});
-    EXPECT_EQ(destination[1], byte { 128 });
-    EXPECT_EQ(destination[2], byte { 255 });
+    [[unsafe]] {
+        auto writable = mut_ref<u8[]>::from_raw_parts(destination, usize(3));
+        EXPECT_EQ(as<io::Read>(reader).read(writable).unwrap_unchecked(), usize(3));
+        EXPECT_EQ(destination[0], byte {});
+        EXPECT_EQ(destination[1], byte { 128 });
+        EXPECT_EQ(destination[2], byte { 255 });
 
-    const byte input[] { byte { 0x61 }, byte {}, byte { 0xff } };
-    auto       writer   = io::Cursor<Vec<u8>>(Vec<u8>::make());
-    auto       readable = slice<u8>::from_raw_parts(input, usize(3));
-    EXPECT_EQ(as<io::Write>(writer).write(readable).unwrap_unchecked(), usize(3));
-    EXPECT_EQ(writer.get_ref()[usize()], u8('a'));
-    EXPECT_EQ(writer.get_ref()[usize(1)], u8());
-    EXPECT_EQ(writer.get_ref()[usize(2)], u8(255));
+        const byte input[] { byte { 0x61 }, byte {}, byte { 0xff } };
+        auto       writer   = io::Cursor<Vec<u8>>(Vec<u8>::make());
+        auto       readable = slice<u8>::from_raw_parts(input, usize(3));
+        EXPECT_EQ(as<io::Write>(writer).write(readable).unwrap_unchecked(), usize(3));
+        EXPECT_EQ(writer.get_ref()[usize()], u8('a'));
+        EXPECT_EQ(writer.get_ref()[usize(1)], u8());
+        EXPECT_EQ(writer.get_ref()[usize(2)], u8(255));
+    }
 }
 
 TEST(Io, CursorVecSeek) {
@@ -427,14 +436,16 @@ TEST(Io, CursorVecBufRead) {
 
 TEST(Io, CursorSliceRead) {
     const byte data[] = { byte { 10 }, byte { 20 }, byte { 30 } };
-    auto       sl     = slice<u8>::from_raw_parts(data, usize(3));
-    auto       cur    = io::Cursor<slice<u8>>(sl);
-    byte       buf[2] {};
-    auto       res = as<io::Read>(cur).read(logical_bytes(buf));
-    EXPECT_TRUE(res.is_ok());
-    EXPECT_EQ(u8::from_byte(buf[0]), u8(10));
-    EXPECT_EQ(u8::from_byte(buf[1]), u8(20));
-    EXPECT_EQ(cur.position(), u64(2));
+    [[unsafe]] {
+        auto sl  = slice<u8>::from_raw_parts(data, usize(3));
+        auto cur = io::Cursor<slice<u8>>(sl);
+        byte buf[2] {};
+        auto res = as<io::Read>(cur).read(logical_bytes(buf));
+        EXPECT_TRUE(res.is_ok());
+        EXPECT_EQ(u8::from_byte(buf[0]), u8(10));
+        EXPECT_EQ(u8::from_byte(buf[1]), u8(20));
+        EXPECT_EQ(cur.position(), u64(2));
+    }
 }
 
 TEST(Io, CursorReadAtKeepsPosition) {
@@ -598,7 +609,9 @@ TEST(Io, RepeatRead) {
     auto res = as<io::Read>(r).read(logical_bytes(buf));
     EXPECT_TRUE(res.is_ok());
     EXPECT_EQ(res.unwrap_unchecked(), usize(4));
-    for (rstd::size_t i = 0; i < 4; ++i) EXPECT_EQ(u8::from_byte(buf[i]), u8(0xAB));
+    [[unsafe]] {
+        for (rstd::size_t i = 0; i < 4; ++i) EXPECT_EQ(u8::from_byte(buf[i]), u8(0xAB));
+    }
 }
 
 TEST(Io, SinkWrite) {

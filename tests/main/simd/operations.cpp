@@ -243,16 +243,18 @@ void conversion() {
         input[usize(7)] = From(3);
     }
     for (size_t part = 0; part < 2; ++part) {
-        auto x = V::from_slice(
-            slice<From>::from_raw_parts(input.as_slice().as_raw_ptr() + part * 4, usize(4)));
-        auto y = x.template cast<To>();
-        for (size_t i = 0; i < 4; ++i) {
-            From value    = input[usize(part * 4 + i)];
-            auto expected = as_cast<To>(value);
-            if constexpr (simd::FloatElement<To>) {
-                ASSERT_TRUE((same_float(y[usize(i)], expected)));
-            } else {
-                ASSERT_TRUE((y[usize(i)] == expected));
+        [[unsafe]] {
+            auto x = V::from_slice(
+                slice<From>::from_raw_parts(input.as_slice().as_raw_ptr() + part * 4, usize(4)));
+            auto y = x.template cast<To>();
+            for (size_t i = 0; i < 4; ++i) {
+                From value    = input[usize(part * 4 + i)];
+                auto expected = as_cast<To>(value);
+                if constexpr (simd::FloatElement<To>) {
+                    ASSERT_TRUE((same_float(y[usize(i)], expected)));
+                } else {
+                    ASSERT_TRUE((y[usize(i)] == expected));
+                }
             }
         }
     }

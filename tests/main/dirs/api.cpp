@@ -247,19 +247,22 @@ TEST(DirsAppRoots, ResolutionDoesNotCreateDirectories) {
 
 #if RSTD_OS_UNIX
 TEST(DirsAppRoots, PreservesNativeBytes) {
-    auto bytes  = ref<OsStr>::from_encoded_bytes_unchecked("/rstd-dirs-tests/host/\xff"_bytes);
-    auto result = ProjectDirs::from_roots(AppRoots {
-        .data = Some(PathBuf::from(OsString::from(bytes))),
-    });
-    ASSERT_TRUE(result.is_ok());
-    auto dirs   = result.unwrap();
-    auto actual = dirs.data_dir();
-    ASSERT_TRUE(actual.is_some());
-    EXPECT_TRUE(actual->to_str().is_none());
-    EXPECT_EQ(actual->as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
-    auto search = dirs.data_search_dirs();
-    ASSERT_EQ(search.len(), usize(1));
-    EXPECT_EQ(search[usize()].as_path().as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
+    [[unsafe]] {
+        auto bytes  = ref<OsStr>::from_encoded_bytes_unchecked("/rstd-dirs-tests/host/\xff"_bytes);
+        auto result = ProjectDirs::from_roots(AppRoots {
+            .data = Some(PathBuf::from(OsString::from(bytes))),
+        });
+        ASSERT_TRUE(result.is_ok());
+        auto dirs   = result.unwrap();
+        auto actual = dirs.data_dir();
+        ASSERT_TRUE(actual.is_some());
+        EXPECT_TRUE(actual->to_str().is_none());
+        EXPECT_EQ(actual->as_os_str().as_encoded_bytes(), bytes.as_encoded_bytes());
+        auto search = dirs.data_search_dirs();
+        ASSERT_EQ(search.len(), usize(1));
+        EXPECT_EQ(search[usize()].as_path().as_os_str().as_encoded_bytes(),
+                  bytes.as_encoded_bytes());
+    }
 }
 #endif
 

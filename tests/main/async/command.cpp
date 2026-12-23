@@ -28,25 +28,27 @@ static_assert(PipeWriter<async::pipe::Sender> && ! PipeReader<async::pipe::Sende
 TEST(AsyncPipe, RejectsWrongDirectionBeforeChangingFlags) {
     int fds[2];
     ASSERT_EQ(libc::pipe2(fds, libc::O_CLOEXEC), 0);
-    auto reader       = OwnedFd::from_raw_fd(fds[0]);
-    auto writer       = OwnedFd::from_raw_fd(fds[1]);
-    auto read_copy    = reader.try_clone().unwrap();
-    auto read_fd      = read_copy.as_raw_fd();
-    auto wrong_writer = async::pipe::Sender::from_owned_fd(rstd::move(read_copy));
-    ASSERT_TRUE(wrong_writer.is_err());
-    EXPECT_EQ(wrong_writer.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
-    EXPECT_EQ(libc::fcntl(read_fd, libc::F_GETFD), -1);
-    EXPECT_EQ(libc::get_errno(), libc::EBADF);
-    EXPECT_EQ(libc::fcntl(fds[0], libc::F_GETFL) & libc::O_NONBLOCK, 0);
+    [[unsafe]] {
+        auto reader       = OwnedFd::from_raw_fd(fds[0]);
+        auto writer       = OwnedFd::from_raw_fd(fds[1]);
+        auto read_copy    = reader.try_clone().unwrap();
+        auto read_fd      = read_copy.as_raw_fd();
+        auto wrong_writer = async::pipe::Sender::from_owned_fd(rstd::move(read_copy));
+        ASSERT_TRUE(wrong_writer.is_err());
+        EXPECT_EQ(wrong_writer.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
+        EXPECT_EQ(libc::fcntl(read_fd, libc::F_GETFD), -1);
+        EXPECT_EQ(libc::get_errno(), libc::EBADF);
+        EXPECT_EQ(libc::fcntl(fds[0], libc::F_GETFL) & libc::O_NONBLOCK, 0);
 
-    auto write_copy   = writer.try_clone().unwrap();
-    auto write_fd     = write_copy.as_raw_fd();
-    auto wrong_reader = async::pipe::Receiver::from_owned_fd(rstd::move(write_copy));
-    ASSERT_TRUE(wrong_reader.is_err());
-    EXPECT_EQ(wrong_reader.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
-    EXPECT_EQ(libc::fcntl(write_fd, libc::F_GETFD), -1);
-    EXPECT_EQ(libc::get_errno(), libc::EBADF);
-    EXPECT_EQ(libc::fcntl(fds[1], libc::F_GETFL) & libc::O_NONBLOCK, 0);
+        auto write_copy   = writer.try_clone().unwrap();
+        auto write_fd     = write_copy.as_raw_fd();
+        auto wrong_reader = async::pipe::Receiver::from_owned_fd(rstd::move(write_copy));
+        ASSERT_TRUE(wrong_reader.is_err());
+        EXPECT_EQ(wrong_reader.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
+        EXPECT_EQ(libc::fcntl(write_fd, libc::F_GETFD), -1);
+        EXPECT_EQ(libc::get_errno(), libc::EBADF);
+        EXPECT_EQ(libc::fcntl(fds[1], libc::F_GETFL) & libc::O_NONBLOCK, 0);
+    }
 }
 
 TEST(AsyncPipe, RejectsRegularFilesSocketsAndInvalidDescriptors) {
@@ -54,36 +56,41 @@ TEST(AsyncPipe, RejectsRegularFilesSocketsAndInvalidDescriptors) {
     int  fd     = libc::mkstemp(name);
     ASSERT_GE(fd, 0);
     (void)libc::unlink(name);
-    auto file    = OwnedFd::from_raw_fd(fd);
-    auto regular = async::pipe::Receiver::from_owned_fd(file.try_clone().unwrap());
-    ASSERT_TRUE(regular.is_err());
-    EXPECT_EQ(regular.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
-    auto regular_writer = async::pipe::Sender::from_owned_fd(file.try_clone().unwrap());
-    ASSERT_TRUE(regular_writer.is_err());
-    EXPECT_EQ(regular_writer.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
-    EXPECT_EQ(libc::fcntl(fd, libc::F_GETFL) & libc::O_NONBLOCK, 0);
-    int sockets[2];
-    ASSERT_EQ(libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, sockets), 0);
-    auto first  = OwnedFd::from_raw_fd(sockets[0]);
-    auto second = OwnedFd::from_raw_fd(sockets[1]);
-    auto socket = async::pipe::Sender::from_owned_fd(rstd::move(first));
-    ASSERT_TRUE(socket.is_err());
-    EXPECT_EQ(socket.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
-    auto invalid = async::pipe::Receiver::from_owned_fd(OwnedFd {});
-    ASSERT_TRUE(invalid.is_err());
-    EXPECT_EQ(invalid.unwrap_err().raw_os_error(), Some(i32(libc::EBADF)));
+    [[unsafe]] {
+        auto file    = OwnedFd::from_raw_fd(fd);
+        auto regular = async::pipe::Receiver::from_owned_fd(file.try_clone().unwrap());
+        ASSERT_TRUE(regular.is_err());
+        EXPECT_EQ(regular.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
+        auto regular_writer = async::pipe::Sender::from_owned_fd(file.try_clone().unwrap());
+        ASSERT_TRUE(regular_writer.is_err());
+        EXPECT_EQ(regular_writer.unwrap_err().kind(),
+                  io::ErrorKind { io::ErrorKind::InvalidInput });
+        EXPECT_EQ(libc::fcntl(fd, libc::F_GETFL) & libc::O_NONBLOCK, 0);
+        int sockets[2];
+        ASSERT_EQ(libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, sockets), 0);
+        auto first  = OwnedFd::from_raw_fd(sockets[0]);
+        auto second = OwnedFd::from_raw_fd(sockets[1]);
+        auto socket = async::pipe::Sender::from_owned_fd(rstd::move(first));
+        ASSERT_TRUE(socket.is_err());
+        EXPECT_EQ(socket.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidInput });
+        auto invalid = async::pipe::Receiver::from_owned_fd(OwnedFd {});
+        ASSERT_TRUE(invalid.is_err());
+        EXPECT_EQ(invalid.unwrap_err().raw_os_error(), Some(i32(libc::EBADF)));
+    }
 }
 
 TEST(AsyncPipe, SetsNonblockingAndPreservesDescriptorFlags) {
     int fds[2];
     ASSERT_EQ(libc::pipe2(fds, libc::O_CLOEXEC), 0);
-    auto reader = async::pipe::Receiver::from_owned_fd(OwnedFd::from_raw_fd(fds[0]));
-    auto writer = async::pipe::Sender::from_owned_fd(OwnedFd::from_raw_fd(fds[1]));
-    ASSERT_TRUE(reader.is_ok());
-    ASSERT_TRUE(writer.is_ok());
-    for (int fd : fds) {
-        EXPECT_NE(libc::fcntl(fd, libc::F_GETFL) & libc::O_NONBLOCK, 0);
-        EXPECT_NE(libc::fcntl(fd, libc::F_GETFD) & libc::FD_CLOEXEC, 0);
+    [[unsafe]] {
+        auto reader = async::pipe::Receiver::from_owned_fd(OwnedFd::from_raw_fd(fds[0]));
+        auto writer = async::pipe::Sender::from_owned_fd(OwnedFd::from_raw_fd(fds[1]));
+        ASSERT_TRUE(reader.is_ok());
+        ASSERT_TRUE(writer.is_ok());
+        for (int fd : fds) {
+            EXPECT_NE(libc::fcntl(fd, libc::F_GETFL) & libc::O_NONBLOCK, 0);
+            EXPECT_NE(libc::fcntl(fd, libc::F_GETFD) & libc::FD_CLOEXEC, 0);
+        }
     }
 }
 #endif
@@ -92,14 +99,16 @@ TEST(AsyncPipe, SetsNonblockingAndPreservesDescriptorFlags) {
 TEST(AsyncPipe, AcceptsReadWritePipeDescriptors) {
     int fds[2];
     ASSERT_EQ(libc::pipe2(fds, libc::O_CLOEXEC), 0);
-    auto reader = OwnedFd::from_raw_fd(fds[0]);
-    auto writer = OwnedFd::from_raw_fd(fds[1]);
-    auto path   = ::alloc::ffi::CString::make(rstd::format("/proc/self/fd/{}", fds[0])).unwrap();
-    int  fd     = libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
-    ASSERT_GE(fd, 0);
-    auto duplex = OwnedFd::from_raw_fd(fd);
-    EXPECT_TRUE(async::pipe::Receiver::from_owned_fd(duplex.try_clone().unwrap()).is_ok());
-    EXPECT_TRUE(async::pipe::Sender::from_owned_fd(rstd::move(duplex)).is_ok());
+    [[unsafe]] {
+        auto reader = OwnedFd::from_raw_fd(fds[0]);
+        auto writer = OwnedFd::from_raw_fd(fds[1]);
+        auto path = ::alloc::ffi::CString::make(rstd::format("/proc/self/fd/{}", fds[0])).unwrap();
+        int  fd   = libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+        ASSERT_GE(fd, 0);
+        auto duplex = OwnedFd::from_raw_fd(fd);
+        EXPECT_TRUE(async::pipe::Receiver::from_owned_fd(duplex.try_clone().unwrap()).is_ok());
+        EXPECT_TRUE(async::pipe::Sender::from_owned_fd(rstd::move(duplex)).is_ok());
+    }
 }
 #endif
 
@@ -293,10 +302,12 @@ auto stdio_rejected_child(ref<str> mode) -> bool {
     } else if (mode == "direction"_str) {
         int descriptors[2];
         if (stdio_libc::pipe(descriptors) < 0) return false;
-        auto read  = rstd::os::fd::OwnedFd::from_raw_fd(descriptors[0]);
-        auto write = rstd::os::fd::OwnedFd::from_raw_fd(descriptors[1]);
-        if (stdio_libc::dup2(descriptors[1], 0) < 0 || stdio_libc::dup2(descriptors[0], 1) < 0)
-            return false;
+        [[unsafe]] {
+            auto read  = rstd::os::fd::OwnedFd::from_raw_fd(descriptors[0]);
+            auto write = rstd::os::fd::OwnedFd::from_raw_fd(descriptors[1]);
+            if (stdio_libc::dup2(descriptors[1], 0) < 0 || stdio_libc::dup2(descriptors[0], 1) < 0)
+                return false;
+        }
     } else if (mode == "closed"_str) {
         (void)stdio_libc::close(0);
         (void)stdio_libc::close(1);

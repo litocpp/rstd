@@ -12,11 +12,15 @@ using rstd::task::Poll;
 
 struct CountWakes {
     int         count {};
-    static void wake(void* ptr) { ++static_cast<CountWakes*>(ptr)->count; }
-    static void drop(void*) {}
-    static auto clone(void* ptr) -> rstd::task::RawWaker;
+    static void wake(void* ptr) {
+        [[unsafe]] { ++static_cast<CountWakes*>(ptr)->count; }
+    }
+    static void                             drop(void*) {}
+    static auto                             clone(void* ptr) -> rstd::task::RawWaker;
     static const rstd::task::RawWakerVTable vtable;
-    auto waker() -> rstd::task::Waker { return rstd::task::Waker::from_raw_parts(this, &vtable); }
+    auto                                    waker() -> rstd::task::Waker {
+        [[unsafe]] { return rstd::task::Waker::from_raw_parts(this, &vtable); }
+    }
 };
 const rstd::task::RawWakerVTable CountWakes::vtable { clone, wake, wake, drop };
 auto                             CountWakes::clone(void* ptr) -> rstd::task::RawWaker {
@@ -72,8 +76,10 @@ struct NonFused {
     using Item = int;
     int* polls;
     auto poll_next(mut_ref<NonFused> self, Context&) -> Poll<Option<int>> {
-        ++*self->polls;
-        return Poll<Option<int>>::Ready(*self->polls == 1 ? Option<int>(None()) : Some(9));
+        [[unsafe]] {
+            ++*self->polls;
+            return Poll<Option<int>>::Ready(*self->polls == 1 ? Option<int>(None()) : Some(9));
+        }
     }
 };
 
@@ -106,14 +112,18 @@ struct GatedFuture {
     GatedFuture(GatedFuture&& other)
         : gate(rstd::exchange(other.gate, nullptr)), value(other.value) {}
     ~GatedFuture() {
-        if (gate) ++gate->drops;
+        [[unsafe]] {
+            if (gate) ++gate->drops;
+        }
     }
     auto poll(mut_ref<GatedFuture> self, Context& cx) -> Poll<int> {
-        if (! self->gate->ready) {
-            self->gate->waker.clone_from(cx.waker());
-            return Poll<int>::Pending();
+        [[unsafe]] {
+            if (! self->gate->ready) {
+                self->gate->waker.clone_from(cx.waker());
+                return Poll<int>::Pending();
+            }
+            self->gate->waker.reset();
         }
-        self->gate->waker.reset();
         return Poll<int>::Ready(self->value);
     }
 };
@@ -242,9 +252,11 @@ struct GatedSink {
     using Output = void;
     Gate* gate;
     auto  poll(mut_ref<GatedSink> self, Context& cx) -> Poll<void> {
-        if (! self->gate->ready) {
-            self->gate->waker.clone_from(cx.waker());
-            return Poll<void>::Pending();
+        [[unsafe]] {
+            if (! self->gate->ready) {
+                self->gate->waker.clone_from(cx.waker());
+                return Poll<void>::Pending();
+            }
         }
         return Poll<void>::Ready();
     }
@@ -304,7 +316,9 @@ struct DropItem {
     DropItem(const DropItem&) = delete;
     DropItem(DropItem&& other): drops(rstd::exchange(other.drops, nullptr)) {}
     ~DropItem() {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
     }
 };
 

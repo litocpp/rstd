@@ -78,8 +78,9 @@ TEST(LruMap, ReplacementAndSlotReuseKeepMoveOnlyKeys) {
     EXPECT_EQ(oldest.template get<0>().origin, 11_i32);
     EXPECT_EQ(*oldest.template get<1>(), 100_i32);
 
-    const auto moved = rstd::move(map);
-    EXPECT_TRUE(map.is_empty());
+    auto*      original_map = &map;
+    const auto moved        = rstd::move(map);
+    [[unsafe]] { EXPECT_TRUE(original_map->is_empty()); }
     EXPECT_EQ(***moved.peek(MoveKey(3_i32, 0_i32)), 30_i32);
 }
 

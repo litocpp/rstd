@@ -15,7 +15,9 @@ struct SharedArenaUpstreamState {
 struct SharedArenaTestUpstream {
     SharedArenaUpstreamState* state;
 
-    auto statistics() const -> SharedArenaUpstreamState { return *state; }
+    auto statistics() const -> SharedArenaUpstreamState {
+        [[unsafe]] { return *state; }
+    }
 };
 
 namespace rstd
@@ -24,15 +26,19 @@ namespace rstd
 template<>
 struct Impl<alloc::Allocator, ::SharedArenaTestUpstream> : ImplBase<::SharedArenaTestUpstream> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
-        ++this->self().state->allocations;
-        this->self().state->bytes += layout.size();
+        [[unsafe]] {
+            ++this->self().state->allocations;
+            this->self().state->bytes += layout.size();
+        }
         return as<alloc::Allocator>(::alloc::GLOBAL).allocate(layout);
     }
 
     void deallocate(void* pointer, alloc::Layout layout) const noexcept {
-        ++this->self().state->deallocations;
-        this->self().state->bytes -= layout.size();
-        as<alloc::Allocator>(::alloc::GLOBAL).deallocate(pointer, layout);
+        [[unsafe]] {
+            ++this->self().state->deallocations;
+            this->self().state->bytes -= layout.size();
+            as<alloc::Allocator>(::alloc::GLOBAL).deallocate(pointer, layout);
+        }
     }
 };
 

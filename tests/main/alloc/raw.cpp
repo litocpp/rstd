@@ -8,7 +8,9 @@ struct alignas(128) RawValue {
     int  value;
     RawValue(int& drops, int value) noexcept: drops(&drops), value(value) {}
     RawValue(const RawValue&) = delete;
-    ~RawValue() { ++*drops; }
+    ~RawValue() {
+        [[unsafe]] { ++*drops; }
+    }
     static void* operator new(rstd::size_t) = delete;
 };
 
@@ -23,21 +25,27 @@ static_assert(noexcept(::alloc::raw_new<RawValue>(rstd::mtp::declval<int&>(), 1)
 TEST(RawAlloc, ConstructsAlignedObjectWithoutTypedNew) {
     int   drops = 0;
     auto* value = ::alloc::raw_new<RawValue>(drops, 42);
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value) % alignof(RawValue), 0u);
-    EXPECT_EQ(value->value, 42);
+    [[unsafe]] {
+        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value) % alignof(RawValue), 0u);
+        EXPECT_EQ(value->value, 42);
+    }
     EXPECT_EQ(drops, 0);
-    ::alloc::raw_delete(value);
+    [[unsafe]] { ::alloc::raw_delete(value); }
     EXPECT_EQ(drops, 1);
 }
 
 TEST(RawAlloc, ValueInitializesAndAcceptsNullDelete) {
     auto* value = ::alloc::raw_new<int>();
-    EXPECT_EQ(*value, 0);
-    ::alloc::raw_delete(value);
-    ::alloc::raw_delete(static_cast<int*>(nullptr));
+    [[unsafe]] {
+        EXPECT_EQ(*value, 0);
+        ::alloc::raw_delete(value);
+        ::alloc::raw_delete(static_cast<int*>(nullptr));
+    }
     const auto* constant = ::alloc::raw_new<int>(17);
-    EXPECT_EQ(*constant, 17);
-    ::alloc::raw_delete(constant);
+    [[unsafe]] {
+        EXPECT_EQ(*constant, 17);
+        ::alloc::raw_delete(constant);
+    }
 }
 
 #if defined(__cpp_exceptions)

@@ -38,19 +38,21 @@ void reciprocal_estimates() {
         auto inverse = value.recip_estimate(), root = value.rsqrt_estimate();
         for (size_t i = 0; i < N; ++i) {
             auto x = input[usize(i)];
+            [[unsafe]] {
 #if defined(__SSE__)
-            auto scalar           = __m128 { x.to_primitive(), 0, 0, 0 };
-            auto expected_inverse = f32(_mm_rcp_ss(scalar)[0]);
-            auto expected_root    = f32(_mm_rsqrt_ss(scalar)[0]);
+                auto scalar           = __m128 { x.to_primitive(), 0, 0, 0 };
+                auto expected_inverse = f32(_mm_rcp_ss(scalar)[0]);
+                auto expected_root    = f32(_mm_rsqrt_ss(scalar)[0]);
 #elif defined(__ARM_NEON)
-            auto scalar           = arch::arm::float32x2_t { x.to_primitive(), x.to_primitive() };
-            auto expected_inverse = f32(arch::arm::vrecpe_f32(scalar)[0]);
-            auto expected_root    = f32(arch::arm::vrsqrte_f32(scalar)[0]);
+                auto scalar = arch::arm::float32x2_t { x.to_primitive(), x.to_primitive() };
+                auto expected_inverse = f32(arch::arm::vrecpe_f32(scalar)[0]);
+                auto expected_root    = f32(arch::arm::vrsqrte_f32(scalar)[0]);
 #else
-            auto expected_inverse = f32(1) / x, expected_root = f32(1) / x.sqrt();
+                auto expected_inverse = f32(1) / x, expected_root = f32(1) / x.sqrt();
 #endif
-            ASSERT_TRUE(same_float(inverse[usize(i)], expected_inverse));
-            ASSERT_TRUE(same_float(root[usize(i)], expected_root));
+                ASSERT_TRUE(same_float(inverse[usize(i)], expected_inverse));
+                ASSERT_TRUE(same_float(root[usize(i)], expected_root));
+            }
         }
     }
 }
@@ -72,8 +74,10 @@ auto avx_header_estimates() -> bool {
     auto   inverse = _mm256_rcp_ps(input);
     auto   root    = _mm256_rsqrt_ps(input);
     for (size_t i = 0; i < 8; ++i) {
-        if (f32(inverse[i] * input[i] - 1).abs() > f32(0.001)) return false;
-        if (f32(root[i] * root[i] * input[i] - 1).abs() > f32(0.002)) return false;
+        [[unsafe]] {
+            if (f32(inverse[i] * input[i] - 1).abs() > f32(0.001)) return false;
+            if (f32(root[i] * root[i] * input[i] - 1).abs() > f32(0.002)) return false;
+        }
     }
     return true;
 }

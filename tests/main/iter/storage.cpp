@@ -38,21 +38,24 @@ static_assert(! CanStoreItem<const u8&>);
 
 constexpr bool byte_iteration() {
     rstd::byte data[] = { rstd::byte { 1 }, rstd::byte { 2 }, rstd::byte { 3 } };
-    auto       source = iter::from_slice(slice<u8>::from_raw_parts(data, 3_usize));
-    if (source.next()->get() != u8(1) || source.next_back()->get() != u8(3)) return false;
-    if (source.next()->get() != u8(2) || source.next().is_some()) return false;
-    if (source.next_back().is_some()) return false;
-    auto edits = iter::into_iter(mut_ref<u8[]>::from_raw_parts(data, 3_usize));
-    auto first = edits.next().unwrap();
-    first      = u8(9);
-    if (data[0] != rstd::byte { 9 } || data[1] != rstd::byte { 2 }) return false;
-    auto bytes = mut_ref<u8[]>::from_raw_parts(data, 3_usize);
-    rstd::slice_::swap(bytes, 0_usize, 2_usize);
-    rstd::slice_::swap(bytes, 1_usize, 1_usize);
-    if (data[0] != rstd::byte { 3 } || data[1] != rstd::byte { 2 } || data[2] != rstd::byte { 9 })
-        return false;
-    auto empty = iter::from_slice(slice<u8> {});
-    return empty.next().is_none() && empty.next_back().is_none();
+    [[unsafe]] {
+        auto source = iter::from_slice(slice<u8>::from_raw_parts(data, 3_usize));
+        if (source.next()->get() != u8(1) || source.next_back()->get() != u8(3)) return false;
+        if (source.next()->get() != u8(2) || source.next().is_some()) return false;
+        if (source.next_back().is_some()) return false;
+        auto edits = iter::into_iter(mut_ref<u8[]>::from_raw_parts(data, 3_usize));
+        auto first = edits.next().unwrap();
+        first      = u8(9);
+        if (data[0] != rstd::byte { 9 } || data[1] != rstd::byte { 2 }) return false;
+        auto bytes = mut_ref<u8[]>::from_raw_parts(data, 3_usize);
+        rstd::slice_::swap(bytes, 0_usize, 2_usize);
+        rstd::slice_::swap(bytes, 1_usize, 1_usize);
+        if (data[0] != rstd::byte { 3 } || data[1] != rstd::byte { 2 } ||
+            data[2] != rstd::byte { 9 })
+            return false;
+        auto empty = iter::from_slice(slice<u8> {});
+        return empty.next().is_none() && empty.next_back().is_none();
+    }
 }
 static_assert(byte_iteration());
 
@@ -83,7 +86,7 @@ void check_byte_queries(Make make, Vec<u8>& owner) {
     EXPECT_TRUE(moved.next().is_none());
     EXPECT_EQ(byte_item_value(first[0_usize]), u8(1));
     if constexpr (! rstd::mtp::same_as<Stored, u8>) {
-        EXPECT_EQ(first[1_usize].as_raw_ptr(), owner.as_slice().as_raw_ptr() + 1);
+        [[unsafe]] { EXPECT_EQ(first[1_usize].as_raw_ptr(), owner.as_slice().as_raw_ptr() + 1); }
     }
 
     auto tail = iter::take_last(make(), 5_usize).template collect<Vec<Stored>>();
@@ -106,10 +109,12 @@ void check_byte_queries(Make make, Vec<u8>& owner) {
     auto joined   = iter::join_by(make(), make(), key, key, [&](const auto& a, const auto& b) {
         ++selected;
         if constexpr (! rstd::mtp::same_as<Stored, u8>) {
-            EXPECT_EQ(a.as_raw_ptr(),
-                      owner.as_slice().as_raw_ptr() + byte_item_value(a).to_primitive() - 1);
-            EXPECT_EQ(b.as_raw_ptr(),
-                      owner.as_slice().as_raw_ptr() + byte_item_value(b).to_primitive() - 1);
+            [[unsafe]] {
+                EXPECT_EQ(a.as_raw_ptr(),
+                          owner.as_slice().as_raw_ptr() + byte_item_value(a).to_primitive() - 1);
+                EXPECT_EQ(b.as_raw_ptr(),
+                          owner.as_slice().as_raw_ptr() + byte_item_value(b).to_primitive() - 1);
+            }
         }
         return rstd::tuple<u8, u8>(byte_item_value(a), byte_item_value(b));
     });
@@ -195,39 +200,43 @@ TEST(IterStorage, StringBytesAndEmptyBlocks) {
 
 TEST(IterStorage, SliceRemainingViewTracksBothEnds) {
     rstd::byte bytes[] { rstd::byte { 1 }, rstd::byte { 2 }, rstd::byte { 3 } };
-    auto       source = iter::from_slice(slice<u8>::from_raw_parts(bytes, 3_usize));
-    (void)source.next();
-    (void)source.next_back();
-    auto remaining = source.as_slice();
-    EXPECT_EQ(remaining.len(), 1_usize);
-    EXPECT_EQ(remaining[0_usize], u8(2));
-    EXPECT_EQ(source.len(), 1_usize);
-    auto copied = rstd::move(source).copied();
-    auto inner  = rstd::move(copied).into_inner();
-    EXPECT_EQ(inner.next()->get(), u8(2));
-    EXPECT_TRUE(inner.as_slice().is_empty());
-    auto mutable_source = iter::into_iter(mut_ref<u8[]>::from_raw_parts(bytes, 3_usize));
-    (void)mutable_source.next();
-    auto cloned = rstd::move(mutable_source).cloned();
-    static_assert(rstd::mtp::same_as<decltype(cloned)::Item, u8>);
-    (void)cloned.next_back();
-    auto mutable_inner = rstd::move(cloned).into_inner();
-    EXPECT_EQ(mutable_inner.as_slice().len(), 1_usize);
-    auto value = mutable_inner.next().unwrap();
-    value      = u8(8);
-    EXPECT_EQ(bytes[1], rstd::byte { 8 });
-    EXPECT_TRUE(mutable_inner.as_slice().is_empty());
+    [[unsafe]] {
+        auto source = iter::from_slice(slice<u8>::from_raw_parts(bytes, 3_usize));
+        (void)source.next();
+        (void)source.next_back();
+        auto remaining = source.as_slice();
+        EXPECT_EQ(remaining.len(), 1_usize);
+        EXPECT_EQ(remaining[0_usize], u8(2));
+        EXPECT_EQ(source.len(), 1_usize);
+        auto copied = rstd::move(source).copied();
+        auto inner  = rstd::move(copied).into_inner();
+        EXPECT_EQ(inner.next()->get(), u8(2));
+        EXPECT_TRUE(inner.as_slice().is_empty());
+        auto mutable_source = iter::into_iter(mut_ref<u8[]>::from_raw_parts(bytes, 3_usize));
+        (void)mutable_source.next();
+        auto cloned = rstd::move(mutable_source).cloned();
+        static_assert(rstd::mtp::same_as<decltype(cloned)::Item, u8>);
+        (void)cloned.next_back();
+        auto mutable_inner = rstd::move(cloned).into_inner();
+        EXPECT_EQ(mutable_inner.as_slice().len(), 1_usize);
+        auto value = mutable_inner.next().unwrap();
+        value      = u8(8);
+        EXPECT_EQ(bytes[1], rstd::byte { 8 });
+        EXPECT_TRUE(mutable_inner.as_slice().is_empty());
+    }
 }
 
 TEST(IterStorage, ByteCloneAndCopyYieldOwnedValues) {
     rstd::byte bytes[] { rstd::byte { 3 }, rstd::byte { 5 } };
-    auto       source = iter::from_slice(slice<u8>::from_raw_parts(bytes, 2_usize)).cloned();
-    EXPECT_EQ(source.next().unwrap(), u8(3));
-    EXPECT_EQ(source.next_back().unwrap(), u8(5));
-    auto copied = iter::into_iter(mut_ref<u8[]>::from_raw_parts(bytes, 2_usize)).copied();
-    static_assert(rstd::mtp::same_as<decltype(copied)::Item, u8>);
-    auto value = copied.next().unwrap();
-    bytes[0]   = rstd::byte { 9 };
-    EXPECT_EQ(value, u8(3));
-    EXPECT_EQ(copied.next_back().unwrap(), u8(5));
+    [[unsafe]] {
+        auto source = iter::from_slice(slice<u8>::from_raw_parts(bytes, 2_usize)).cloned();
+        EXPECT_EQ(source.next().unwrap(), u8(3));
+        EXPECT_EQ(source.next_back().unwrap(), u8(5));
+        auto copied = iter::into_iter(mut_ref<u8[]>::from_raw_parts(bytes, 2_usize)).copied();
+        static_assert(rstd::mtp::same_as<decltype(copied)::Item, u8>);
+        auto value = copied.next().unwrap();
+        bytes[0]   = rstd::byte { 9 };
+        EXPECT_EQ(value, u8(3));
+        EXPECT_EQ(copied.next_back().unwrap(), u8(5));
+    }
 }

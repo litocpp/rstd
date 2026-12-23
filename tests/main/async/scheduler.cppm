@@ -17,7 +17,9 @@ struct FifoTracked {
         : value(other.value), drops(rstd::exchange(other.drops, nullptr)) {}
     auto operator=(FifoTracked&&) -> FifoTracked& = delete;
     ~FifoTracked() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -57,7 +59,9 @@ struct RegistryTracked {
     int*           drops;
 
     explicit RegistryTracked(int& drops): control(this, &destroy), drops(&drops) {}
-    static void destroy(voidp owner) { ++*static_cast<RegistryTracked*>(owner)->drops; }
+    static void destroy(voidp owner) {
+        [[unsafe]] { ++*static_cast<RegistryTracked*>(owner)->drops; }
+    }
 };
 
 TEST(RstdAsyncScheduler, TaskRegistryRetainsControlUntilLastReference) {

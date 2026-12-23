@@ -19,8 +19,10 @@ struct CloneOnly : Clone::Members<CloneOnly> {
     auto operator=(CloneOnly&&) -> CloneOnly&      = default;
 
     auto clone() const -> CloneOnly {
-        ++*clones;
-        return CloneOnly { value, *clones };
+        [[unsafe]] {
+            ++*clones;
+            return CloneOnly { value, *clones };
+        }
     }
 };
 

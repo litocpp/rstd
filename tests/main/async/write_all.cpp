@@ -27,7 +27,7 @@ struct WriteProbe {
     auto poll_write(mut_ref<WriteProbe> self, rstd::task::Context&, const Bytes& input)
         -> rstd::task::Poll<rstd::io::Result<usize>> {
         using Poll = rstd::task::Poll<rstd::io::Result<usize>>;
-        EXPECT_EQ(input.data(), self->base + self->written.to_primitive());
+        [[unsafe]] { EXPECT_EQ(input.data(), self->base + self->written.to_primitive()); }
         EXPECT_EQ(input.len(), self->expected.len() - self->written);
         for (usize i {}; i < input.len(); ++i)
             EXPECT_EQ(input[i], self->expected[self->written + i]);

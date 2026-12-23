@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 import rstd;
@@ -21,13 +22,13 @@ struct WakeState {
 };
 
 struct DropSignal {
-    std::atomic<int>* drops;
+    std::shared_ptr<std::atomic<int>> drops;
 
-    explicit DropSignal(std::atomic<int>& drops): drops(rstd::addressof(drops)) {}
+    explicit DropSignal(std::shared_ptr<std::atomic<int>> drops): drops(rstd::move(drops)) {}
     DropSignal(const DropSignal&)            = delete;
     DropSignal& operator=(const DropSignal&) = delete;
 
-    DropSignal(DropSignal&& other) noexcept: drops(rstd::exchange(other.drops, nullptr)) {}
+    DropSignal(DropSignal&&) noexcept = default;
 
     ~DropSignal() {
         if (drops != nullptr) {
@@ -77,10 +78,10 @@ auto wake_repeatedly(task::Waker waker) -> bool {
     return true;
 }
 
-auto increment_after_yields(std::atomic<int>& completed) -> async::coro<void> {
+auto increment_after_yields(std::shared_ptr<std::atomic<int>> completed) -> async::coro<void> {
     co_await async::yield_now();
     co_await async::yield_now();
-    completed.fetch_add(1, std::memory_order_release);
+    completed->fetch_add(1, std::memory_order_release);
 }
 
 auto wait_for_count(std::atomic<int>& value, int expected) -> bool {
@@ -93,21 +94,21 @@ auto wait_for_count(std::atomic<int>& value, int expected) -> bool {
     return false;
 }
 
-auto hold_external_segment(async::AnyExecutor executor,
-                           std::atomic<bool>& entered,
-                           std::atomic<bool>& release,
-                           std::atomic<bool>& resumed,
-                           DropSignal         drop_signal) -> async::coro<void> {
+auto hold_external_segment(async::AnyExecutor                 executor,
+                           std::shared_ptr<std::atomic<bool>> entered,
+                           std::shared_ptr<std::atomic<bool>> release,
+                           std::shared_ptr<std::atomic<bool>> resumed,
+                           DropSignal                         drop_signal) -> async::coro<void> {
     (void)drop_signal;
     if (! co_await executor) {
         co_return;
     }
-    entered.store(true, std::memory_order_release);
-    while (! release.load(std::memory_order_acquire)) {
+    entered->store(true, std::memory_order_release);
+    while (! release->load(std::memory_order_acquire)) {
         hint::spin_loop();
     }
     co_await async::yield_now();
-    resumed.store(true, std::memory_order_release);
+    resumed->store(true, std::memory_order_release);
 }
 
 auto wait_for_flag(std::atomic<bool>& value) -> bool {
@@ -178,7 +179,7 @@ TEST(RstdAsyncConcurrency, MultipleCallersSubmitThroughWorkerInboxes) {
     constexpr int callers        = 4;
     constexpr int tasks_per_call = 64;
     constexpr int expected_tasks = callers * tasks_per_call;
-    auto          completed      = std::atomic<int> { 0 };
+    auto          completed      = std::make_shared<std::atomic<int>>(0);
     auto runtime = async::RuntimeBuilder::multi_thread().worker_threads(usize(4)).build().unwrap();
     auto handle  = runtime.handle();
 
@@ -186,22 +187,22 @@ TEST(RstdAsyncConcurrency, MultipleCallersSubmitThroughWorkerInboxes) {
     auto second_handle = handle.clone();
     auto third_handle  = handle.clone();
     auto fourth_handle = handle.clone();
-    auto first         = thread::spawn([handle = rstd::move(first_handle), &completed] {
+    auto first         = thread::spawn([handle = rstd::move(first_handle), completed] {
                      for (int i = 0; i < tasks_per_call; ++i) {
                          (void)handle.spawn(increment_after_yields(completed));
                      }
                          }).unwrap();
-    auto second        = thread::spawn([handle = rstd::move(second_handle), &completed] {
+    auto second        = thread::spawn([handle = rstd::move(second_handle), completed] {
                       for (int i = 0; i < tasks_per_call; ++i) {
                           (void)handle.spawn(increment_after_yields(completed));
                       }
                          }).unwrap();
-    auto third         = thread::spawn([handle = rstd::move(third_handle), &completed] {
+    auto third         = thread::spawn([handle = rstd::move(third_handle), completed] {
                      for (int i = 0; i < tasks_per_call; ++i) {
                          (void)handle.spawn(increment_after_yields(completed));
                      }
                          }).unwrap();
-    auto fourth        = thread::spawn([handle = rstd::move(fourth_handle), &completed] {
+    auto fourth        = thread::spawn([handle = rstd::move(fourth_handle), completed] {
                       for (int i = 0; i < tasks_per_call; ++i) {
                           (void)handle.spawn(increment_after_yields(completed));
                       }
@@ -211,8 +212,8 @@ TEST(RstdAsyncConcurrency, MultipleCallersSubmitThroughWorkerInboxes) {
     rstd::move(second).join().unwrap();
     rstd::move(third).join().unwrap();
     rstd::move(fourth).join().unwrap();
-    EXPECT_TRUE(wait_for_count(completed, expected_tasks));
-    EXPECT_EQ(completed.load(std::memory_order_acquire), expected_tasks);
+    EXPECT_TRUE(wait_for_count(*completed, expected_tasks));
+    EXPECT_EQ(completed->load(std::memory_order_acquire), expected_tasks);
 }
 
 TEST(RstdAsyncConcurrency, ShutdownWaitsForRunningExternalSegment) {
@@ -220,13 +221,13 @@ TEST(RstdAsyncConcurrency, ShutdownWaitsForRunningExternalSegment) {
     auto executor = async::AnyExecutor::from_executor(context.executor());
     auto runtime  = Option<async::Runtime> { Some(
         async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap()) };
-    auto entered  = std::atomic<bool> { false };
-    auto release  = std::atomic<bool> { false };
-    auto resumed  = std::atomic<bool> { false };
-    auto drops    = std::atomic<int> { 0 };
+    auto entered  = std::make_shared<std::atomic<bool>>(false);
+    auto release  = std::make_shared<std::atomic<bool>>(false);
+    auto resumed  = std::make_shared<std::atomic<bool>>(false);
+    auto drops    = std::make_shared<std::atomic<int>>(0);
     auto joined   = (*runtime).spawn(
         hold_external_segment(executor.clone(), entered, release, resumed, DropSignal { drops }));
-    auto executor_thread = thread::spawn([&context] {
+    auto executor_thread = thread::spawn([context = rstd::move(context)]() mutable {
                                for (;;) {
                                    if (context.run_ready() != usize()) {
                                        return true;
@@ -235,19 +236,19 @@ TEST(RstdAsyncConcurrency, ShutdownWaitsForRunningExternalSegment) {
                                }
                            }).unwrap();
 
-    ASSERT_TRUE(wait_for_flag(entered));
-    EXPECT_EQ(drops.load(std::memory_order_acquire), 0);
-    auto releaser = thread::spawn([&release] {
+    ASSERT_TRUE(wait_for_flag(*entered));
+    EXPECT_EQ(drops->load(std::memory_order_acquire), 0);
+    auto releaser = thread::spawn([release] {
                         thread::sleep(time::Duration::from_millis(u64(2)));
-                        release.store(true, std::memory_order_release);
+                        release->store(true, std::memory_order_release);
                     }).unwrap();
     runtime       = None();
 
     (void)rstd::move(releaser).join().unwrap();
     EXPECT_TRUE(rstd::move(executor_thread).join().unwrap());
     EXPECT_TRUE(joined.is_finished());
-    EXPECT_FALSE(resumed.load(std::memory_order_acquire));
-    EXPECT_EQ(drops.load(std::memory_order_acquire), 1);
+    EXPECT_FALSE(resumed->load(std::memory_order_acquire));
+    EXPECT_EQ(drops->load(std::memory_order_acquire), 1);
     auto result = async::block_on(rstd::move(joined));
     ASSERT_TRUE(result.is_err());
     EXPECT_TRUE(rstd::move(result).unwrap_err().is_aborted());

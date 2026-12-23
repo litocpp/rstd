@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 
@@ -11,19 +12,19 @@ TEST(BlockingTaskGroup, RejectsInvalidConfiguration) {
 }
 
 TEST(BlockingTaskGroup, PreservesSubmissionOrderWithBoundedConcurrency) {
-    auto             group = thread::BlockingTaskGroup<int>::make(usize(3), usize(4)).unwrap();
-    std::atomic<int> active { 0 };
-    std::atomic<int> maximum { 0 };
+    auto group   = thread::BlockingTaskGroup<int>::make(usize(3), usize(4)).unwrap();
+    auto active  = std::make_shared<std::atomic<int>>(0);
+    auto maximum = std::make_shared<std::atomic<int>>(0);
 
     for (int index = 0; index < 8; ++index) {
-        auto submitted = group.submit([index, &active, &maximum] {
-            auto current  = active.fetch_add(1) + 1;
-            auto observed = maximum.load();
-            while (observed < current && ! maximum.compare_exchange_weak(observed, current)) {
+        auto submitted = group.submit([index, active, maximum] {
+            auto current  = active->fetch_add(1) + 1;
+            auto observed = maximum->load();
+            while (observed < current && ! maximum->compare_exchange_weak(observed, current)) {
             }
             thread::sleep(
                 time::Duration::from_millis(u64(static_cast<rstd::uint64_t>((8 - index) * 2))));
-            active.fetch_sub(1);
+            active->fetch_sub(1);
             return index * 10;
         });
         ASSERT_TRUE(submitted.is_ok());
@@ -32,8 +33,8 @@ TEST(BlockingTaskGroup, PreservesSubmissionOrderWithBoundedConcurrency) {
 
     auto outcomes = rstd::move(group).join();
     ASSERT_EQ(outcomes.len(), usize(8));
-    EXPECT_LE(maximum.load(), 3);
-    EXPECT_GT(maximum.load(), 1);
+    EXPECT_LE(maximum->load(), 3);
+    EXPECT_GT(maximum->load(), 1);
     for (auto index = usize(); index < outcomes.len(); ++index) {
         EXPECT_TRUE(outcomes[index].is_completed());
         EXPECT_FALSE(outcomes[index].is_cancelled());
@@ -42,45 +43,46 @@ TEST(BlockingTaskGroup, PreservesSubmissionOrderWithBoundedConcurrency) {
 }
 
 TEST(BlockingTaskGroup, CancelWakesBlockedSubmitAndJoinsRunningTask) {
-    auto              group = thread::BlockingTaskGroup<int>::make(usize(1), usize(1)).unwrap();
-    auto              cancel_handle = group.cancel_handle();
-    std::atomic<bool> entered { false };
-    std::atomic<bool> release { false };
+    auto group         = thread::BlockingTaskGroup<int>::make(usize(1), usize(1)).unwrap();
+    auto cancel_handle = group.cancel_handle();
+    auto entered       = std::make_shared<std::atomic<bool>>(false);
+    auto release       = std::make_shared<std::atomic<bool>>(false);
 
     ASSERT_TRUE(group
-                    .submit([&] {
-                        entered.store(true);
-                        while (! release.load()) thread::yield_now();
+                    .submit([entered, release] {
+                        entered->store(true);
+                        while (! release->load()) thread::yield_now();
                         return 1;
                     })
                     .is_ok());
-    while (! entered.load()) thread::yield_now();
+    while (! entered->load()) thread::yield_now();
     ASSERT_TRUE(group
                     .submit([] {
                         return 2;
                     })
                     .is_ok());
 
-    std::atomic<bool> submit_finished { false };
-    auto              submitter =
-        thread::spawn([&] {
+    auto submit_finished = std::make_shared<std::atomic<bool>>(false);
+    auto submitter =
+        thread::spawn([submit_finished, group = rstd::move(group)]() mutable {
             auto result = group.submit([] {
                 return 3;
             });
             EXPECT_TRUE(result.is_err());
             EXPECT_EQ(result.unwrap_err_unchecked(), thread::BlockingSubmitError::Cancelled);
-            submit_finished.store(true);
+            submit_finished->store(true);
+            return rstd::move(group);
         }).unwrap();
 
     thread::sleep(time::Duration::from_millis(u64(5)));
-    EXPECT_FALSE(submit_finished.load());
+    EXPECT_FALSE(submit_finished->load());
     EXPECT_FALSE(cancel_handle.is_cancelled());
     EXPECT_EQ(cancel_handle.cancel_pending(), usize(1));
     EXPECT_TRUE(cancel_handle.is_cancelled());
-    release.store(true);
-    rstd::move(submitter).join().unwrap();
+    release->store(true);
+    auto submitted_group = rstd::move(submitter).join().unwrap();
 
-    auto outcomes = rstd::move(group).join();
+    auto outcomes = rstd::move(submitted_group).join();
     ASSERT_EQ(outcomes.len(), usize(2));
     EXPECT_TRUE(outcomes[usize()].is_completed());
     EXPECT_EQ(*outcomes[usize()].value(), 1);
@@ -115,27 +117,27 @@ TEST(BlockingTaskGroup, CloseDrainsAcceptedTasksAndRejectsNewOnes) {
 }
 
 TEST(BlockingTaskGroup, DestructorCancelsQueuedAndJoinsRunningTask) {
-    std::atomic<bool> entered { false };
-    std::atomic<bool> release { false };
-    std::atomic<bool> completed { false };
+    auto entered   = std::make_shared<std::atomic<bool>>(false);
+    auto release   = std::make_shared<std::atomic<bool>>(false);
+    auto completed = std::make_shared<std::atomic<bool>>(false);
 
-    auto releaser = thread::spawn([&] {
-                        while (! entered.load()) thread::yield_now();
+    auto releaser = thread::spawn([entered, release] {
+                        while (! entered->load()) thread::yield_now();
                         thread::sleep(time::Duration::from_millis(u64(5)));
-                        release.store(true);
+                        release->store(true);
                     }).unwrap();
 
     {
         auto group = thread::BlockingTaskGroup<int>::make(usize(1), usize(1)).unwrap();
         ASSERT_TRUE(group
-                        .submit([&] {
-                            entered.store(true);
-                            while (! release.load()) thread::yield_now();
-                            completed.store(true);
+                        .submit([entered, release, completed] {
+                            entered->store(true);
+                            while (! release->load()) thread::yield_now();
+                            completed->store(true);
                             return 1;
                         })
                         .is_ok());
-        while (! entered.load()) thread::yield_now();
+        while (! entered->load()) thread::yield_now();
         ASSERT_TRUE(group
                         .submit([] {
                             return 2;
@@ -144,5 +146,5 @@ TEST(BlockingTaskGroup, DestructorCancelsQueuedAndJoinsRunningTask) {
     }
 
     rstd::move(releaser).join().unwrap();
-    EXPECT_TRUE(completed.load());
+    EXPECT_TRUE(completed->load());
 }

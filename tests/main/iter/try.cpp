@@ -108,13 +108,17 @@ TEST(IterTry, PartitionStopsAtFirstViolation) {
 struct ReduceItem {
     int  value;
     int* alive;
-    ReduceItem(int n, int& count): value(n), alive(&count) { ++*alive; }
+    ReduceItem(int n, int& count): value(n), alive(&count) {
+        [[unsafe]] { ++*alive; }
+    }
     ReduceItem(ReduceItem&& other)
         : value(other.value), alive(rstd::exchange(other.alive, nullptr)) {}
     ReduceItem(const ReduceItem&)               = delete;
     auto operator=(ReduceItem&&) -> ReduceItem& = delete;
     ~ReduceItem() {
-        if (alive) --*alive;
+        [[unsafe]] {
+            if (alive) --*alive;
+        }
     }
 };
 

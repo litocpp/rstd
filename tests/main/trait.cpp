@@ -432,7 +432,7 @@ struct CustomNe {
     int* calls;
     auto eq(const int&) const noexcept -> bool { return true; }
     auto ne(const int&) const noexcept -> bool {
-        ++*calls;
+        [[unsafe]] { ++*calls; }
         return false;
     }
 };
@@ -576,8 +576,11 @@ TEST(Trait, ExternalImplOverridesInClass) {
 using rstd::boxed::Box;
 TEST(Trait, Dyn) {
     using namespace rstd;
-    auto b = Box<dyn<DisplayTrait>>::from_raw(dyn<DisplayTrait>::from_ptr(new TestClass { 42 }));
-    std::ostringstream oss;
-    b->display(oss);
-    EXPECT_EQ(oss.str(), "TestClass(42)");
+    [[unsafe]] {
+        auto b =
+            Box<dyn<DisplayTrait>>::from_raw(dyn<DisplayTrait>::from_ptr(new TestClass { 42 }));
+        std::ostringstream oss;
+        b->display(oss);
+        EXPECT_EQ(oss.str(), "TestClass(42)");
+    }
 }

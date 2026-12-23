@@ -12,7 +12,9 @@ namespace
 {
 
 auto text(const ::alloc::string::String& value) -> std::string {
-    return { reinterpret_cast<const char*>(value.as_raw_ptr()), value.len().to_primitive() };
+    [[unsafe]] {
+        return { reinterpret_cast<const char*>(value.as_raw_ptr()), value.len().to_primitive() };
+    }
 }
 
 struct StringWriter {
@@ -21,11 +23,13 @@ struct StringWriter {
     rstd::size_t             reject_on {};
 
     static auto write(void* context, const rstd::uint8_t* bytes, rstd::size_t length) -> bool {
-        auto& self = *static_cast<StringWriter*>(context);
-        self.chunks.emplace_back(reinterpret_cast<const char*>(bytes), length);
-        if (self.chunks.size() == self.reject_on) return false;
-        self.output.append(self.chunks.back());
-        return true;
+        [[unsafe]] {
+            auto& self = *static_cast<StringWriter*>(context);
+            self.chunks.emplace_back(reinterpret_cast<const char*>(bytes), length);
+            if (self.chunks.size() == self.reject_on) return false;
+            self.output.append(self.chunks.back());
+            return true;
+        }
     }
 };
 
@@ -77,26 +81,28 @@ TEST(JsonSerialize, DisplayUsesTheSameEmitter) {
 TEST(JsonSerialize, QuotesEveryControlCharacterWithoutChangingUnicode) {
     auto bytes = ::alloc::vec::Vec<u8>::make();
     for (usize index {}; index < usize(32); ++index) bytes.push(rstd::as_cast<u8>(index));
-    auto input = ::alloc::string::String::from_utf8_unchecked(rstd::move(bytes));
-    input.push_str("\"\\/\x7f \xc2\x80\xc2\x85\xe2\x80\xa8\xe2\x80\xa9\xf0\x9f\x98\x80"_str);
-    const std::string expected =
-        "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007"
-        "\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f"
-        "\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017"
-        "\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"
-        "\\\"\\\\/\x7f \xc2\x80\xc2\x85\xe2\x80\xa8\xe2\x80\xa9\xf0\x9f\x98\x80\"";
+    [[unsafe]] {
+        auto input = ::alloc::string::String::from_utf8_unchecked(rstd::move(bytes));
+        input.push_str("\"\\/\x7f \xc2\x80\xc2\x85\xe2\x80\xa8\xe2\x80\xa9\xf0\x9f\x98\x80"_str);
+        const std::string expected =
+            "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007"
+            "\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f"
+            "\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017"
+            "\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"
+            "\\\"\\\\/\x7f \xc2\x80\xc2\x85\xe2\x80\xa8\xe2\x80\xa9\xf0\x9f\x98\x80\"";
 
-    StringWriter   writer;
-    fmt::Formatter formatter(&writer, StringWriter::write);
-    ASSERT_TRUE(write_quoted_string(formatter, input.as_str()));
-    EXPECT_EQ(writer.output, expected);
-    EXPECT_EQ(text(quote_string(input.as_str())), expected);
-    EXPECT_EQ(text(encode_direct(input).unwrap()), expected);
-    EXPECT_EQ(text(encode(input).unwrap()), expected);
-    auto value = to_value(input).unwrap();
-    EXPECT_EQ(text(to_string(value)), expected);
-    EXPECT_EQ(text(rstd::format("{}", value)), expected);
-    EXPECT_EQ(from_str(quote_string(input.as_str()).as_str()).unwrap(), value);
+        StringWriter   writer;
+        fmt::Formatter formatter(&writer, StringWriter::write);
+        ASSERT_TRUE(write_quoted_string(formatter, input.as_str()));
+        EXPECT_EQ(writer.output, expected);
+        EXPECT_EQ(text(quote_string(input.as_str())), expected);
+        EXPECT_EQ(text(encode_direct(input).unwrap()), expected);
+        EXPECT_EQ(text(encode(input).unwrap()), expected);
+        auto value = to_value(input).unwrap();
+        EXPECT_EQ(text(to_string(value)), expected);
+        EXPECT_EQ(text(rstd::format("{}", value)), expected);
+        EXPECT_EQ(from_str(quote_string(input.as_str()).as_str()).unwrap(), value);
+    }
 }
 
 TEST(JsonSerialize, WritesEmptyStringsAndBatchesLongOrdinarySpans) {

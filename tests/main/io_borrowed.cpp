@@ -24,7 +24,9 @@ struct rstd::Impl<io::Read, BorrowedTestReader> : ImplBase<BorrowedTestReader> {
     auto read_buf(io::BorrowedCursor cursor) -> io::Result<empty> {
         auto& self         = this->self();
         self.capacity_seen = cursor.capacity();
-        self.destination   = reinterpret_cast<const byte*>(cursor.as_uninit().as_raw_ptr());
+        [[unsafe]] {
+            self.destination = reinterpret_cast<const byte*>(cursor.as_uninit().as_raw_ptr());
+        }
         if (self.initialize) {
             // A backend requiring initialized input writes a marker into unused capacity.
             auto target = cursor.ensure_init();
@@ -34,9 +36,11 @@ struct rstd::Impl<io::Read, BorrowedTestReader> : ImplBase<BorrowedTestReader> {
             }
         }
         auto count = min(min(self.source.len() - self.position, cursor.capacity()), self.chunk);
-        if (count != usize())
-            cursor.append(slice<u8>::from_raw_parts(
-                self.source.as_raw_ptr() + self.position.to_primitive(), count));
+        [[unsafe]] {
+            if (count != usize())
+                cursor.append(slice<u8>::from_raw_parts(
+                    self.source.as_raw_ptr() + self.position.to_primitive(), count));
+        }
         self.position += count;
         if (self.calls++ == usize()) {
             if (self.fail_first)
@@ -58,7 +62,10 @@ struct rstd::Impl<io::ReadAt, BorrowedTestAt> : ImplBase<BorrowedTestAt> {
         if (offset >= u64(8)) return Ok(empty {});
         auto count = min(cursor.capacity(), usize(8) - usize(offset.to_primitive()));
         if (this->self().retry) count = min(count, usize(2));
-        cursor.append(slice<u8>::from_raw_parts(input.as_raw_ptr() + offset.to_primitive(), count));
+        [[unsafe]] {
+            cursor.append(
+                slice<u8>::from_raw_parts(input.as_raw_ptr() + offset.to_primitive(), count));
+        }
         if (this->self().retry) {
             if (this->self().calls++ == usize())
                 return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::Interrupted }));
@@ -75,7 +82,7 @@ TEST(IoBorrowed, CursorBoundsReborrowAndInitialization) {
     {
         auto cursor = buffer.unfilled();
         EXPECT_FALSE(cursor.advance(usize(1)));
-        EXPECT_FALSE(cursor.advance_unchecked(usize(9)));
+        [[unsafe]] { EXPECT_FALSE(cursor.advance_unchecked(usize(9))); }
         {
             auto limited     = cursor.limit(usize(3));
             auto initialized = limited.ensure_init();
@@ -106,16 +113,19 @@ TEST(IoBorrowed, CursorBoundsReborrowAndInitialization) {
 
 TEST(IoBorrowed, InitializedStorageIsNotClearedAndZeroCapacityWorks) {
     byte bytes[2] { byte('a'), byte('b') };
-    auto buffer = io::BorrowedBuf::from_initialized(mut_ref<u8[]>::from_raw_parts(bytes, usize(2)));
-    auto cursor = buffer.unfilled();
-    EXPECT_EQ(cursor.ensure_init()[usize(1)], u8('b'));
-    EXPECT_TRUE(cursor.advance(usize(2)));
-    EXPECT_EQ(buffer.filled(), "ab"_bytes);
-    auto zero     = io::BorrowedBuf::from_uninit(mut_ref<MaybeUninit<byte>[]>());
-    auto no_space = zero.unfilled();
-    EXPECT_TRUE(no_space.advance(usize()));
-    EXPECT_TRUE(no_space.ensure_init().is_empty());
-    no_space.append(""_bytes);
+    [[unsafe]] {
+        auto buffer =
+            io::BorrowedBuf::from_initialized(mut_ref<u8[]>::from_raw_parts(bytes, usize(2)));
+        auto cursor = buffer.unfilled();
+        EXPECT_EQ(cursor.ensure_init()[usize(1)], u8('b'));
+        EXPECT_TRUE(cursor.advance(usize(2)));
+        EXPECT_EQ(buffer.filled(), "ab"_bytes);
+        auto zero     = io::BorrowedBuf::from_uninit(mut_ref<MaybeUninit<byte>[]>());
+        auto no_space = zero.unfilled();
+        EXPECT_TRUE(no_space.advance(usize()));
+        EXPECT_TRUE(no_space.ensure_init().is_empty());
+        no_space.append(""_bytes);
+    }
 }
 
 TEST(IoBorrowed, ReadToEndPublishesPartialErrorAndInterruptedProgress) {
@@ -192,8 +202,10 @@ TEST(IoBorrowed, BufReaderRetainsRemainderOfPartialError) {
 TEST(IoBorrowed, ReadExactAtRetriesPartialProgressAtCorrectOffset) {
     BorrowedTestAt source { .retry = true };
     byte           bytes[5] {};
-    io::read_exact_at(source, mut_ref<u8[]>::from_raw_parts(bytes, usize(5)), u64(1)).unwrap();
-    EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(5)), "bcdef"_bytes);
+    [[unsafe]] {
+        io::read_exact_at(source, mut_ref<u8[]>::from_raw_parts(bytes, usize(5)), u64(1)).unwrap();
+        EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(5)), "bcdef"_bytes);
+    }
 }
 
 TEST(IoBorrowed, RangeAndSharedReadAtAccountForPartialError) {
@@ -219,7 +231,7 @@ TEST(IoBorrowed, DynReadWritesOnlyFilledPrefix) {
     handle->read_buf(buffer.unfilled()).unwrap();
     EXPECT_EQ(buffer.filled(), "abc"_bytes);
     EXPECT_EQ(buffer.initialized_len(), usize(3));
-    EXPECT_EQ(bytes.as_ptr().as_byte_ptr()[31], byte(0xa5));
+    [[unsafe]] { EXPECT_EQ(bytes.as_ptr().as_byte_ptr()[31], byte(0xa5)); }
 }
 
 TEST(IoBorrowed, SizeHintsRemainHints) {
@@ -281,12 +293,12 @@ TEST(IoBorrowed, CursorWritesThroughTypedSlots) {
         slots[usize(1)].write(byte('b'));
     }
     EXPECT_FALSE(cursor.advance(usize(2)));
-    EXPECT_TRUE(cursor.advance_unchecked(usize(2)));
+    [[unsafe]] { EXPECT_TRUE(cursor.advance_unchecked(usize(2))); }
     EXPECT_EQ(buffer.filled(), "ab"_bytes);
     auto tail = cursor.as_uninit();
     EXPECT_EQ(tail.len(), usize(2));
     tail[usize()].write(byte('c'));
-    EXPECT_TRUE(cursor.advance_unchecked(usize(1)));
+    [[unsafe]] { EXPECT_TRUE(cursor.advance_unchecked(usize(1))); }
     EXPECT_EQ(buffer.filled(), "abc"_bytes);
 }
 
@@ -300,7 +312,7 @@ TEST(IoBorrowed, SpareCapacityExposesMaybeUninitSlots) {
         buffer.unfilled().append("abc"_bytes);
         EXPECT_EQ(buffer.filled(), "abc"_bytes);
         EXPECT_EQ(output.as_slice(), "pre"_bytes);
-        output.set_len_unchecked(output.len() + buffer.len());
+        [[unsafe]] { output.set_len_unchecked(output.len() + buffer.len()); }
     }
     EXPECT_EQ(output.as_slice(), "preabc"_bytes);
 }
@@ -314,7 +326,7 @@ TEST(IoBorrowed, RepeatInitializesTypedStorageAndHonorsLimit) {
     EXPECT_TRUE(as<io::Read>(reader).read_buf(cursor.limit(usize(4))).is_ok());
     EXPECT_EQ(buffer.filled(), "xxxx"_bytes);
     EXPECT_EQ(buffer.initialized_len(), usize(4));
-    EXPECT_EQ(storage[usize(4)].assume_init_read(), byte('!'));
+    [[unsafe]] { EXPECT_EQ(storage[usize(4)].assume_init_read(), byte('!')); }
 }
 
 #if __has_feature(memory_sanitizer)
@@ -421,7 +433,7 @@ TEST(IoBorrowed, ReadOnlyDefaultInitializesOnceAndPreservesExistingBytes) {
     rstd::array<MaybeUninit<byte>, 4> storage;
     storage[usize()].write(byte('!'));
     auto buffer = io::BorrowedBuf::from_uninit(storage.as_mut_slice());
-    buffer.set_init_unchecked(usize(1));
+    [[unsafe]] { buffer.set_init_unchecked(usize(1)); }
     InitializedOnlyReader reader;
     as<io::Read>(reader).read_buf(buffer.unfilled()).unwrap();
     EXPECT_EQ(reader.zeroes, usize(3));
@@ -432,10 +444,12 @@ TEST(IoBorrowed, ReadOnlyDefaultInitializesOnceAndPreservesExistingBytes) {
     EXPECT_EQ(reader.zeroes, usize(3));
     EXPECT_EQ(buffer.len(), usize(1));
     byte existing[2] { byte('a'), byte('b') };
-    auto initialized =
-        io::BorrowedBuf::from_initialized(mut_ref<u8[]>::from_raw_parts(existing, usize(2)));
-    as<io::Read>(reader).read_buf(initialized.unfilled()).unwrap();
-    EXPECT_EQ(reader.zeroes, usize(3));
+    [[unsafe]] {
+        auto initialized =
+            io::BorrowedBuf::from_initialized(mut_ref<u8[]>::from_raw_parts(existing, usize(2)));
+        as<io::Read>(reader).read_buf(initialized.unfilled()).unwrap();
+        EXPECT_EQ(reader.zeroes, usize(3));
+    }
 }
 
 TEST(IoBorrowed, ReadOnlyDefaultRejectsExcessiveCountsAndDoesNotAdvanceOnError) {
@@ -464,8 +478,11 @@ TEST(IoBorrowed, InClassDefaultsSupportEitherEntryPoint) {
     EXPECT_EQ(buffer.filled(), "r"_bytes);
     byte               bytes[2] { byte('!'), byte('!') };
     InClassReadBufOnly buffered;
-    EXPECT_EQ(as<io::Read>(buffered).read(mut_ref<u8[]>::from_raw_parts(bytes, usize(2))).unwrap(),
-              usize(1));
+    [[unsafe]] {
+        EXPECT_EQ(
+            as<io::Read>(buffered).read(mut_ref<u8[]>::from_raw_parts(bytes, usize(2))).unwrap(),
+            usize(1));
+    }
     EXPECT_EQ(bytes[0], byte('b'));
     EXPECT_EQ(bytes[1], byte('!'));
 }
@@ -498,7 +515,9 @@ template<typename Trait>
 void check_dual_read_dispatch() {
     auto reader = Box<dyn<Trait>>::make(DualEntryReader {});
     byte bytes[1] {};
-    EXPECT_EQ(reader->read(mut_ref<u8[]>::from_raw_parts(bytes, usize(1))).unwrap(), usize(1));
+    [[unsafe]] {
+        EXPECT_EQ(reader->read(mut_ref<u8[]>::from_raw_parts(bytes, usize(1))).unwrap(), usize(1));
+    }
     EXPECT_EQ(bytes[0], byte('r'));
     rstd::array<MaybeUninit<byte>, 1> storage;
     auto                              buffer = io::BorrowedBuf::from_uninit(storage.as_mut_slice());
@@ -515,13 +534,19 @@ TEST(IoBorrowed, DynamicReadAndCompositionsKeepBothEntryPoints) {
 TEST(IoBorrowed, BufReaderOrdinaryReadUsesInnerReadWhenBypassing) {
     auto reader = io::BufReader(DualEntryReader {}, usize(2));
     byte bytes[4] {};
-    EXPECT_EQ(as<io::Read>(reader).read(mut_ref<u8[]>::from_raw_parts(bytes, usize(4))).unwrap(),
-              usize(1));
+    [[unsafe]] {
+        EXPECT_EQ(
+            as<io::Read>(reader).read(mut_ref<u8[]>::from_raw_parts(bytes, usize(4))).unwrap(),
+            usize(1));
+    }
     EXPECT_EQ(bytes[0], byte('r'));
     EXPECT_EQ(reader.get_ref().read_calls, usize(1));
     EXPECT_EQ(reader.get_ref().read_buf_calls, usize());
-    EXPECT_EQ(as<io::Read>(reader).read(mut_ref<u8[]>::from_raw_parts(bytes, usize(1))).unwrap(),
-              usize(1));
+    [[unsafe]] {
+        EXPECT_EQ(
+            as<io::Read>(reader).read(mut_ref<u8[]>::from_raw_parts(bytes, usize(1))).unwrap(),
+            usize(1));
+    }
     EXPECT_EQ(bytes[0], byte('b'));
     EXPECT_EQ(reader.get_ref().read_buf_calls, usize(1));
 }
@@ -536,31 +561,35 @@ TEST(IoBorrowed, FileCopyAndInitializedReadsPreservePositionAndTail) {
     auto file = fs::File::open(target.as_path()).unwrap();
     byte bytes[8];
     mem::memset(bytes, u8('!'), usize(8));
-    auto destination = mut_ref<u8[]>::from_raw_parts(bytes, usize(8));
-    EXPECT_EQ(as<io::Read>(file).read(destination).unwrap(), usize(6));
-    EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(8)), "abcdef!!"_bytes);
-    EXPECT_EQ(as<io::ReadAt>(file).read_at(destination, u64(4)).unwrap(), usize(2));
-    EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(8)), "efcdef!!"_bytes);
-    EXPECT_EQ(io::stream_position(file).unwrap(), u64(6));
-    auto range =
-        io::RangeReader::make(io::SharedReadAt::make(file.try_clone().unwrap()), u64(1), u64(3))
-            .unwrap();
-    EXPECT_EQ(as<io::Read>(range).read(destination).unwrap(), usize(3));
-    EXPECT_EQ(range.position(), u64(3));
-    EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(8)), "bcddef!!"_bytes);
-    EXPECT_EQ(io::stream_position(file).unwrap(), u64(6));
+    [[unsafe]] {
+        auto destination = mut_ref<u8[]>::from_raw_parts(bytes, usize(8));
+        EXPECT_EQ(as<io::Read>(file).read(destination).unwrap(), usize(6));
+        EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(8)), "abcdef!!"_bytes);
+        EXPECT_EQ(as<io::ReadAt>(file).read_at(destination, u64(4)).unwrap(), usize(2));
+        EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(8)), "efcdef!!"_bytes);
+        EXPECT_EQ(io::stream_position(file).unwrap(), u64(6));
+        auto range =
+            io::RangeReader::make(io::SharedReadAt::make(file.try_clone().unwrap()), u64(1), u64(3))
+                .unwrap();
+        EXPECT_EQ(as<io::Read>(range).read(destination).unwrap(), usize(3));
+        EXPECT_EQ(range.position(), u64(3));
+        EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(8)), "bcddef!!"_bytes);
+        EXPECT_EQ(io::stream_position(file).unwrap(), u64(6));
+    }
 }
 
 TEST(IoBorrowed, ReadExactUsesOrdinaryReadAndChecksReturnedCounts) {
     DualEntryReader reader;
     byte            bytes[3] {};
-    auto            output = mut_ref<u8[]>::from_raw_parts(bytes, usize(3));
-    io::read_exact(reader, output).unwrap();
-    EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(3)), "rrr"_bytes);
-    EXPECT_EQ(reader.read_calls, usize(3));
-    EXPECT_EQ(reader.read_buf_calls, usize());
-    InitializedOnlyReader excessive { .excessive = true };
-    auto                  result = io::read_exact(excessive, output);
-    ASSERT_TRUE(result.is_err());
-    EXPECT_EQ(result.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidData });
+    [[unsafe]] {
+        auto output = mut_ref<u8[]>::from_raw_parts(bytes, usize(3));
+        io::read_exact(reader, output).unwrap();
+        EXPECT_EQ(slice<u8>::from_raw_parts(bytes, usize(3)), "rrr"_bytes);
+        EXPECT_EQ(reader.read_calls, usize(3));
+        EXPECT_EQ(reader.read_buf_calls, usize());
+        InitializedOnlyReader excessive { .excessive = true };
+        auto                  result = io::read_exact(excessive, output);
+        ASSERT_TRUE(result.is_err());
+        EXPECT_EQ(result.unwrap_err().kind(), io::ErrorKind { io::ErrorKind::InvalidData });
+    }
 }

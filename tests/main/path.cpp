@@ -138,15 +138,17 @@ TEST(Path, NativePathOperationsPreserveBytes) {
     const rstd::byte input[] = { rstd::byte('/'), rstd::byte(0xff), rstd::byte('/'),
                                  rstd::byte('.'), rstd::byte('/'),  rstd::byte('a'),
                                  rstd::byte('.'), rstd::byte('x') };
-    auto             os      = rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked(
-        rstd::slice<rstd::u8>::from_raw_parts(input, rstd::usize(sizeof(input))));
-    auto path = rstd::ref<Path>(os).normalize_lexically().unwrap();
-    EXPECT_TRUE(path.set_extension(rstd::ref<rstd::ffi::OsStr>("pkg"_str)));
-    const rstd::byte expected[] = { rstd::byte('/'), rstd::byte(0xff), rstd::byte('/'),
-                                    rstd::byte('a'), rstd::byte('.'),  rstd::byte('p'),
-                                    rstd::byte('k'), rstd::byte('g') };
-    EXPECT_EQ(path.as_path().as_os_str().as_encoded_bytes(),
-              rstd::slice<rstd::u8>::from_raw_parts(expected, rstd::usize(sizeof(expected))));
+    [[unsafe]] {
+        auto os = rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked(
+            rstd::slice<rstd::u8>::from_raw_parts(input, rstd::usize(sizeof(input))));
+        auto path = rstd::ref<Path>(os).normalize_lexically().unwrap();
+        EXPECT_TRUE(path.set_extension(rstd::ref<rstd::ffi::OsStr>("pkg"_str)));
+        const rstd::byte expected[] = { rstd::byte('/'), rstd::byte(0xff), rstd::byte('/'),
+                                        rstd::byte('a'), rstd::byte('.'),  rstd::byte('p'),
+                                        rstd::byte('k'), rstd::byte('g') };
+        EXPECT_EQ(path.as_path().as_os_str().as_encoded_bytes(),
+                  rstd::slice<rstd::u8>::from_raw_parts(expected, rstd::usize(sizeof(expected))));
+    }
 }
 
 TEST(Path, IsSafeRelative) {
@@ -300,14 +302,16 @@ TEST(Path, ValueEqualityUsesComponents) {
 }
 
 TEST(Path, ValueEqualitySupportsNonUtf8) {
-    auto left =
-        rstd::ref<Path>(rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("a/\xff"_bytes));
-    auto same =
-        rstd::ref<Path>(rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("a/\xff"_bytes));
-    auto different =
-        rstd::ref<Path>(rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("a/\xfe"_bytes));
-    EXPECT_TRUE(left == same);
-    EXPECT_FALSE(left == different);
+    [[unsafe]] {
+        auto left = rstd::ref<Path>(
+            rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("a/\xff"_bytes));
+        auto same = rstd::ref<Path>(
+            rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("a/\xff"_bytes));
+        auto different = rstd::ref<Path>(
+            rstd::ref<rstd::ffi::OsStr>::from_encoded_bytes_unchecked("a/\xfe"_bytes));
+        EXPECT_TRUE(left == same);
+        EXPECT_FALSE(left == different);
+    }
 }
 
 TEST(Path, HasRoot) {

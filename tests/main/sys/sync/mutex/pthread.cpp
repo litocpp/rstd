@@ -31,16 +31,18 @@ TEST(MutexPthread, DestructorDoesNotHangIfLockedElsewhere) {
         std::atomic<bool> locked { false };
         std::atomic<bool> proceed { false };
 
-        t = new std::thread([&] {
-            pm.lock();
-            locked.store(true, std::memory_order_release);
-            while (! proceed.load(std::memory_order_acquire)) {
-                std::this_thread::yield();
-            }
-            // Note: we intentionally do not unlock here, keeping the mutex locked,
-            // then the main thread destroys the object to trigger destructor logic.
-            // The thread does not access pm before exiting (avoid use-after-free).
-        });
+        [[unsafe]] {
+            t = new std::thread([&] {
+                pm.lock();
+                locked.store(true, std::memory_order_release);
+                while (! proceed.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                // Note: we intentionally do not unlock here, keeping the mutex locked,
+                // then the main thread destroys the object to trigger destructor logic.
+                // The thread does not access pm before exiting (avoid use-after-free).
+            });
+        }
 
         while (! locked.load(std::memory_order_acquire)) {
             std::this_thread::yield();
@@ -55,8 +57,10 @@ TEST(MutexPthread, DestructorDoesNotHangIfLockedElsewhere) {
         // Trigger destruction: if the destructor is wrong (e.g., deadlock/hang), this will hang
     }
 
-    t->join();
-    delete t;
+    [[unsafe]] {
+        t->join();
+        delete t;
+    }
     SUCCEED();
 }
 #endif // !__has_feature(address_sanitizer)

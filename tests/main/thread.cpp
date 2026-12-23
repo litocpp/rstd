@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 import rstd;
@@ -71,21 +72,21 @@ TEST(Thread, Sleep) {
 
 #if ! __has_feature(address_sanitizer)
 TEST(Thread, MultipleThreads) {
-    auto counter = std::atomic<int>(0);
+    auto counter = std::make_shared<std::atomic<int>>(0);
     {
-        auto handle1 = thread::spawn([&counter] {
+        auto handle1 = thread::spawn([counter] {
                            thread::sleep(rstd::time::Duration::from_millis(u64(50)));
-                           counter++;
+                           ++*counter;
                        }).unwrap();
 
-        auto handle2 = thread::spawn([&counter] {
+        auto handle2 = thread::spawn([counter] {
                            thread::sleep(rstd::time::Duration::from_millis(u64(30)));
-                           counter++;
+                           ++*counter;
                        }).unwrap();
 
-        auto handle3 = thread::spawn([&counter] {
+        auto handle3 = thread::spawn([counter] {
                            thread::sleep(rstd::time::Duration::from_millis(u64(10)));
-                           counter++;
+                           ++*counter;
                        }).unwrap();
 
         rstd::move(handle1).join().unwrap_unchecked();
@@ -93,7 +94,7 @@ TEST(Thread, MultipleThreads) {
         rstd::move(handle3).join().unwrap_unchecked();
     }
 
-    EXPECT_EQ(counter.load(), 3);
+    EXPECT_EQ(counter->load(), 3);
 }
 #endif
 
@@ -119,19 +120,19 @@ TEST(Thread, ParkConsumesPreexistingNotification) {
 }
 
 TEST(Thread, UnparkWakesParkedThread) {
-    auto state         = std::atomic<int> {};
-    auto handle        = thread::spawn([&state] {
-                      state.store(1);
+    auto state         = std::make_shared<std::atomic<int>>();
+    auto handle        = thread::spawn([state] {
+                      state->store(1);
                       thread::park();
-                      state.store(2);
+                      state->store(2);
                          }).unwrap();
     auto parked_thread = handle.thread();
 
-    while (state.load() != 1) thread::yield_now();
+    while (state->load() != 1) thread::yield_now();
     thread::unpark(parked_thread);
 
     EXPECT_TRUE(rstd::move(handle).join().is_ok());
-    EXPECT_EQ(state.load(), 2);
+    EXPECT_EQ(state->load(), 2);
 }
 
 TEST(Thread, ParkTimeoutReturns) {
@@ -143,11 +144,11 @@ TEST(Thread, ParkTimeoutReturns) {
 }
 
 TEST(Thread, UnparkStoresSingleNotification) {
-    auto ready         = std::atomic<bool> {};
-    auto start         = std::atomic<bool> {};
-    auto handle        = thread::spawn([&ready, &start] {
-                      ready.store(true);
-                      while (! start.load()) thread::yield_now();
+    auto ready         = std::make_shared<std::atomic<bool>>();
+    auto start         = std::make_shared<std::atomic<bool>>();
+    auto handle        = thread::spawn([ready, start] {
+                      ready->store(true);
+                      while (! start->load()) thread::yield_now();
 
                       thread::park();
                       auto before = time::Instant::now();
@@ -156,10 +157,10 @@ TEST(Thread, UnparkStoresSingleNotification) {
                          }).unwrap();
     auto parked_thread = handle.thread();
 
-    while (! ready.load()) thread::yield_now();
+    while (! ready->load()) thread::yield_now();
     thread::unpark(parked_thread);
     thread::unpark(parked_thread);
-    start.store(true);
+    start->store(true);
 
     auto result = rstd::move(handle).join();
     ASSERT_TRUE(result.is_ok());

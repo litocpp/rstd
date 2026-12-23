@@ -34,7 +34,7 @@ struct ObservedUnknownVariant : Source {
     ObservedUnknownVariant(Source source, int& value): Source(rstd::move(source)), count(&value) {}
 
     auto unknown_variant(rstd::ref<rstd::str> name) const -> typename Source::error_type {
-        ++*count;
+        [[unsafe]] { ++*count; }
         return Source::unknown_variant(name);
     }
 };
@@ -555,17 +555,20 @@ struct rstd::Impl<rstd::serde::Deserialize, FlexibleRecord> {
     static auto deserialize(Deserializer& deserializer)
         -> rstd::Result<FlexibleRecord, typename Deserializer::error_type> {
         const rstd::ref<rstd::str> aliases[] = { "legacy-name"_str };
-        auto                       name      = rstd::serde::RequiredField<String>(
-            "name"_str, rstd::slice<rstd::ref<rstd::str>>::from_raw_parts(aliases, rstd::usize(1)));
-        auto note    = rstd::serde::OptionalField<String>("note"_str);
-        auto retries = rstd::serde::DefaultedField<rstd::u64>("retries"_str, rstd::u64(3));
-        auto result  = rstd::serde::deserialize_record(
-            deserializer, rstd::serde::UnknownFieldPolicy::Ignore, name, note, retries);
-        if (result.is_err()) return rstd::Err(rstd::move(result).unwrap_err_unchecked());
-        auto required = name.take(deserializer);
-        if (required.is_err()) return rstd::Err(rstd::move(required).unwrap_err_unchecked());
-        return rstd::Ok(FlexibleRecord {
-            rstd::move(required).unwrap_unchecked(), note.take(), retries.take() });
+        [[unsafe]] {
+            auto name = rstd::serde::RequiredField<String>(
+                "name"_str,
+                rstd::slice<rstd::ref<rstd::str>>::from_raw_parts(aliases, rstd::usize(1)));
+            auto note    = rstd::serde::OptionalField<String>("note"_str);
+            auto retries = rstd::serde::DefaultedField<rstd::u64>("retries"_str, rstd::u64(3));
+            auto result  = rstd::serde::deserialize_record(
+                deserializer, rstd::serde::UnknownFieldPolicy::Ignore, name, note, retries);
+            if (result.is_err()) return rstd::Err(rstd::move(result).unwrap_err_unchecked());
+            auto required = name.take(deserializer);
+            if (required.is_err()) return rstd::Err(rstd::move(required).unwrap_err_unchecked());
+            return rstd::Ok(FlexibleRecord {
+                rstd::move(required).unwrap_unchecked(), note.take(), retries.take() });
+        }
     }
 };
 
@@ -575,14 +578,16 @@ struct rstd::Impl<rstd::serde::Deserialize, InvalidRecordSchema> {
     static auto deserialize(Deserializer& deserializer)
         -> rstd::Result<InvalidRecordSchema, typename Deserializer::error_type> {
         const rstd::ref<rstd::str> aliases[] = { "second"_str };
-        auto                       first     = rstd::serde::RequiredField<String>(
-            "first"_str,
-            rstd::slice<rstd::ref<rstd::str>>::from_raw_parts(aliases, rstd::usize(1)));
-        auto second = rstd::serde::RequiredField<String>("second"_str);
-        auto result = rstd::serde::deserialize_record(
-            deserializer, rstd::serde::UnknownFieldPolicy::Reject, first, second);
-        if (result.is_err()) return rstd::Err(rstd::move(result).unwrap_err_unchecked());
-        return rstd::Ok(InvalidRecordSchema {});
+        [[unsafe]] {
+            auto first = rstd::serde::RequiredField<String>(
+                "first"_str,
+                rstd::slice<rstd::ref<rstd::str>>::from_raw_parts(aliases, rstd::usize(1)));
+            auto second = rstd::serde::RequiredField<String>("second"_str);
+            auto result = rstd::serde::deserialize_record(
+                deserializer, rstd::serde::UnknownFieldPolicy::Reject, first, second);
+            if (result.is_err()) return rstd::Err(rstd::move(result).unwrap_err_unchecked());
+            return rstd::Ok(InvalidRecordSchema {});
+        }
     }
 };
 
@@ -1303,15 +1308,18 @@ TEST(Serde, AdjacentVariantKeepsContentAndNestedFieldPaths) {
         R"({"type":"Record","message":{"secret":null}})"_str,
     };
     for (rstd::usize index; index < rstd::usize(2); ++index) {
-        auto tokens =
-            rstd::serde::to_tokens(rstd::json::from_str(inputs[index.to_primitive()]).unwrap())
-                .unwrap();
-        auto result = rstd::serde::from_tokens<AdjacentEvent>(tokens.as_slice());
-        ASSERT_TRUE(result.is_err());
-        auto path = result.as_ref().unwrap_err().path().segments();
-        ASSERT_EQ(path.len(), index + rstd::usize(1));
-        EXPECT_EQ(path[rstd::usize()].name().unwrap(), "message"_str);
-        if (index != rstd::usize()) EXPECT_EQ(path[rstd::usize(1)].name().unwrap(), "secret"_str);
+        [[unsafe]] {
+            auto tokens =
+                rstd::serde::to_tokens(rstd::json::from_str(inputs[index.to_primitive()]).unwrap())
+                    .unwrap();
+            auto result = rstd::serde::from_tokens<AdjacentEvent>(tokens.as_slice());
+            ASSERT_TRUE(result.is_err());
+            auto path = result.as_ref().unwrap_err().path().segments();
+            ASSERT_EQ(path.len(), index + rstd::usize(1));
+            EXPECT_EQ(path[rstd::usize()].name().unwrap(), "message"_str);
+            if (index != rstd::usize())
+                EXPECT_EQ(path[rstd::usize(1)].name().unwrap(), "secret"_str);
+        }
     }
 }
 

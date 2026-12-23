@@ -23,14 +23,19 @@ namespace
 {
 
 auto native_bytes(const void* data, rstd::size_t len) -> rstd::vec::Vec<rstd::u8> {
-    return rstd::vec::Vec<rstd::u8>::copy_from_bytes(rstd::slice<rstd::byte>::from_raw_parts(
-        static_cast<rstd::byte const*>(data), rstd::usize(len)));
+    [[unsafe]] {
+        return rstd::vec::Vec<rstd::u8>::copy_from_bytes(rstd::slice<rstd::byte>::from_raw_parts(
+            static_cast<rstd::byte const*>(data), rstd::usize(len)));
+    }
 }
 
 auto write_native(File& file, const char* data, rstd::size_t len) -> rstd::io::Result<rstd::usize> {
-    auto c_string = rstd::ffi::CStr::from_ptr(data);
-    auto bytes    = c_string.to_bytes();
-    return file.write(rstd::slice<rstd::u8>::from_raw_parts(bytes.as_raw_ptr(), rstd::usize(len)));
+    [[unsafe]] {
+        auto c_string = rstd::ffi::CStr::from_ptr(data);
+        auto bytes    = c_string.to_bytes();
+        return file.write(
+            rstd::slice<rstd::u8>::from_raw_parts(bytes.as_raw_ptr(), rstd::usize(len)));
+    }
 }
 
 template<rstd::size_t N>
@@ -42,15 +47,19 @@ template<rstd::size_t N>
 auto equals_native(const rstd::array<rstd::u8, N>& actual, const char* expected, rstd::size_t len)
     -> bool {
     for (rstd::size_t index = 0; index != len; ++index) {
-        if (actual[rstd::usize(index)].to_primitive() !=
-            static_cast<rstd::uint8_t>(expected[index]))
-            return false;
+        [[unsafe]] {
+            if (actual[rstd::usize(index)].to_primitive() !=
+                static_cast<rstd::uint8_t>(expected[index]))
+                return false;
+        }
     }
     return true;
 }
 
 auto path_from_c_str(const char* value) -> rstd::ref<rstd::path::Path> {
-    return rstd::ref<rstd::path::Path>(rstd::ffi::CStr::from_ptr(value).to_str().unwrap());
+    [[unsafe]] {
+        return rstd::ref<rstd::path::Path>(rstd::ffi::CStr::from_ptr(value).to_str().unwrap());
+    }
 }
 
 // RAII helper for a unique temp-file path under /tmp.
@@ -167,14 +176,16 @@ TEST(Fs, ExternalRawBufferRoundTrip) {
     const rstd::byte input[] {
         rstd::byte { 0 }, rstd::byte { 127 }, rstd::byte { 128 }, rstd::byte { 255 }
     };
-    auto readable = rstd::slice<rstd::byte>::from_raw_parts(input, rstd::usize(4));
-    EXPECT_EQ(file.write(rstd::as_u8_slice(readable)).unwrap_unchecked(), rstd::usize(4));
-    file.seek(SeekFrom::from_start(rstd::u64())).unwrap_unchecked();
+    [[unsafe]] {
+        auto readable = rstd::slice<rstd::byte>::from_raw_parts(input, rstd::usize(4));
+        EXPECT_EQ(file.write(rstd::as_u8_slice(readable)).unwrap_unchecked(), rstd::usize(4));
+        file.seek(SeekFrom::from_start(rstd::u64())).unwrap_unchecked();
 
-    rstd::byte output[4] {};
-    auto       writable = rstd::mut_ref<rstd::byte[]>::from_raw_parts(output, rstd::usize(4));
-    EXPECT_EQ(file.read(rstd::as_u8_slice_mut(writable)).unwrap_unchecked(), rstd::usize(4));
-    for (rstd::size_t index = 0; index < 4; ++index) EXPECT_EQ(output[index], input[index]);
+        rstd::byte output[4] {};
+        auto       writable = rstd::mut_ref<rstd::byte[]>::from_raw_parts(output, rstd::usize(4));
+        EXPECT_EQ(file.read(rstd::as_u8_slice_mut(writable)).unwrap_unchecked(), rstd::usize(4));
+        for (rstd::size_t index = 0; index < 4; ++index) EXPECT_EQ(output[index], input[index]);
+    }
 }
 
 TEST(Fs, NonblockAndCustomFlagsAreIndependent) {

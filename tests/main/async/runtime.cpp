@@ -24,11 +24,13 @@ struct DuplicateWakeValue {
     int* polls;
 
     auto poll(mut_ref<DuplicateWakeValue> self, task::Context& cx) -> task::Poll<int> {
-        ++*self->polls;
-        if (*self->polls == 1) {
-            cx.waker().wake_by_ref();
-            cx.waker().wake_by_ref();
-            return task::Poll<int>::Pending();
+        [[unsafe]] {
+            ++*self->polls;
+            if (*self->polls == 1) {
+                cx.waker().wake_by_ref();
+                cx.waker().wake_by_ref();
+                return task::Poll<int>::Pending();
+            }
         }
         return task::Poll<int>::Ready(29);
     }
@@ -40,7 +42,7 @@ struct CountedIntoFuture {
     int* conversions;
 
     auto into_future() -> ReadyValue {
-        ++*conversions;
+        [[unsafe]] { ++*conversions; }
         return ReadyValue { 17 };
     }
 };
@@ -51,7 +53,7 @@ struct NeverReady {
     int* polls;
 
     auto poll(mut_ref<NeverReady> self, task::Context&) -> task::Poll<int> {
-        ++*self->polls;
+        [[unsafe]] { ++*self->polls; }
         return task::Poll<int>::Pending();
     }
 };

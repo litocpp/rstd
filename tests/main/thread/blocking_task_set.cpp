@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 
@@ -11,19 +12,19 @@ TEST(BlockingTaskSet, RejectsInvalidConfiguration) {
 }
 
 TEST(BlockingTaskSet, ReceivesResultsInCompletionOrder) {
-    auto pool  = thread::ThreadPoolBuilder::make().worker_count(usize(2)).build().unwrap();
-    auto tasks = thread::BlockingTaskSet<int>::make(pool.handle(), usize(2)).unwrap();
-    std::atomic<bool> first_entered { false };
-    std::atomic<bool> release_first { false };
+    auto pool          = thread::ThreadPoolBuilder::make().worker_count(usize(2)).build().unwrap();
+    auto tasks         = thread::BlockingTaskSet<int>::make(pool.handle(), usize(2)).unwrap();
+    auto first_entered = std::make_shared<std::atomic<bool>>(false);
+    auto release_first = std::make_shared<std::atomic<bool>>(false);
 
     ASSERT_TRUE(tasks
-                    .try_submit([&] {
-                        first_entered.store(true);
-                        while (! release_first.load()) thread::yield_now();
+                    .try_submit([first_entered, release_first] {
+                        first_entered->store(true);
+                        while (! release_first->load()) thread::yield_now();
                         return 10;
                     })
                     .is_ok());
-    while (! first_entered.load()) thread::yield_now();
+    while (! first_entered->load()) thread::yield_now();
     ASSERT_TRUE(tasks
                     .try_submit([] {
                         return 20;
@@ -34,7 +35,7 @@ TEST(BlockingTaskSet, ReceivesResultsInCompletionOrder) {
     EXPECT_EQ(second.id(), usize(1));
     EXPECT_EQ(*second.value(), 20);
 
-    release_first.store(true);
+    release_first->store(true);
     auto first = tasks.recv().unwrap();
     EXPECT_EQ(first.id(), usize());
     EXPECT_EQ(*first.value(), 10);
@@ -45,13 +46,13 @@ TEST(BlockingTaskSet, ReceivesResultsInCompletionOrder) {
 }
 
 TEST(BlockingTaskSet, BoundsUnconsumedResults) {
-    auto pool  = thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
-    auto tasks = thread::BlockingTaskSet<int>::make(pool.handle(), usize(2)).unwrap();
-    std::atomic<bool> release { false };
+    auto pool    = thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
+    auto tasks   = thread::BlockingTaskSet<int>::make(pool.handle(), usize(2)).unwrap();
+    auto release = std::make_shared<std::atomic<bool>>(false);
 
     ASSERT_TRUE(tasks
-                    .try_submit([&] {
-                        while (! release.load()) thread::yield_now();
+                    .try_submit([release] {
+                        while (! release->load()) thread::yield_now();
                         return 1;
                     })
                     .is_ok());
@@ -66,7 +67,7 @@ TEST(BlockingTaskSet, BoundsUnconsumedResults) {
     ASSERT_TRUE(full.is_err());
     EXPECT_EQ(full.unwrap_err_unchecked(), thread::BlockingTaskSetSubmitError::Full);
 
-    release.store(true);
+    release->store(true);
     EXPECT_TRUE(tasks.recv().is_some());
     EXPECT_TRUE(tasks
                     .try_submit([] {
@@ -81,19 +82,19 @@ TEST(BlockingTaskSet, BoundsUnconsumedResults) {
 }
 
 TEST(BlockingTaskSet, CancelsTasksThatHaveNotStarted) {
-    auto pool  = thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
-    auto tasks = thread::BlockingTaskSet<int>::make(pool.handle(), usize(2)).unwrap();
-    std::atomic<bool> entered { false };
-    std::atomic<bool> release { false };
+    auto pool    = thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
+    auto tasks   = thread::BlockingTaskSet<int>::make(pool.handle(), usize(2)).unwrap();
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto release = std::make_shared<std::atomic<bool>>(false);
 
     ASSERT_TRUE(tasks
-                    .try_submit([&] {
-                        entered.store(true);
-                        while (! release.load()) thread::yield_now();
+                    .try_submit([entered, release] {
+                        entered->store(true);
+                        while (! release->load()) thread::yield_now();
                         return 1;
                     })
                     .is_ok());
-    while (! entered.load()) thread::yield_now();
+    while (! entered->load()) thread::yield_now();
     ASSERT_TRUE(tasks
                     .try_submit([] {
                         return 2;
@@ -101,7 +102,7 @@ TEST(BlockingTaskSet, CancelsTasksThatHaveNotStarted) {
                     .is_ok());
 
     tasks.cancel_pending();
-    release.store(true);
+    release->store(true);
     auto first  = tasks.recv().unwrap();
     auto second = tasks.recv().unwrap();
     EXPECT_TRUE(first.is_completed());
@@ -145,20 +146,20 @@ TEST(BlockingTaskSet, ReturnsMoveOnlyResults) {
 }
 
 TEST(BlockingTaskSet, SharesPoolWithoutCrossCancellation) {
-    auto pool  = thread::ThreadPoolBuilder::make().worker_count(usize(2)).build().unwrap();
-    auto group = thread::BlockingTaskGroup<int>::on(pool.handle(), usize(1), usize(1)).unwrap();
-    auto tasks = thread::BlockingTaskSet<int>::make(pool.handle(), usize(1)).unwrap();
-    std::atomic<bool> entered { false };
-    std::atomic<bool> release { false };
+    auto pool    = thread::ThreadPoolBuilder::make().worker_count(usize(2)).build().unwrap();
+    auto group   = thread::BlockingTaskGroup<int>::on(pool.handle(), usize(1), usize(1)).unwrap();
+    auto tasks   = thread::BlockingTaskSet<int>::make(pool.handle(), usize(1)).unwrap();
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto release = std::make_shared<std::atomic<bool>>(false);
 
     ASSERT_TRUE(group
-                    .submit([&] {
-                        entered.store(true);
-                        while (! release.load()) thread::yield_now();
+                    .submit([entered, release] {
+                        entered->store(true);
+                        while (! release->load()) thread::yield_now();
                         return 1;
                     })
                     .is_ok());
-    while (! entered.load()) thread::yield_now();
+    while (! entered->load()) thread::yield_now();
     ASSERT_TRUE(tasks
                     .try_submit([] {
                         return 2;
@@ -167,7 +168,7 @@ TEST(BlockingTaskSet, SharesPoolWithoutCrossCancellation) {
     EXPECT_EQ(*tasks.recv().unwrap().value(), 2);
     tasks.cancel_pending();
 
-    release.store(true);
+    release->store(true);
     auto outcomes = rstd::move(group).join();
     ASSERT_EQ(outcomes.len(), usize(1));
     EXPECT_EQ(*outcomes[usize()].value(), 1);

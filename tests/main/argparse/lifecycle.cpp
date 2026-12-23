@@ -19,14 +19,18 @@ struct TrackedValue {
     TrackedValue(TrackedValue&& other) noexcept: drops(other.drops) { other.drops = nullptr; }
     TrackedValue& operator=(TrackedValue&& other) noexcept {
         if (this != &other) {
-            if (drops != nullptr) ++*drops;
+            [[unsafe]] {
+                if (drops != nullptr) ++*drops;
+            }
             drops       = other.drops;
             other.drops = nullptr;
         }
         return *this;
     }
     ~TrackedValue() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 

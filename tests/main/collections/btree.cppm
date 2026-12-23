@@ -22,8 +22,10 @@ struct BTreeMapTestAccess {
         if (! node.leaf && node.len == usize()) return false;
         for (usize i {}; i < node.len; ++i) {
             const auto& key = node.key(i);
-            if (lower != nullptr && ! (*lower < key)) return false;
-            if (upper != nullptr && ! (key < *upper)) return false;
+            [[unsafe]] {
+                if (lower != nullptr && ! (*lower < key)) return false;
+                if (upper != nullptr && ! (key < *upper)) return false;
+            }
             if (i != usize() && ! (node.key(i - usize(1)) < key)) return false;
         }
         count += node.len;
@@ -36,15 +38,17 @@ struct BTreeMapTestAccess {
         for (usize i {}; i <= node.len; ++i) {
             const K* child_lower = i == usize() ? lower : rstd::addressof(node.key(i - usize(1)));
             const K* child_upper = i == node.len ? upper : rstd::addressof(node.key(i));
-            if (! validate_node(*node.child(i),
-                                false,
-                                child_lower,
-                                child_upper,
-                                depth + usize(1),
-                                leaf_depth,
-                                saw_leaf,
-                                count)) {
-                return false;
+            [[unsafe]] {
+                if (! validate_node(*node.child(i),
+                                    false,
+                                    child_lower,
+                                    child_upper,
+                                    depth + usize(1),
+                                    leaf_depth,
+                                    saw_leaf,
+                                    count)) {
+                    return false;
+                }
             }
         }
         return true;
@@ -56,15 +60,17 @@ struct BTreeMapTestAccess {
         usize leaf_depth {};
         usize count {};
         bool  saw_leaf = false;
-        return validate_node(*map.root_node(),
-                             true,
-                             static_cast<const K*>(nullptr),
-                             static_cast<const K*>(nullptr),
-                             usize(),
-                             leaf_depth,
-                             saw_leaf,
-                             count) &&
-               count == map.length;
+        [[unsafe]] {
+            return validate_node(*map.root_node(),
+                                 true,
+                                 static_cast<const K*>(nullptr),
+                                 static_cast<const K*>(nullptr),
+                                 usize(),
+                                 leaf_depth,
+                                 saw_leaf,
+                                 count) &&
+                   count == map.length;
+        }
     }
 };
 } // namespace alloc::collections
@@ -83,11 +89,13 @@ TEST(BTreeMap, ExplicitStructuralValidation) {
         map.insert(i32(key), i32(-key));
         ASSERT_TRUE(BTreeMapTestAccess::valid(map));
     }
-    auto moved = rstd::move(map);
-    ASSERT_TRUE(BTreeMapTestAccess::valid(map));
+    auto* original_map = &map;
+    auto  moved        = rstd::move(map);
+    [[unsafe]] { ASSERT_TRUE(BTreeMapTestAccess::valid(*original_map)); }
     ASSERT_TRUE(BTreeMapTestAccess::valid(moved));
-    map = rstd::move(moved);
-    ASSERT_TRUE(BTreeMapTestAccess::valid(moved));
+    auto* original_moved = &moved;
+    map                  = rstd::move(moved);
+    [[unsafe]] { ASSERT_TRUE(BTreeMapTestAccess::valid(*original_moved)); }
     for (int key = 0; key < 1500; key += 3) {
         ASSERT_TRUE(map.remove(i32(key)).is_some());
         ASSERT_TRUE(BTreeMapTestAccess::valid(map));

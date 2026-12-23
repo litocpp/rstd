@@ -22,8 +22,10 @@ TEST(IterJoin, RepeatedKeysProduceAllPairs) {
     const int left[]  = { 1, 1, 2, 2, 3, 3 };
     const int right[] = { 1, 3, 2, 4, 1, 3 };
     for (usize i; i < values.len(); ++i) {
-        EXPECT_EQ(values[i].template get<0>(), i32(left[i.to_primitive()]));
-        EXPECT_EQ(values[i].template get<1>(), i32(right[i.to_primitive()]));
+        [[unsafe]] {
+            EXPECT_EQ(values[i].template get<0>(), i32(left[i.to_primitive()]));
+            EXPECT_EQ(values[i].template get<1>(), i32(right[i.to_primitive()]));
+        }
     }
 }
 
@@ -67,12 +69,16 @@ TEST(IterJoin, GroupJoinIncludesEmptyGroups) {
 struct JoinOwned {
     i32  value;
     int* alive;
-    JoinOwned(i32 x, int& count): value(x), alive(&count) { ++*alive; }
+    JoinOwned(i32 x, int& count): value(x), alive(&count) {
+        [[unsafe]] { ++*alive; }
+    }
     JoinOwned(JoinOwned&& other): value(other.value), alive(rstd::exchange(other.alive, nullptr)) {}
     JoinOwned(const JoinOwned&)               = delete;
     auto operator=(JoinOwned&&) -> JoinOwned& = delete;
     ~JoinOwned() {
-        if (alive) --*alive;
+        [[unsafe]] {
+            if (alive) --*alive;
+        }
     }
 };
 

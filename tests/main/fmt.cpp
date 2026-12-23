@@ -72,12 +72,14 @@ TEST(Fmt, IntegerDecimalWidthsAndChunks) {
                                       "100000001"_str, "1000000000000000000"_str };
     usize              index {};
     for (auto value : values) {
-        auto text = expected[index.to_primitive()];
-        EXPECT_EQ(rstd::format("{}", value), text);
-        EXPECT_EQ(rstd::format("{}", u128(value)), text);
-        if (value <= 0xffffffffu)
-            EXPECT_EQ(rstd::format("{}", u32(static_cast<uint32_t>(value))), text);
-        ++index;
+        [[unsafe]] {
+            auto text = expected[index.to_primitive()];
+            EXPECT_EQ(rstd::format("{}", value), text);
+            EXPECT_EQ(rstd::format("{}", u128(value)), text);
+            if (value <= 0xffffffffu)
+                EXPECT_EQ(rstd::format("{}", u32(static_cast<uint32_t>(value))), text);
+            ++index;
+        }
     }
     EXPECT_EQ(rstd::format("{}", u128(u64::MAX.to_primitive()) + u128(1)),
               "18446744073709551616"_str);

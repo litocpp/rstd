@@ -141,11 +141,13 @@ TEST(CppStdIter, AsRangeAcceptsOwnedAndBorrowedIntoIteratorSources) {
     auto borrowed = rstd::vec::Vec<i32>::make();
     borrowed.push(3_i32);
     borrowed.push(5_i32);
-    auto borrowed_range =
-        iter::as_range(rstd::ref<rstd::vec::Vec<i32>>::from_raw_parts(rstd::addressof(borrowed)));
-    auto sum = i32();
-    for (auto value : borrowed_range) sum += *value;
-    EXPECT_EQ(sum, 8_i32);
+    [[unsafe]] {
+        auto borrowed_range = iter::as_range(
+            rstd::ref<rstd::vec::Vec<i32>>::from_raw_parts(rstd::addressof(borrowed)));
+        auto sum = i32();
+        for (auto value : borrowed_range) sum += *value;
+        EXPECT_EQ(sum, 8_i32);
+    }
 }
 
 TEST(CppStdIter, ExtendOwnsStandardCollectionInsertion) {

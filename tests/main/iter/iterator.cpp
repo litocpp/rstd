@@ -55,12 +55,16 @@ struct CollectDrop {
     CollectDrop(const CollectDrop&) = delete;
     CollectDrop(CollectDrop&& other): drops(rstd::exchange(other.drops, nullptr)) {}
     auto operator=(CollectDrop&& other) -> CollectDrop& {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
         drops = rstd::exchange(other.drops, nullptr);
         return *this;
     }
     ~CollectDrop() {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
     }
 };
 
@@ -262,7 +266,7 @@ struct Impl<iter::IntoIterator, CountingIntoIterable> : ImplBase<CountingIntoIte
     using IntoIter = iter::Range<i32>;
 
     auto into_iter() -> IntoIter {
-        ++*this->self().calls;
+        [[unsafe]] { ++*this->self().calls; }
         return iter::range(this->self().start, this->self().end);
     }
 };
@@ -296,7 +300,7 @@ TEST(Iter, BorrowMapPreservesIdentity) {
     i32  value = 7_i32;
     auto make  = [&value] {
         return iter::from_fn([&value] {
-                   return Some(mut_ref<i32>::from_raw_parts(&value));
+                   return Some(mut_ref<i32>::from_ref(value));
                })
             .take(2_usize)
             .map([](mut_ref<i32> item) {
@@ -369,7 +373,7 @@ TEST(Iter, FallibleCollectStopsAtFirstFailureAndPreservesRemainder) {
 TEST(Iter, BorrowsSurviveAdapters) {
     const i32 constant  = 13_i32;
     auto      immutable = iter::from_fn([&] {
-                         return Some(ref<i32>::from_raw_parts(&constant));
+                         return Some(ref<i32>::from_ref(constant));
                           })
                               .take(1_usize)
                               .map([](ref<i32> item) {
@@ -379,7 +383,7 @@ TEST(Iter, BorrowsSurviveAdapters) {
     i32  value  = 3_i32;
     auto source = [&] {
         return iter::from_fn([&] {
-                   return Some(mut_ref<i32>::from_raw_parts(&value));
+                   return Some(mut_ref<i32>::from_ref(value));
                })
             .take(3_usize);
     };
@@ -423,7 +427,7 @@ TEST(Iter, AggregationAndPartialComparison) {
     EXPECT_EQ(iter::range(1_i32, 4_i32).product<i32>(), 6_i32);
     i32 value = 3_i32;
     EXPECT_EQ(iter::from_fn([&] {
-                  return Some(ref<i32>::from_raw_parts(&value));
+                  return Some(ref<i32>::from_ref(value));
               })
                   .take(2_usize)
                   .sum(),
@@ -508,8 +512,8 @@ TEST(Iter, ReverseDriverMatchesPullAndKeepsReferenceIdentity) {
 }
 
 TEST(Iter, PeekableConditionalConsumption) {
-    auto values        = iter::range(0_i32, 3_i32).peekable();
-    *values.peek_mut() = 7_i32;
+    auto values = iter::range(0_i32, 3_i32).peekable();
+    [[unsafe]] { *values.peek_mut() = 7_i32; }
     EXPECT_TRUE(values.next_if_eq(0_i32).is_none());
     EXPECT_EQ(values.next_if_eq(7_i32), Some(7_i32));
     EXPECT_TRUE(values
@@ -1371,12 +1375,12 @@ TEST(Iter, OptionAndResultAreZeroOrOneItemIterators) {
     EXPECT_EQ(result_values[1_usize], 5_i32);
 
     auto optional = Some(9_i32);
-    auto borrowed = ref<Option<i32>>::from_raw_parts(rstd::addressof(optional));
+    auto borrowed = ref<Option<i32>>::from_ref(optional);
     auto item     = iter::once(borrowed).flatten().next();
     ASSERT_TRUE(item.is_some());
     EXPECT_EQ(**item, 9_i32);
 
-    auto mutable_borrow = rstd::mut_ref<Option<i32>>::from_raw_parts(rstd::addressof(optional));
+    auto mutable_borrow = rstd::mut_ref<Option<i32>>::from_ref(optional);
     auto mutable_item   = iter::once(mutable_borrow).flatten().next();
     ASSERT_TRUE(mutable_item.is_some());
     **mutable_item = 13_i32;
@@ -1389,9 +1393,8 @@ TEST(Iter, OptionAndResultAreZeroOrOneItemIterators) {
     static_assert(rstd::mtp::same_as<typename decltype(byte_owned)::Item, u8>);
     EXPECT_EQ(*byte_owned.next(), u8(3));
 
-    auto result = rstd::Result<i32, i32>(rstd::Ok(17_i32));
-    auto borrowed_result =
-        iter::once(ref<rstd::Result<i32, i32>>::from_raw_parts(rstd::addressof(result))).flatten();
+    auto result          = rstd::Result<i32, i32>(rstd::Ok(17_i32));
+    auto borrowed_result = iter::once(ref<rstd::Result<i32, i32>>::from_ref(result)).flatten();
     EXPECT_EQ(**borrowed_result.next(), 17_i32);
 
     auto byte_result = rstd::Result<rstd::u8, i32>(rstd::Ok(rstd::u8(7)));
@@ -1400,14 +1403,12 @@ TEST(Iter, OptionAndResultAreZeroOrOneItemIterators) {
     EXPECT_EQ(*iter::into_iter(rstd::move(byte_result)).next(), u8(7));
 
     auto mutable_result =
-        iter::once(rstd::mut_ref<rstd::Result<i32, i32>>::from_raw_parts(rstd::addressof(result)))
-            .flatten();
+        iter::once(rstd::mut_ref<rstd::Result<i32, i32>>::from_ref(result)).flatten();
     **mutable_result.next() = 19_i32;
     EXPECT_EQ(*result, 19_i32);
 
-    auto error = rstd::Result<i32, i32>(rstd::Err(23_i32));
-    auto borrowed_error =
-        iter::once(ref<rstd::Result<i32, i32>>::from_raw_parts(rstd::addressof(error))).flatten();
+    auto error          = rstd::Result<i32, i32>(rstd::Err(23_i32));
+    auto borrowed_error = iter::once(ref<rstd::Result<i32, i32>>::from_ref(error)).flatten();
     EXPECT_TRUE(borrowed_error.next().is_none());
     EXPECT_EQ(error.unwrap_err_unchecked(), 23_i32);
 }
@@ -1415,7 +1416,7 @@ TEST(Iter, OptionAndResultAreZeroOrOneItemIterators) {
 TEST(Iter, PeekableInspectFuse) {
     auto p = iter::range(0_i32, 3_i32).peekable();
     ASSERT_NE(p.peek(), nullptr);
-    EXPECT_EQ(*p.peek(), 0_i32);
+    [[unsafe]] { EXPECT_EQ(*p.peek(), 0_i32); }
     EXPECT_EQ(p.next(), Some(0_i32));
     EXPECT_EQ(p.next(), Some(1_i32));
 

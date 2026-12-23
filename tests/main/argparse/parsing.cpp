@@ -105,16 +105,18 @@ TEST(ArgparseParsing, PreservesNonUtf8Values) {
 
     rstd::byte bytes[] = { rstd::byte { 0xFF }, rstd::byte { 0x78 } };
     auto       args    = argv("tool"_str);
-    auto       encoded = slice<u8>::from_raw_parts(bytes, usize(2));
-    args.push(OsString::from(ref<OsStr>::from_encoded_bytes_unchecked(encoded)));
-    auto result = parser.parse_from(rstd::move(args));
-    ASSERT_TRUE(result.is_ok());
-    auto outcome = rstd::move(result).unwrap();
-    auto matches = rstd::move(outcome).as_Parsed().value;
-    auto parsed  = matches.get_one(value);
-    ASSERT_TRUE(parsed.is_ok());
-    ASSERT_TRUE(parsed->is_some());
-    EXPECT_EQ((***parsed).as_os_str().as_encoded_bytes()[usize()], u8(0xFF));
+    [[unsafe]] {
+        auto encoded = slice<u8>::from_raw_parts(bytes, usize(2));
+        args.push(OsString::from(ref<OsStr>::from_encoded_bytes_unchecked(encoded)));
+        auto result = parser.parse_from(rstd::move(args));
+        ASSERT_TRUE(result.is_ok());
+        auto outcome = rstd::move(result).unwrap();
+        auto matches = rstd::move(outcome).as_Parsed().value;
+        auto parsed  = matches.get_one(value);
+        ASSERT_TRUE(parsed.is_ok());
+        ASSERT_TRUE(parsed->is_some());
+        EXPECT_EQ((***parsed).as_os_str().as_encoded_bytes()[usize()], u8(0xFF));
+    }
 }
 
 TEST(ArgparseParsing, KnownParsingKeepsUnknownClusterAtomic) {

@@ -36,9 +36,10 @@ auto expect_path(Option<ref<Path>> actual, ref<str> suffix) -> void {
 
 template<unsigned long Size>
 auto expect_paths(slice<PathBuf> actual, const ref<str> (&suffixes)[Size]) -> void {
-    ASSERT_EQ(actual.len(), usize(Size));
+    const auto expected_suffixes = slice<ref<str>>::from_array(suffixes);
+    ASSERT_EQ(actual.len(), expected_suffixes.len());
     for (usize index {}; index < usize(Size); ++index) {
-        auto expected = test_path(suffixes[index.to_primitive()]);
+        auto expected = test_path(expected_suffixes[index]);
         EXPECT_EQ(actual[index].as_path(), expected.as_path()) << index.to_primitive();
     }
 }

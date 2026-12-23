@@ -27,7 +27,7 @@ struct FrameLayoutRecord {
 };
 
 struct FrameLayoutAllocator {
-    FrameLayoutRecord* record;
+    FrameLayoutRecord& record;
 };
 
 namespace rstd
@@ -38,10 +38,10 @@ struct Impl<alloc::TransferableAllocator, ::FrameLayoutAllocator> {};
 template<>
 struct Impl<alloc::Allocator, ::FrameLayoutAllocator> : ImplBase<::FrameLayoutAllocator> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
-        if (self().record->reject_allocation) rstd::panic { "unexpected frame allocator call" };
+        if (self().record.reject_allocation) rstd::panic { "unexpected frame allocator call" };
         auto allocation = as<Allocator>(::alloc::GLOBAL).allocate(layout);
         if (allocation.is_ok()) {
-            auto& record     = *self().record;
+            auto& record     = self().record;
             record.pointer   = allocation->pointer;
             record.requested = layout;
             ++record.allocations;
@@ -50,12 +50,13 @@ struct Impl<alloc::Allocator, ::FrameLayoutAllocator> : ImplBase<::FrameLayoutAl
     }
 
     void deallocate(void* pointer, Layout layout) const noexcept {
-        auto& record           = *self().record;
+        auto& record           = self().record;
         record.matched_pointer = pointer == record.pointer;
         record.returned        = layout;
         ++record.deallocations;
-        if (record.matched_pointer)
-            as<Allocator>(::alloc::GLOBAL).deallocate(pointer, record.requested);
+        if (record.matched_pointer) {
+            [[unsafe]] { as<Allocator>(::alloc::GLOBAL).deallocate(pointer, record.requested); }
+        }
     }
 };
 } // namespace rstd
@@ -76,7 +77,7 @@ auto frame_for_layout_contract() -> async::coro<void> {
 TEST(RstdAsyncFrameAllocator, DeallocatesFrameWithOriginalAddressAndLayout) {
     auto record  = FrameLayoutRecord {};
     auto tracker = rstd::alloc::SharedTrackingAllocator<FrameLayoutAllocator>::make(
-        FrameLayoutAllocator { &record });
+        FrameLayoutAllocator { record });
     auto owner = rstd::alloc::SharedAllocator::make(rstd::move(tracker));
     {
         auto scope = async::FrameAllocatorScope(Some(owner.as_ref()));
@@ -94,7 +95,7 @@ TEST(RstdAsyncFrameAllocator, RejectsOverflowBeforeCallingAllocator) {
     auto record              = FrameLayoutRecord {};
     record.reject_allocation = true;
     auto tracker             = rstd::alloc::SharedTrackingAllocator<FrameLayoutAllocator>::make(
-        FrameLayoutAllocator { &record });
+        FrameLayoutAllocator { record });
     auto owner = rstd::alloc::SharedAllocator::make(rstd::move(tracker));
     auto scope = async::FrameAllocatorScope(Some(owner.as_ref()));
     EXPECT_DEATH((void)async::allocate_coro_frame(static_cast<rstd::size_t>(-1)),
@@ -105,7 +106,7 @@ TEST(RstdAsyncFrameAllocator, ZeroSizedAllocationPreservesLayoutForSmallAlignmen
     for (rstd::size_t alignment = 1; alignment <= 4; alignment *= 2) {
         auto record  = FrameLayoutRecord {};
         auto tracker = rstd::alloc::SharedTrackingAllocator<FrameLayoutAllocator>::make(
-            FrameLayoutAllocator { &record });
+            FrameLayoutAllocator { record });
         auto owner   = rstd::alloc::SharedAllocator::make(rstd::move(tracker));
         auto scope   = async::FrameAllocatorScope(Some(owner.as_ref()));
         auto pointer = async::allocate_coro_frame(0, static_cast<rstd::align_val_t>(alignment));
@@ -114,7 +115,7 @@ TEST(RstdAsyncFrameAllocator, ZeroSizedAllocationPreservesLayoutForSmallAlignmen
         EXPECT_GE(record.requested.align(), usize(alignment));
         EXPECT_GE(record.requested.align(), usize(alignof(void*)));
         EXPECT_GE(record.requested.align(), usize(alignof(Layout)));
-        async::deallocate_coro_frame(pointer, 0);
+        [[unsafe]] { async::deallocate_coro_frame(pointer, 0); }
         EXPECT_EQ(record.deallocations, 1);
         EXPECT_TRUE(record.matched_pointer);
         EXPECT_EQ(record.returned.size(), record.requested.size());
@@ -179,10 +180,11 @@ TEST(RstdAsyncFrameAllocator, FrameUsesOriginalAllocatorAfterScopeAndAcrossThrea
     EXPECT_EQ(allocator_a.strong_count(), usize(1));
     EXPECT_EQ(tracker_a.snapshot().allocations, u64(1));
     EXPECT_GT(tracker_a.snapshot().live_bytes, u64());
-    auto worker = thread::spawn([frame = rstd::move(frame), &allocator_b]() mutable {
-                      auto scope = async::FrameAllocatorScope(Some(allocator_b.as_ref()));
-                      auto local = rstd::move(frame);
-                  }).unwrap();
+    auto worker =
+        thread::spawn([frame = rstd::move(frame), allocator_b = rstd::move(allocator_b)]() mutable {
+            auto scope = async::FrameAllocatorScope(Some(allocator_b.as_ref()));
+            auto local = rstd::move(frame);
+        }).unwrap();
     rstd::move(worker).join().unwrap();
     EXPECT_EQ(allocator_a.strong_count(), usize(1));
     EXPECT_EQ(tracker_a.snapshot().live_bytes, u64());

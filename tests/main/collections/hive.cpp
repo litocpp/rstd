@@ -47,34 +47,38 @@ struct alignas(128) PinnedValue {
 template<>
 struct rstd::Impl<Allocator, HiveAllocator> : rstd::ImplBase<HiveAllocator> {
     auto allocate(Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
-        auto& log = *this->self().log;
-        if (log.remaining == 0) return Err(alloc::AllocError {});
-        --log.remaining;
-        auto result = rstd::as<Allocator>(::alloc::GLOBAL).allocate(layout);
-        if (result.is_ok()) {
-            for (auto& record : log.live) {
-                if (record.pointer) continue;
-                record = { result->pointer, layout };
-                ++log.allocations;
-                return result;
+        [[unsafe]] {
+            auto& log = *this->self().log;
+            if (log.remaining == 0) return Err(alloc::AllocError {});
+            --log.remaining;
+            auto result = rstd::as<Allocator>(::alloc::GLOBAL).allocate(layout);
+            if (result.is_ok()) {
+                for (auto& record : log.live) {
+                    if (record.pointer) continue;
+                    record = { result->pointer, layout };
+                    ++log.allocations;
+                    return result;
+                }
+                rstd::panic { "Hive test allocation log full" };
             }
-            rstd::panic { "Hive test allocation log full" };
+            return result;
         }
-        return result;
     }
 
     void deallocate(void* pointer, Layout layout) const noexcept {
-        auto& log = *this->self().log;
-        for (auto& record : log.live) {
-            if (record.pointer != pointer) continue;
-            EXPECT_EQ(record.layout.size(), layout.size());
-            EXPECT_EQ(record.layout.align(), layout.align());
-            record.pointer = nullptr;
-            ++log.releases;
-            [[unsafe]] { rstd::as<Allocator>(::alloc::GLOBAL).deallocate(pointer, layout); }
-            return;
+        [[unsafe]] {
+            auto& log = *this->self().log;
+            for (auto& record : log.live) {
+                if (record.pointer != pointer) continue;
+                EXPECT_EQ(record.layout.size(), layout.size());
+                EXPECT_EQ(record.layout.align(), layout.align());
+                record.pointer = nullptr;
+                ++log.releases;
+                [[unsafe]] { rstd::as<Allocator>(::alloc::GLOBAL).deallocate(pointer, layout); }
+                return;
+            }
+            ADD_FAILURE() << "Hive released storage outside its allocator";
         }
-        ADD_FAILURE() << "Hive released storage outside its allocator";
     }
 };
 
@@ -84,7 +88,9 @@ TEST(Hive, PreservesPinnedAddressesAndDropsLiveValuesOnce) {
         Hive<PinnedValue> hive;
         auto              key     = hive.emplace(7, drops);
         auto*             address = rstd::addressof(hive.get(key)->get());
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(address) % alignof(PinnedValue), 0u);
+        [[unsafe]] {
+            EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(address) % alignof(PinnedValue), 0u);
+        }
 
         for (int index = 0; index < 220; ++index) hive.emplace(index, drops);
         auto other = hive.emplace(23, drops);
@@ -98,8 +104,9 @@ TEST(Hive, PreservesPinnedAddressesAndDropsLiveValuesOnce) {
         EXPECT_LT(hive.capacity(), reserved);
         EXPECT_EQ(rstd::addressof(hive.get(key)->get()), address);
 
-        auto moved = rstd::move(hive);
-        EXPECT_FALSE(hive.contains(key));
+        auto* original_hive = &hive;
+        auto  moved         = rstd::move(hive);
+        [[unsafe]] { EXPECT_FALSE(original_hive->contains(key)); }
         EXPECT_EQ(rstd::addressof(moved.get(key)->get()), address);
         EXPECT_EQ(moved.get(key)->get().value, 7);
         moved.clear();
@@ -163,11 +170,13 @@ TEST(Hive, IterationIsExactAcrossHolesAndCanAdvanceFromEitherEnd) {
         auto key   = item->get<0>();
         auto value = item->get<1>().get().to_primitive();
         ASSERT_LE(value, 201u);
-        EXPECT_FALSE(seen[value]);
+        [[unsafe]] { EXPECT_FALSE(seen[value]); }
         EXPECT_EQ(hive.get(key)->get(), u8(value));
-        seen[value] = true;
+        [[unsafe]] { seen[value] = true; }
     }
-    for (int value = 0; value < 201; ++value) EXPECT_EQ(seen[value + 1], value % 3 != 0);
+    [[unsafe]] {
+        for (int value = 0; value < 201; ++value) EXPECT_EQ(seen[value + 1], value % 3 != 0);
+    }
     EXPECT_EQ(iter.len(), 0_usize);
     EXPECT_TRUE(iter.next().is_none());
     EXPECT_TRUE(iter.next_back().is_none());

@@ -27,7 +27,9 @@ struct FakeClock {
 struct CountingClock {
     u64* operations;
 
-    auto now_ns() const noexcept -> u64 { return *operations; }
+    auto now_ns() const noexcept -> u64 {
+        [[unsafe]] { return *operations; }
+    }
 
     auto resolution() const noexcept -> Result<rstd::time::Duration, rstd::bench::ClockError> {
         return Ok(rstd::time::Duration::from_nanos(u64(1)));
@@ -37,13 +39,15 @@ struct CountingClock {
 } // namespace
 
 TEST(Slice, SortUnstableUsesPublicSliceOwner) {
-    int  values[] { 5, 1, 4, 2, 3 };
-    auto slice = rstd::mut_ref<int[]>::from_raw_parts(values, usize(5));
+    int values[] { 5, 1, 4, 2, 3 };
+    [[unsafe]] {
+        auto slice = rstd::mut_ref<int[]>::from_raw_parts(values, usize(5));
 
-    rstd::slice_::sort_unstable(slice);
+        rstd::slice_::sort_unstable(slice);
 
-    for (rstd::size_t index = 0; index < 5; ++index) {
-        EXPECT_EQ(values[index], static_cast<int>(index + 1));
+        for (rstd::size_t index = 0; index < 5; ++index) {
+            [[unsafe]] { EXPECT_EQ(values[index], static_cast<int>(index + 1)); }
+        }
     }
 }
 
@@ -179,10 +183,12 @@ struct BenchInput {
     auto operator=(BenchInput&&) -> BenchInput& = delete;
     ~BenchInput() {
         if (! state) return;
-        if (state->borrowed && state->live_outputs != usize()) state->wrong_drop_order = true;
-        state->now += u64(100);
-        ++state->input_drops;
-        --state->live_inputs;
+        [[unsafe]] {
+            if (state->borrowed && state->live_outputs != usize()) state->wrong_drop_order = true;
+            state->now += u64(100);
+            ++state->input_drops;
+            --state->live_inputs;
+        }
     }
 };
 
@@ -195,9 +201,11 @@ struct BenchOutput {
     auto operator=(BenchOutput&&) -> BenchOutput& = delete;
     ~BenchOutput() {
         if (! state) return;
-        state->now += u64(1000);
-        ++state->output_drops;
-        --state->live_outputs;
+        [[unsafe]] {
+            state->now += u64(1000);
+            ++state->output_drops;
+            --state->live_outputs;
+        }
     }
 };
 
@@ -256,7 +264,7 @@ TEST(Bench, ConsumedInputDropsInsideTimingButOutputDropsOutside) {
         [&](BenchInput input) {
             ++state.calls;
             ++state.now;
-            return BenchOutput(*input.state);
+            [[unsafe]] { return BenchOutput(*input.state); }
         },
         { .max_items = usize(3) });
     ASSERT_TRUE(result.is_ok());
@@ -498,12 +506,14 @@ TEST(BenchProbe, PendingSpanAndWrongThreadAreReportedAtBoundaries) {
     ASSERT_TRUE(active.finish().is_ok());
     ASSERT_TRUE(recorder.drain().is_ok());
 
-    auto worker = rstd::thread::spawn([&recorder, probe] {
-                      auto span = recorder.span(probe);
-                      return span.is_active();
+    auto worker = rstd::thread::spawn([recorder = rstd::move(recorder), probe]() mutable {
+                      auto       span   = recorder.span(probe);
+                      const auto active = span.is_active();
+                      return rstd::tuple { active, rstd::move(recorder) };
                   }).unwrap();
-    EXPECT_FALSE(rstd::move(worker).join().unwrap());
-    auto wrong_thread = recorder.drain();
+    auto result = rstd::move(worker).join().unwrap();
+    EXPECT_FALSE(result.get<0>());
+    auto wrong_thread = result.get<1>().drain();
     ASSERT_TRUE(wrong_thread.is_err());
     EXPECT_TRUE(wrong_thread.unwrap_err_unchecked().as_Diagnostic().reason.is_WrongThread());
 }

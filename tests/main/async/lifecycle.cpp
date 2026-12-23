@@ -22,7 +22,7 @@ struct PendingValue {
     std::atomic<bool>* polled;
 
     auto poll(mut_ref<PendingValue> self, task::Context&) -> task::Poll<void> {
-        self->polled->store(true, std::memory_order_release);
+        [[unsafe]] { self->polled->store(true, std::memory_order_release); }
         return task::Poll<void>::Pending();
     }
 };
@@ -105,7 +105,7 @@ TEST(RstdAsyncLifecycle, CurrentThreadRuntimeRejectsDifferentThread) {
         {
             auto runtime = async::RuntimeBuilder::current_thread().build().unwrap();
             runtime.block_on(async::yield_now());
-            auto other = thread::spawn([&runtime] {
+            auto other = thread::spawn([runtime = rstd::move(runtime)]() mutable {
                              runtime.block_on(async::yield_now());
                          }).unwrap();
             (void)rstd::move(other).join();

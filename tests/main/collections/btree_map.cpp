@@ -240,8 +240,9 @@ TEST(BTreeMap, MutableAndOwningIterators) {
     for (auto item = values.next(); item.is_some(); item = values.next()) **item += i32(1);
     EXPECT_EQ(**map.get(i32(10)), i32(1001));
 
-    auto owned = rstd::move(map).into_iter();
-    EXPECT_TRUE(map.is_empty());
+    auto* original_map = &map;
+    auto  owned        = rstd::move(map).into_iter();
+    [[unsafe]] { EXPECT_TRUE(original_map->is_empty()); }
     for (i32 expected {}; expected < i32(64); expected += i32(1)) {
         auto item = owned.next();
         ASSERT_TRUE(item.is_some());
@@ -292,21 +293,23 @@ TEST(BTreeMap, IntoIteratorSupportsOwnedAndBorrowedRangeFor) {
     map.insert(1_i32, 10_i32);
     map.insert(2_i32, 20_i32);
 
-    auto borrowed =
-        rstd::iter::into_iter(rstd::ref<BTreeMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
-    auto borrowed_total = i32();
-    for (auto [key, value] : borrowed) borrowed_total += *key + *value;
-    EXPECT_EQ(borrowed_total, 33_i32);
+    [[unsafe]] {
+        auto borrowed = rstd::iter::into_iter(
+            rstd::ref<BTreeMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
+        auto borrowed_total = i32();
+        for (auto [key, value] : borrowed) borrowed_total += *key + *value;
+        EXPECT_EQ(borrowed_total, 33_i32);
 
-    auto mutable_items = rstd::iter::into_iter(
-        rstd::mut_ref<BTreeMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
-    for (auto [key, value] : mutable_items) *value += *key;
-    EXPECT_EQ(**map.get(1_i32), 11_i32);
-    EXPECT_EQ(**map.get(2_i32), 22_i32);
+        auto mutable_items = rstd::iter::into_iter(
+            rstd::mut_ref<BTreeMap<i32, i32>>::from_raw_parts(rstd::addressof(map)));
+        for (auto [key, value] : mutable_items) *value += *key;
+        EXPECT_EQ(**map.get(1_i32), 11_i32);
+        EXPECT_EQ(**map.get(2_i32), 22_i32);
 
-    auto owned_total = i32();
-    for (auto [key, value] : rstd::move(map).into_iter()) owned_total += key + value;
-    EXPECT_EQ(owned_total, 36_i32);
+        auto owned_total = i32();
+        for (auto [key, value] : rstd::move(map).into_iter()) owned_total += key + value;
+        EXPECT_EQ(owned_total, 36_i32);
+    }
 }
 
 TEST(BTreeMap, PopAndCollect) {
@@ -369,40 +372,50 @@ TEST(BTreeMap, RandomizedOperationsMatchOrderedModel) {
         if (state % 3 == 0) {
             i32  value(operation * 3);
             auto old = map.insert(key, value);
-            if (present[model_index]) {
-                ASSERT_TRUE(old.is_some());
-                EXPECT_EQ(*old, values[model_index]);
-            } else {
-                EXPECT_TRUE(old.is_none());
-                present[model_index] = true;
-                ++expected_len;
+            [[unsafe]] {
+                if (present[model_index]) {
+                    ASSERT_TRUE(old.is_some());
+                    [[unsafe]] { EXPECT_EQ(*old, values[model_index]); }
+                } else {
+                    EXPECT_TRUE(old.is_none());
+                    [[unsafe]] { present[model_index] = true; }
+                    ++expected_len;
+                }
+                values[model_index] = value;
             }
-            values[model_index] = value;
         } else if (state % 3 == 1) {
             auto removed = map.remove(key);
-            if (present[model_index]) {
-                ASSERT_TRUE(removed.is_some());
-                EXPECT_EQ(*removed, values[model_index]);
-                present[model_index] = false;
-                --expected_len;
-            } else {
-                EXPECT_TRUE(removed.is_none());
+            [[unsafe]] {
+                if (present[model_index]) {
+                    ASSERT_TRUE(removed.is_some());
+                    [[unsafe]] {
+                        EXPECT_EQ(*removed, values[model_index]);
+                        present[model_index] = false;
+                    }
+                    --expected_len;
+                } else {
+                    EXPECT_TRUE(removed.is_none());
+                }
             }
         } else {
             auto value = map.get(key);
-            EXPECT_EQ(value.is_some(), present[model_index]);
-            if (present[model_index]) EXPECT_EQ(**value, values[model_index]);
+            [[unsafe]] {
+                EXPECT_EQ(value.is_some(), present[model_index]);
+                if (present[model_index]) EXPECT_EQ(**value, values[model_index]);
+            }
         }
 
         if (operation % 37 == 0) {
             EXPECT_EQ(map.len(), expected_len);
             auto iter = map.iter();
             for (rstd::size_t index = 0; index < key_count; ++index) {
-                if (! present[index]) continue;
+                [[unsafe]] {
+                    if (! present[index]) continue;
+                }
                 auto item = iter.next();
                 ASSERT_TRUE(item.is_some());
                 EXPECT_EQ(*item->template get<0>(), i32(static_cast<rstd::int32_t>(index)));
-                EXPECT_EQ(*item->template get<1>(), values[index]);
+                [[unsafe]] { EXPECT_EQ(*item->template get<1>(), values[index]); }
             }
             EXPECT_TRUE(iter.next().is_none());
         }
@@ -418,20 +431,23 @@ TEST(BTreeMap, MoveOnlyKeysAndMapMovesRemainValid) {
     EXPECT_EQ(**map.get(lookup), i32(80));
     EXPECT_EQ(map.remove(lookup), Some(i32(80)));
 
-    auto moved = rstd::move(map);
-    EXPECT_TRUE(map.is_empty());
+    auto* original_map = &map;
+    auto  moved        = rstd::move(map);
+    [[unsafe]] { EXPECT_TRUE(original_map->is_empty()); }
     EXPECT_EQ(moved.len(), usize(99));
 
     auto destination = BTreeMap<MoveOnlyKey, i32>::make();
     destination.insert(MoveOnlyKey(200), i32(1));
-    destination = rstd::move(moved);
-    EXPECT_TRUE(moved.is_empty());
+    auto* original_moved = &moved;
+    destination          = rstd::move(moved);
+    [[unsafe]] { EXPECT_TRUE(original_moved->is_empty()); }
     EXPECT_EQ(destination.len(), usize(99));
 
-    auto empty  = BTreeMap<MoveOnlyKey, i32>::make();
-    destination = rstd::move(empty);
+    auto  empty          = BTreeMap<MoveOnlyKey, i32>::make();
+    auto* original_empty = &empty;
+    destination          = rstd::move(empty);
     EXPECT_TRUE(destination.is_empty());
-    EXPECT_TRUE(empty.is_empty());
+    [[unsafe]] { EXPECT_TRUE(original_empty->is_empty()); }
 }
 
 TEST(BTreeMap, BorrowedStringLookupAndRemoval) {

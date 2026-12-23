@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 import rstd;
@@ -94,16 +95,16 @@ TEST(AsyncMpsc, ReceiverDropReturnsDisconnectedValue) {
     EXPECT_EQ(rstd::move(result).unwrap_err().into_inner(), 7);
 }
 
-auto receive_after_entered(async::mpsc::Receiver<int> receiver, std::atomic<bool>& entered)
-    -> async::coro<Option<int>> {
-    entered.store(true, std::memory_order_release);
+auto receive_after_entered(async::mpsc::Receiver<int>         receiver,
+                           std::shared_ptr<std::atomic<bool>> entered) -> async::coro<Option<int>> {
+    entered->store(true, std::memory_order_release);
     co_return co_await receiver.recv();
 }
 TEST(AsyncMpsc, TrySendFromAnotherThreadWakesReceiver) {
     auto channel  = async::mpsc::channel<int>(usize(1));
-    auto entered  = std::atomic<bool> { false };
-    auto producer = thread::spawn([sender = rstd::move(channel.get<0>()), &entered] {
-                        while (! entered.load(std::memory_order_acquire)) hint::spin_loop();
+    auto entered  = std::make_shared<std::atomic<bool>>(false);
+    auto producer = thread::spawn([sender = rstd::move(channel.get<0>()), entered] {
+                        while (! entered->load(std::memory_order_acquire)) hint::spin_loop();
                         thread::sleep(time::Duration::from_millis(u64(1)));
                         return sender.try_send(9).is_ok();
                     }).unwrap();

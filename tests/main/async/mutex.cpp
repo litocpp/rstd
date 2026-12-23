@@ -132,7 +132,9 @@ struct WakeCounter {
     int         wakes {};
     int         clones {};
     static auto clone(void* data) -> rstd::task::RawWaker;
-    static void wake(void* data) { ++static_cast<WakeCounter*>(data)->wakes; }
+    static void wake(void* data) {
+        [[unsafe]] { ++static_cast<WakeCounter*>(data)->wakes; }
+    }
     static void drop(void*) {}
 };
 const rstd::task::RawWakerVTable counter_vtable { &WakeCounter::clone,
@@ -140,28 +142,30 @@ const rstd::task::RawWakerVTable counter_vtable { &WakeCounter::clone,
                                                   &WakeCounter::wake,
                                                   &WakeCounter::drop };
 auto                             WakeCounter::clone(void* data) -> rstd::task::RawWaker {
-    ++static_cast<WakeCounter*>(data)->clones;
+    [[unsafe]] { ++static_cast<WakeCounter*>(data)->clones; }
     return rstd::task::RawWaker::from_raw_parts(data, &counter_vtable);
 }
 TEST(AsyncMutex, RepollReplacesWakerWithoutDuplicatingWaiter) {
-    auto mutex           = Mutex<int>(0);
-    auto guard           = Some(rstd::async::block_on(mutex.lock()));
-    auto waiter          = mutex.lock();
-    auto old             = WakeCounter {};
-    auto current         = WakeCounter {};
-    auto old_waker       = Waker::from_raw_parts(&old, &counter_vtable);
-    auto current_waker   = Waker::from_raw_parts(&current, &counter_vtable);
-    auto old_context     = Context { old_waker };
-    auto current_context = Context { current_waker };
-    EXPECT_TRUE(poll(waiter, old_context).is_pending());
-    EXPECT_TRUE(poll(waiter, old_context).is_pending());
-    EXPECT_EQ(old.clones, 1);
-    EXPECT_TRUE(poll(waiter, current_context).is_pending());
-    guard = None();
-    EXPECT_EQ(old.wakes, 0);
-    EXPECT_EQ(current.wakes, 1);
-    EXPECT_TRUE(poll(waiter, current_context).is_ready());
-    EXPECT_EQ(current.wakes, 1);
+    auto mutex   = Mutex<int>(0);
+    auto guard   = Some(rstd::async::block_on(mutex.lock()));
+    auto waiter  = mutex.lock();
+    auto old     = WakeCounter {};
+    auto current = WakeCounter {};
+    [[unsafe]] {
+        auto old_waker       = Waker::from_raw_parts(&old, &counter_vtable);
+        auto current_waker   = Waker::from_raw_parts(&current, &counter_vtable);
+        auto old_context     = Context { old_waker };
+        auto current_context = Context { current_waker };
+        EXPECT_TRUE(poll(waiter, old_context).is_pending());
+        EXPECT_TRUE(poll(waiter, old_context).is_pending());
+        EXPECT_EQ(old.clones, 1);
+        EXPECT_TRUE(poll(waiter, current_context).is_pending());
+        guard = None();
+        EXPECT_EQ(old.wakes, 0);
+        EXPECT_EQ(current.wakes, 1);
+        EXPECT_TRUE(poll(waiter, current_context).is_ready());
+        EXPECT_EQ(current.wakes, 1);
+    }
 }
 
 struct UnlockOnWakerDrop {
@@ -170,8 +174,10 @@ struct UnlockOnWakerDrop {
     static auto              clone(void* data) -> rstd::task::RawWaker;
     static void              wake(void*) {}
     static void              drop(void* data) {
-        auto& state = *static_cast<UnlockOnWakerDrop*>(data);
-        if (rstd::exchange(state.armed, false)) *state.owner = None();
+        [[unsafe]] {
+            auto& state = *static_cast<UnlockOnWakerDrop*>(data);
+            if (rstd::exchange(state.armed, false)) *state.owner = None();
+        }
     }
 };
 const rstd::task::RawWakerVTable unlock_vtable { &UnlockOnWakerDrop::clone,
@@ -187,15 +193,17 @@ TEST(AsyncMutex, ReplacedWakerCanReleaseGuardWithoutDeadlock) {
     auto owner  = Some(rstd::async::block_on(mutex.lock()));
     auto waiter = mutex.lock();
     auto state  = UnlockOnWakerDrop { &owner };
-    auto old    = Waker::from_raw_parts(&state, &unlock_vtable);
-    auto old_cx = Context { old };
-    auto new_cx = Context { Waker::noop() };
-    EXPECT_TRUE(poll(waiter, old_cx).is_pending());
-    state.armed = true;
-    EXPECT_TRUE(poll(waiter, new_cx).is_pending());
-    EXPECT_TRUE(owner.is_none());
-    auto result = poll(waiter, new_cx);
-    ASSERT_TRUE(result.is_ready());
-    EXPECT_EQ(*rstd::move(result).take(), 42);
+    [[unsafe]] {
+        auto old    = Waker::from_raw_parts(&state, &unlock_vtable);
+        auto old_cx = Context { old };
+        auto new_cx = Context { Waker::noop() };
+        EXPECT_TRUE(poll(waiter, old_cx).is_pending());
+        state.armed = true;
+        EXPECT_TRUE(poll(waiter, new_cx).is_pending());
+        EXPECT_TRUE(owner.is_none());
+        auto result = poll(waiter, new_cx);
+        ASSERT_TRUE(result.is_ready());
+        EXPECT_EQ(*rstd::move(result).take(), 42);
+    }
 }
 } // namespace

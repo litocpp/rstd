@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 
@@ -102,13 +103,13 @@ void expect_reclaimed(const FrameAllocator& allocator) {
 }
 
 struct FrameDrop {
-    std::atomic<int>* drops;
+    std::shared_ptr<std::atomic<int>> drops;
 
-    explicit FrameDrop(std::atomic<int>& drops): drops(&drops) {}
-    FrameDrop(const FrameDrop&) = delete;
-    FrameDrop(FrameDrop&& other) noexcept: drops(rstd::exchange(other.drops, nullptr)) {}
+    explicit FrameDrop(std::shared_ptr<std::atomic<int>> drops): drops(rstd::move(drops)) {}
+    FrameDrop(const FrameDrop&)     = delete;
+    FrameDrop(FrameDrop&&) noexcept = default;
     ~FrameDrop() {
-        if (drops != nullptr) drops->fetch_add(1, std::memory_order_relaxed);
+        if (drops) drops->fetch_add(1, std::memory_order_relaxed);
     }
 };
 
@@ -117,7 +118,7 @@ struct PendingFuture {
     std::atomic<bool>* polled;
 
     auto poll(mut_ref<PendingFuture> self, task::Context&) -> task::Poll<void> {
-        self->polled->store(true, std::memory_order_release);
+        [[unsafe]] { self->polled->store(true, std::memory_order_release); }
         return task::Poll<void>::Pending();
     }
 };
@@ -135,9 +136,10 @@ auto nested_frame(FrameDrop token) -> async::coro<int> {
 }
 
 [[clang::noinline]]
-auto pending_frame(FrameDrop token, std::atomic<bool>& polled) -> async::coro<void> {
+auto pending_frame(FrameDrop token, std::shared_ptr<std::atomic<bool>> polled)
+    -> async::coro<void> {
     (void)token;
-    co_await PendingFuture { &polled };
+    co_await PendingFuture { polled.get() };
 }
 
 TEST(FrameAllocator, DefaultFineClassesAvoidPowerOfTwoRounding) {
@@ -154,7 +156,7 @@ TEST(FrameAllocator, DefaultFineClassesAvoidPowerOfTwoRounding) {
     EXPECT_EQ(details.usage.live_bytes, snapshot.pool.live_bytes);
     EXPECT_EQ(details.usage.slabs, snapshot.pool.slabs);
     expect_records_disabled(snapshot);
-    as<Allocator>(allocator).deallocate(block.pointer, layout);
+    [[unsafe]] { as<Allocator>(allocator).deallocate(block.pointer, layout); }
     expect_reclaimed(allocator);
 }
 
@@ -171,7 +173,7 @@ TEST(FrameAllocator, DefaultSmallClassesStartWithSmallPageRoundedSlabs) {
         EXPECT_EQ(snapshot.pool.slabs, usize(1));
         EXPECT_EQ(snapshot.upstream.allocation_calls, usize(1));
         if (recording) expect_record_totals(snapshot);
-        allocator.deallocate(block.pointer, layout);
+        [[unsafe]] { allocator.deallocate(block.pointer, layout); }
         expect_reclaimed(allocator);
     }
 }
@@ -190,7 +192,9 @@ TEST(FrameAllocator, LargeClassesKeepBatchingWithoutUnusedSlabTail) {
         EXPECT_EQ(snapshot.pool.live_bytes,
                   recording ? snapshot.records.live_bytes + snapshot.records.record_bytes
                             : layout.size() * usize(4));
-        for (auto block : blocks) allocator.deallocate(block, layout);
+        [[unsafe]] {
+            for (auto block : blocks) allocator.deallocate(block, layout);
+        }
         expect_reclaimed(allocator);
     }
 }
@@ -214,7 +218,7 @@ TEST(FrameAllocator, SharesSlabMappingsAndRetainsTheHeap) {
 
     heap = None();
     EXPECT_FALSE(pages.expired());
-    allocator->deallocate(block.pointer, layout);
+    [[unsafe]] { allocator->deallocate(block.pointer, layout); }
     EXPECT_GT(allocator->trim().bytes, usize());
     EXPECT_EQ(allocator->snapshot().pool.reserved_bytes, usize());
     EXPECT_EQ(pages.upgrade()->statistics().live_bytes, control.live_bytes);
@@ -239,7 +243,7 @@ TEST(FrameAllocator, ExtendedPoolOptionsKeepExistingDiagnosticBuckets) {
     EXPECT_EQ(snapshot.classes[usize(64)].allocations, usize(1));
     EXPECT_EQ(snapshot.classes[usize(64)].capacity, usize());
     expect_record_totals(snapshot);
-    allocator.deallocate(block.pointer, layout);
+    [[unsafe]] { allocator.deallocate(block.pointer, layout); }
     EXPECT_EQ(allocator.snapshot().upstream.mapped_bytes, usize());
     expect_reclaimed(allocator);
 }
@@ -272,9 +276,9 @@ TEST(FrameAllocator, ClonesKeepControlOwnerAndLiveAllocationsInEitherDropOrder) 
             cloned = None();
         else
             original = None();
-        EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[256], 73u);
+        [[unsafe]] { EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[256], 73u); }
         EXPECT_EQ(last.snapshot().records.live_allocations, usize(1));
-        as<Allocator>(last).deallocate(block.pointer, layout);
+        [[unsafe]] { as<Allocator>(last).deallocate(block.pointer, layout); }
         EXPECT_EQ(last.snapshot().records.deallocations, usize(1));
         expect_reclaimed(last);
     }
@@ -290,10 +294,12 @@ TEST(FrameAllocator, ArbitraryReleaseAndTrimPreserveLivePayloads) {
     void*          pointers[8] {};
     usize          requested;
     for (unsigned i = 0; i < 8; ++i) {
-        layouts[i]  = Layout::from_size_align(usize(sizes[i]), usize(16)).unwrap();
-        pointers[i] = allocator.allocate(layouts[i]).unwrap().pointer;
-        rstd::mem::memset(pointers[i], u8(i + 1), layouts[i].size());
-        requested += layouts[i].size();
+        [[unsafe]] {
+            layouts[i]  = Layout::from_size_align(usize(sizes[i]), usize(16)).unwrap();
+            pointers[i] = allocator.allocate(layouts[i]).unwrap().pointer;
+            rstd::mem::memset(pointers[i], u8(i + 1), layouts[i].size());
+            requested += layouts[i].size();
+        }
     }
     auto peak = allocator.snapshot();
     EXPECT_EQ(peak.records.live_allocations, usize(8));
@@ -304,9 +310,11 @@ TEST(FrameAllocator, ArbitraryReleaseAndTrimPreserveLivePayloads) {
 
     const unsigned released[] { 2, 0, 6, 4 };
     for (unsigned index : released) {
-        allocator.deallocate(pointers[index], layouts[index]);
-        pointers[index] = nullptr;
-        requested -= layouts[index].size();
+        [[unsafe]] {
+            allocator.deallocate(pointers[index], layouts[index]);
+            pointers[index] = nullptr;
+            requested -= layouts[index].size();
+        }
     }
     auto before_trim = allocator.snapshot();
     auto trimmed     = allocator.trim();
@@ -323,10 +331,12 @@ TEST(FrameAllocator, ArbitraryReleaseAndTrimPreserveLivePayloads) {
 
     const unsigned survivors[] { 7, 1, 5, 3 };
     for (unsigned index : survivors) {
-        auto* bytes = static_cast<unsigned char*>(pointers[index]);
-        EXPECT_EQ(bytes[0], index + 1);
-        EXPECT_EQ(bytes[sizes[index] - 1], index + 1);
-        allocator.deallocate(pointers[index], layouts[index]);
+        [[unsafe]] {
+            auto* bytes = static_cast<unsigned char*>(pointers[index]);
+            EXPECT_EQ(bytes[0], index + 1);
+            EXPECT_EQ(bytes[sizes[index] - 1], index + 1);
+            allocator.deallocate(pointers[index], layouts[index]);
+        }
     }
     auto released_all = allocator.snapshot();
     EXPECT_EQ(released_all.records.allocations, usize(8));
@@ -348,7 +358,10 @@ TEST(FrameAllocator, RepeatedBurstsKeepEmptyCacheBoundedAndHonorTrimRetention) {
         void* pointers[128] {};
         for (auto& pointer : pointers) pointer = allocator.allocate(layout).unwrap().pointer;
         EXPECT_GT(allocator.snapshot().pool.reserved_bytes, options.pool.retained_bytes);
-        for (unsigned i = 0; i < 128; ++i) allocator.deallocate(pointers[(i * 37) % 128], layout);
+        [[unsafe]] {
+            for (unsigned i = 0; i < 128; ++i)
+                allocator.deallocate(pointers[(i * 37) % 128], layout);
+        }
         auto idle = allocator.snapshot();
         EXPECT_EQ(idle.pool.live_bytes, usize());
         EXPECT_EQ(idle.pool.reserved_bytes, idle.pool.retained_bytes);
@@ -372,8 +385,10 @@ TEST(FrameAllocator, ZeroSizedLayoutsDoNotAllocateOrRecordWithEitherSetting) {
         EXPECT_EQ(zeroed.pointer, layout.dangling());
         EXPECT_EQ(block.size, usize());
         EXPECT_EQ(zeroed.size, usize());
-        allocator.deallocate(block.pointer, layout);
-        as<Allocator>(allocator).deallocate(zeroed.pointer, layout);
+        [[unsafe]] {
+            allocator.deallocate(block.pointer, layout);
+            as<Allocator>(allocator).deallocate(zeroed.pointer, layout);
+        }
         auto after = allocator.snapshot();
         EXPECT_EQ(after.control_bytes, before.control_bytes);
         EXPECT_EQ(after.pool.allocations, usize());
@@ -402,10 +417,12 @@ TEST(FrameAllocator, DisabledRecordsLeavePoolRequestAccountingWithoutDiagnosticS
     EXPECT_GT(snapshot.pool.metadata_bytes, usize());
     EXPECT_GE(snapshot.upstream.mapped_bytes, snapshot.pool.reserved_bytes);
     expect_records_disabled(snapshot);
-    for (unsigned i = 0; i < 1001; ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(second.pointer)[i], 0u);
-    allocator.deallocate(first.pointer, first_layout);
-    allocator.deallocate(second.pointer, second_layout);
+    [[unsafe]] {
+        for (unsigned i = 0; i < 1001; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(second.pointer)[i], 0u);
+        allocator.deallocate(first.pointer, first_layout);
+        allocator.deallocate(second.pointer, second_layout);
+    }
     expect_reclaimed(allocator);
 }
 
@@ -444,10 +461,12 @@ TEST(FrameAllocator, RecordedRequestsSeparateActiveMetadataAndUseActualPoolInput
     EXPECT_GT(live.pool.metadata_bytes, usize());
     EXPECT_EQ(lifetime_count(live), usize());
     expect_record_totals(live);
-    for (unsigned i = 0; i < 1001; ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(second.pointer)[i], 0u);
+    [[unsafe]] {
+        for (unsigned i = 0; i < 1001; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(second.pointer)[i], 0u);
 
-    allocator.deallocate(first.pointer, first_layout);
+        allocator.deallocate(first.pointer, first_layout);
+    }
     auto remaining = allocator.snapshot();
     EXPECT_EQ(remaining.records.live_bytes, second_layout.size());
     EXPECT_EQ(remaining.records.requested_bytes, requested);
@@ -455,7 +474,7 @@ TEST(FrameAllocator, RecordedRequestsSeparateActiveMetadataAndUseActualPoolInput
     EXPECT_LT(remaining.records.record_bytes, live.records.record_bytes);
     EXPECT_EQ(lifetime_count(remaining), usize(1));
     expect_record_totals(remaining);
-    allocator.deallocate(second.pointer, second_layout);
+    [[unsafe]] { allocator.deallocate(second.pointer, second_layout); }
     EXPECT_EQ(allocator.snapshot().records.remote_deallocations, usize());
     EXPECT_EQ(lifetime_count(allocator.snapshot()), usize(2));
     expect_reclaimed(allocator);
@@ -467,10 +486,12 @@ TEST(FrameAllocator, OverAlignedDedicatedAllocationsPreserveAlignmentAndZeroing)
         auto allocator = FrameAllocator::try_make({ .record_allocations = record }).unwrap();
         auto layout    = Layout::from_size_align(usize(129), usize(64)).unwrap();
         auto block     = as<Allocator>(allocator).allocate_zeroed(layout).unwrap();
-        EXPECT_EQ(reinterpret_cast<uintptr_t>(block.pointer) % 64, 0u);
+        [[unsafe]] { EXPECT_EQ(reinterpret_cast<uintptr_t>(block.pointer) % 64, 0u); }
         EXPECT_EQ(block.size, layout.size());
-        for (unsigned i = 0; i < 129; ++i)
-            EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[i], 0u);
+        [[unsafe]] {
+            for (unsigned i = 0; i < 129; ++i)
+                EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[i], 0u);
+        }
         auto live = allocator.snapshot();
         if (record) {
             EXPECT_EQ(live.classes[usize(64)].allocations, usize(1));
@@ -480,7 +501,7 @@ TEST(FrameAllocator, OverAlignedDedicatedAllocationsPreserveAlignmentAndZeroing)
             EXPECT_EQ(live.pool.live_bytes, layout.size());
             expect_records_disabled(live);
         }
-        allocator.deallocate(block.pointer, layout);
+        [[unsafe]] { allocator.deallocate(block.pointer, layout); }
         EXPECT_EQ(allocator.snapshot().pool.reserved_bytes, usize());
         expect_reclaimed(allocator);
     }
@@ -516,9 +537,11 @@ TEST(FrameAllocator, UnsupportedAlignmentAndOverflowFailWithoutDamagingLiveBlock
         } else {
             expect_records_disabled(after);
         }
-        for (unsigned i = 0; i < 48; ++i)
-            EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[i], 91u);
-        allocator.deallocate(block.pointer, layout);
+        [[unsafe]] {
+            for (unsigned i = 0; i < 48; ++i)
+                EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[i], 91u);
+            allocator.deallocate(block.pointer, layout);
+        }
         // Rejected upstream calls need not have a matching deallocation call.
         allocator.trim();
         auto released = allocator.snapshot();
@@ -541,17 +564,21 @@ TEST(FrameAllocator, DirectCrossThreadReleaseUpdatesSharedRecordsWithEitherSetti
         };
         void* pointers[3] {};
         for (unsigned i = 0; i < 3; ++i) {
-            pointers[i] = allocator.allocate(layouts[i]).unwrap().pointer;
-            rstd::mem::memset(pointers[i], u8(i + 1), layouts[i].size());
+            [[unsafe]] {
+                pointers[i] = allocator.allocate(layouts[i]).unwrap().pointer;
+                rstd::mem::memset(pointers[i], u8(i + 1), layouts[i].size());
+            }
         }
-        auto worker = thread::spawn([owner = allocator.clone(), &layouts, &pointers]() mutable {
+        auto worker = thread::spawn([owner = allocator.clone(), layouts, pointers]() mutable {
                           bool           intact = true;
                           const unsigned order[] { 1, 0, 2 };
                           for (unsigned i : order) {
-                              auto* bytes = static_cast<unsigned char*>(pointers[i]);
-                              intact      = intact && bytes[0] == i + 1 &&
-                                            bytes[layouts[i].size().to_primitive() - 1] == i + 1;
-                              owner.deallocate(pointers[i], layouts[i]);
+                              [[unsafe]] {
+                                  auto* bytes = static_cast<unsigned char*>(pointers[i]);
+                                  intact = intact && bytes[0] == i + 1 &&
+                                           bytes[layouts[i].size().to_primitive() - 1] == i + 1;
+                                  owner.deallocate(pointers[i], layouts[i]);
+                              }
                           }
                           return intact;
                       }).unwrap();
@@ -575,7 +602,7 @@ TEST(FrameAllocator, RuntimeFactoriesCompleteAndReleaseFramesWithEitherSetting) 
     const bool modes[] { false, true };
     for (bool record : modes) {
         auto allocator = FrameAllocator::try_make({ .record_allocations = record }).unwrap();
-        std::atomic<int> drops { 0 };
+        auto drops     = std::make_shared<std::atomic<int>>(0);
         {
             auto builder = async::RuntimeBuilder::current_thread();
             builder.frame_allocator(::alloc::sync::SharedAllocator::make(allocator.clone()));
@@ -584,7 +611,7 @@ TEST(FrameAllocator, RuntimeFactoriesCompleteAndReleaseFramesWithEitherSetting) 
                 return nested_frame(FrameDrop { drops });
             }),
                       41);
-            auto joined = runtime.spawn_with([&] {
+            auto joined = runtime.spawn_with([drops] {
                 return nested_frame(FrameDrop { drops });
             });
             auto result = runtime.block_on_with([task = rstd::move(joined)]() mutable {
@@ -593,7 +620,7 @@ TEST(FrameAllocator, RuntimeFactoriesCompleteAndReleaseFramesWithEitherSetting) 
             ASSERT_TRUE(result.is_ok());
             EXPECT_EQ(result.unwrap_unchecked(), 41);
         }
-        EXPECT_EQ(drops.load(std::memory_order_acquire), 2);
+        EXPECT_EQ(drops->load(std::memory_order_acquire), 2);
         auto released = allocator.snapshot();
         EXPECT_GT(released.pool.allocations, usize());
         if (record) {
@@ -608,21 +635,21 @@ TEST(FrameAllocator, RuntimeFactoriesCompleteAndReleaseFramesWithEitherSetting) 
 }
 
 TEST(FrameAllocator, RuntimeAbortReleasesPendingFramesAfterCancellation) {
-    auto              allocator = FrameAllocator::try_make({ .record_allocations = true }).unwrap();
-    std::atomic<int>  drops { 0 };
-    std::atomic<bool> polled { false };
+    auto allocator = FrameAllocator::try_make({ .record_allocations = true }).unwrap();
+    auto drops     = std::make_shared<std::atomic<int>>(0);
+    auto polled    = std::make_shared<std::atomic<bool>>(0);
     {
         auto builder = async::RuntimeBuilder::multi_thread();
         builder.worker_threads(usize(1)).frame_allocator(
             ::alloc::sync::SharedAllocator::make(allocator.clone()));
         auto runtime = builder.build().unwrap();
-        auto joined  = runtime.spawn_with([&] {
+        auto joined  = runtime.spawn_with([drops, polled] {
             return pending_frame(FrameDrop { drops }, polled);
         });
-        for (int i = 0; i < 2000 && ! polled.load(std::memory_order_acquire); ++i)
+        for (int i = 0; i < 2000 && ! polled->load(std::memory_order_acquire); ++i)
             thread::sleep(time::Duration::from_millis(u64(1)));
-        EXPECT_TRUE(polled.load(std::memory_order_acquire));
-        EXPECT_EQ(drops.load(std::memory_order_acquire), 0);
+        EXPECT_TRUE(polled->load(std::memory_order_acquire));
+        EXPECT_EQ(drops->load(std::memory_order_acquire), 0);
         EXPECT_GT(allocator.snapshot().records.live_allocations, usize());
         joined.abort();
         auto result = runtime.block_on_with([task = rstd::move(joined)]() mutable {
@@ -631,7 +658,7 @@ TEST(FrameAllocator, RuntimeAbortReleasesPendingFramesAfterCancellation) {
         ASSERT_TRUE(result.is_err());
         EXPECT_TRUE(rstd::move(result).unwrap_err().is_aborted());
     }
-    EXPECT_EQ(drops.load(std::memory_order_acquire), 1);
+    EXPECT_EQ(drops->load(std::memory_order_acquire), 1);
     auto released = allocator.snapshot();
     EXPECT_GT(released.records.allocations, usize());
     EXPECT_EQ(lifetime_count(released), released.records.allocations);
@@ -639,19 +666,19 @@ TEST(FrameAllocator, RuntimeAbortReleasesPendingFramesAfterCancellation) {
 }
 
 TEST(FrameAllocator, RuntimeShutdownReleasesUnstartedFactoryFrames) {
-    auto              allocator = FrameAllocator::try_make({ .record_allocations = true }).unwrap();
-    std::atomic<int>  drops { 0 };
-    std::atomic<bool> polled { false };
-    auto              joined = [&] {
+    auto allocator = FrameAllocator::try_make({ .record_allocations = true }).unwrap();
+    auto drops     = std::make_shared<std::atomic<int>>(0);
+    auto polled    = std::make_shared<std::atomic<bool>>(0);
+    auto joined    = [&] {
         auto builder = async::RuntimeBuilder::current_thread();
         builder.frame_allocator(::alloc::sync::SharedAllocator::make(allocator.clone()));
         auto runtime = builder.build().unwrap();
-        return runtime.spawn_with([&] {
+        return runtime.spawn_with([drops, polled] {
             return pending_frame(FrameDrop { drops }, polled);
         });
     }();
-    EXPECT_FALSE(polled.load(std::memory_order_acquire));
-    EXPECT_EQ(drops.load(std::memory_order_acquire), 1);
+    EXPECT_FALSE(polled->load(std::memory_order_acquire));
+    EXPECT_EQ(drops->load(std::memory_order_acquire), 1);
     EXPECT_TRUE(joined.is_finished());
     auto result = async::block_on(rstd::move(joined));
     ASSERT_TRUE(result.is_err());

@@ -37,7 +37,9 @@ struct MoveOnlyError {
         other.drops = nullptr;
     }
     ~MoveOnlyError() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -216,8 +218,10 @@ TEST(Error, SourceBorrowsNestedError) {
 
     ASSERT_TRUE(source.is_some());
     EXPECT_TRUE(error::is<BasicError>(*source));
-    EXPECT_EQ(error::downcast_ref<BasicError>(*source)->as_raw_ptr(),
-              static_cast<const BasicError*>(source->as_raw_ptr()));
+    [[unsafe]] {
+        EXPECT_EQ(error::downcast_ref<BasicError>(*source)->as_raw_ptr(),
+                  static_cast<const BasicError*>(source->as_raw_ptr()));
+    }
     EXPECT_EQ((**error::downcast_ref<BasicError>(*source)).value, 11);
     EXPECT_EQ(rstd::format("{}", *source), "basic 11"_str);
 }
@@ -283,7 +287,7 @@ TEST(Error, DynMetadataHandlesEmptyAlignedAndMovedValues) {
 
     auto aligned = Box<dyn<error::Error>>::make(AlignedError { 31 });
     auto address = aligned.as_ref().as_raw_ptr();
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(address) % 64, 0u);
+    [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(address) % 64, 0u); }
     EXPECT_EQ((**error::downcast_ref<AlignedError>(aligned.as_ref())).value, 31);
 
     int drops = 0;
@@ -315,14 +319,16 @@ TEST(Error, CoreAndAllocErrorsFormatAndExposeSources) {
 
     auto invalid_c_string = Vec<u8>::make();
     invalid_c_string.push(u8(0xff));
-    auto c_string    = ::alloc::ffi::CString::from_vec_unchecked(rstd::move(invalid_c_string));
-    auto into_string = rstd::move(c_string).into_string();
-    ASSERT_TRUE(into_string.is_err());
-    auto conversion = rstd::move(into_string).unwrap_err();
-    auto source     = as<error::Error>(conversion).source();
-    ASSERT_TRUE(source.is_some());
-    EXPECT_TRUE(error::is<str_::Utf8Error>(*source));
-    EXPECT_EQ((**error::downcast_ref<str_::Utf8Error>(*source)).valid_up_to(), usize());
+    [[unsafe]] {
+        auto c_string    = ::alloc::ffi::CString::from_vec_unchecked(rstd::move(invalid_c_string));
+        auto into_string = rstd::move(c_string).into_string();
+        ASSERT_TRUE(into_string.is_err());
+        auto conversion = rstd::move(into_string).unwrap_err();
+        auto source     = as<error::Error>(conversion).source();
+        ASSERT_TRUE(source.is_some());
+        EXPECT_TRUE(error::is<str_::Utf8Error>(*source));
+        EXPECT_EQ((**error::downcast_ref<str_::Utf8Error>(*source)).valid_up_to(), usize());
+    }
 }
 
 TEST(Error, IoJsonAndTomlUseDefaultSource) {

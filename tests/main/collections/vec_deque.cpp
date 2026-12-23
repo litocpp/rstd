@@ -7,12 +7,16 @@ using namespace rstd::literals;
 struct QueueOwned {
     i32  key;
     int* alive;
-    QueueOwned(i32 value, int& count): key(value), alive(&count) { ++*alive; }
+    QueueOwned(i32 value, int& count): key(value), alive(&count) {
+        [[unsafe]] { ++*alive; }
+    }
     QueueOwned(QueueOwned&& other): key(other.key), alive(rstd::exchange(other.alive, nullptr)) {}
     QueueOwned(const QueueOwned&)               = delete;
     auto operator=(QueueOwned&&) -> QueueOwned& = delete;
     ~QueueOwned() {
-        if (alive) --*alive;
+        [[unsafe]] {
+            if (alive) --*alive;
+        }
     }
 };
 

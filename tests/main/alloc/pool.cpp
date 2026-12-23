@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 
 import rstd;
@@ -63,10 +64,12 @@ TEST(PoolAllocator, SizeBasedSlabsScaleWithBucketCapacity) {
     EXPECT_EQ(pool.statistics().slabs, before_large.slabs + usize(1));
     auto extra = pool.allocate(large).unwrap();
     EXPECT_EQ(pool.statistics().slabs, before_large.slabs + usize(2));
-    for (auto block : blocks) pool.deallocate(block, large);
-    pool.deallocate(extra.pointer, large);
-    pool.deallocate(second.pointer, medium);
-    pool.deallocate(first.pointer, small);
+    [[unsafe]] {
+        for (auto block : blocks) pool.deallocate(block, large);
+        pool.deallocate(extra.pointer, large);
+        pool.deallocate(second.pointer, medium);
+        pool.deallocate(first.pointer, small);
+    }
     pool.trim();
     EXPECT_EQ(pool.statistics().reserved_bytes, usize());
 }
@@ -104,17 +107,21 @@ TEST(PoolAllocator, AdaptiveSlabsGrowPerClassAndResetWhenReleased) {
     const auto first = pool.snapshot().classes[pool.classify(cold).unwrap().index];
     EXPECT_EQ(first.slots_per_slab, usize(2));
     EXPECT_EQ(first.slab_bytes, usize(12 * 1024));
-    for (unsigned i = 2; i < 15; ++i) pool.deallocate(blocks[i], hot);
+    [[unsafe]] {
+        for (unsigned i = 2; i < 15; ++i) pool.deallocate(blocks[i], hot);
+    }
     auto       next    = pool.allocate(hot).unwrap();
     const auto uniform = pool.snapshot().classes[index];
     EXPECT_EQ(uniform.slabs.slots, usize(4));
     EXPECT_EQ(uniform.slots_per_slab, usize(2));
     EXPECT_EQ(uniform.slab_bytes, usize(20 * 1024));
     EXPECT_EQ(uniform.min_slab_bytes, uniform.max_slab_bytes);
-    pool.deallocate(next.pointer, hot);
-    pool.deallocate(blocks[0], hot);
-    pool.deallocate(blocks[1], hot);
-    pool.deallocate(other.pointer, cold);
+    [[unsafe]] {
+        pool.deallocate(next.pointer, hot);
+        pool.deallocate(blocks[0], hot);
+        pool.deallocate(blocks[1], hot);
+        pool.deallocate(other.pointer, cold);
+    }
     EXPECT_EQ(pool.statistics().reserved_bytes, usize());
 }
 
@@ -131,12 +138,14 @@ TEST(PoolAllocator, AdaptiveSlabsCountActualSlotsAfterRoundingAndTrim) {
     EXPECT_EQ(grown.min_slots_per_slab, usize(3));
     EXPECT_EQ(grown.max_slots_per_slab, usize(6));
     EXPECT_EQ(grown.slabs.slots, usize(12));
-    for (auto* block : blocks) pool.deallocate(block, input);
+    [[unsafe]] {
+        for (auto* block : blocks) pool.deallocate(block, input);
+    }
     EXPECT_EQ(pool.snapshot().classes[index].slabs.slots, usize(12));
     EXPECT_EQ(pool.trim().slabs, usize(3));
     auto next = pool.allocate(input).unwrap();
     EXPECT_EQ(pool.snapshot().classes[index].slots_per_slab, usize(3));
-    pool.deallocate(next.pointer, input);
+    [[unsafe]] { pool.deallocate(next.pointer, input); }
 }
 
 TEST(PoolAllocator, AdaptiveSlabsRespectFixedModeAndClampInitialCount) {
@@ -153,7 +162,7 @@ TEST(PoolAllocator, AdaptiveSlabsRespectFixedModeAndClampInitialCount) {
                               : target == usize(2) ? usize(20 * 1024)
                                                    : usize(28 * 1024);
         EXPECT_EQ(pool.statistics().reserved_bytes, bytes);
-        pool.deallocate(block.pointer, input);
+        [[unsafe]] { pool.deallocate(block.pointer, input); }
     }
 }
 
@@ -171,12 +180,14 @@ TEST(PoolAllocator, AdaptiveSlabFailureDoesNotAdvanceCapacity) {
     EXPECT_TRUE(pool.allocate(input).is_err());
     EXPECT_EQ(pool.statistics().reserved_bytes, usize(20 * 1024));
     EXPECT_EQ(pool.statistics().failures, usize(1));
-    upstream.deallocate(blocker.pointer, input);
+    [[unsafe]] { upstream.deallocate(blocker.pointer, input); }
     auto third = pool.allocate(input).unwrap();
     EXPECT_EQ(pool.statistics().reserved_bytes, usize(40 * 1024));
-    pool.deallocate(first.pointer, input);
-    pool.deallocate(second.pointer, input);
-    pool.deallocate(third.pointer, input);
+    [[unsafe]] {
+        pool.deallocate(first.pointer, input);
+        pool.deallocate(second.pointer, input);
+        pool.deallocate(third.pointer, input);
+    }
     EXPECT_EQ(upstream.statistics().live_bytes, usize());
 }
 
@@ -190,7 +201,7 @@ TEST(SharedPoolCache, AdaptiveSlabsDrainAfterMixedRefill) {
     for (unsigned i = 0; i < 2; ++i) {
         auto block = pool.allocate(input).unwrap();
         EXPECT_EQ(pool.statistics().slabs, usize(3));
-        pool.deallocate(block.pointer, input);
+        [[unsafe]] { pool.deallocate(block.pointer, input); }
         EXPECT_EQ(pool.statistics().cached_block_bytes, usize(8 * (512 + 16)));
         EXPECT_EQ(pool.trim().slabs, usize(3));
         EXPECT_EQ(pool.statistics().reserved_bytes, usize());
@@ -208,13 +219,13 @@ TEST(PoolAllocator, FixedSlabDefaultsAndExplicitOptOutKeepTheirSize) {
         auto          layout = Layout::from_size_align(usize(64), usize(16)).unwrap();
         auto          block  = pool.allocate(layout).unwrap();
         EXPECT_EQ(pool.statistics().reserved_bytes, options.slab_bytes);
-        pool.deallocate(block.pointer, layout);
+        [[unsafe]] { pool.deallocate(block.pointer, layout); }
     }
     PoolAllocator pool;
     auto          layout = Layout::from_size_align(usize(64), usize(16)).unwrap();
     auto          block  = pool.allocate(layout).unwrap();
     EXPECT_EQ(pool.statistics().reserved_bytes, PoolOptions {}.slab_bytes);
-    pool.deallocate(block.pointer, layout);
+    [[unsafe]] { pool.deallocate(block.pointer, layout); }
 }
 
 TEST(PoolAllocator, SizeBasedSlotTargetIsCappedWithoutOverflow) {
@@ -226,7 +237,7 @@ TEST(PoolAllocator, SizeBasedSlotTargetIsCappedWithoutOverflow) {
     auto          block  = pool.allocate(layout).unwrap();
     EXPECT_EQ(pool.statistics().reserved_bytes, options.slab_bytes);
     EXPECT_EQ(pool.statistics().failures, usize());
-    pool.deallocate(block.pointer, layout);
+    [[unsafe]] { pool.deallocate(block.pointer, layout); }
 }
 
 TEST(PoolAllocator, InvalidSlabGranularityDoesNotAllocate) {
@@ -254,30 +265,35 @@ TEST(PoolAllocator, FineSizeClassesCoverEveryBoundary) {
     EXPECT_EQ(pool.class_count(), usize(64));
     unsigned previous = 0;
     for (unsigned index = 0; index < 64; ++index) {
-        for (auto size : { previous + 1, capacities[index] - 1, capacities[index] }) {
-            for (unsigned alignment = 1; alignment <= 16; alignment *= 2) {
-                auto layout = Layout::from_size_align(usize(size), usize(alignment)).unwrap();
-                auto result = pool.classify(layout).unwrap();
-                EXPECT_EQ(result.index, usize(index));
-                EXPECT_EQ(result.capacity, usize(capacities[index]));
+        [[unsafe]] {
+            for (auto size : { previous + 1, capacities[index] - 1, capacities[index] }) {
+                for (unsigned alignment = 1; alignment <= 16; alignment *= 2) {
+                    auto layout = Layout::from_size_align(usize(size), usize(alignment)).unwrap();
+                    auto result = pool.classify(layout).unwrap();
+                    EXPECT_EQ(result.index, usize(index));
+                    [[unsafe]] { EXPECT_EQ(result.capacity, usize(capacities[index])); }
+                }
             }
         }
         auto first_layout = Layout::from_size_align(usize(previous + 1), usize(16)).unwrap();
-        auto full_layout  = Layout::from_size_align(usize(capacities[index]), usize(16)).unwrap();
-        auto next_layout =
-            Layout::from_size_align(usize(capacities[index] + 1), usize(16)).unwrap();
-        auto first                                    = pool.allocate_zeroed(first_layout).unwrap();
-        static_cast<unsigned char*>(first.pointer)[0] = 57;
-        auto full = pool.grow_zeroed(first.pointer, first_layout, full_layout).unwrap();
-        EXPECT_EQ(full.pointer, first.pointer);
-        auto next = pool.grow_zeroed(full.pointer, full_layout, next_layout).unwrap();
-        EXPECT_NE(next.pointer, full.pointer);
-        EXPECT_EQ(reinterpret_cast<uintptr_t>(next.pointer) % 16, 0u);
-        for (unsigned i = 0; i <= capacities[index]; ++i)
-            EXPECT_EQ(static_cast<unsigned char*>(next.pointer)[i], i == 0 ? 57 : 0);
-        pool.deallocate(next.pointer, next_layout);
-        pool.trim();
-        previous = capacities[index];
+        [[unsafe]] {
+            auto full_layout =
+                Layout::from_size_align(usize(capacities[index]), usize(16)).unwrap();
+            auto next_layout =
+                Layout::from_size_align(usize(capacities[index] + 1), usize(16)).unwrap();
+            auto first = pool.allocate_zeroed(first_layout).unwrap();
+            static_cast<unsigned char*>(first.pointer)[0] = 57;
+            auto full = pool.grow_zeroed(first.pointer, first_layout, full_layout).unwrap();
+            EXPECT_EQ(full.pointer, first.pointer);
+            auto next = pool.grow_zeroed(full.pointer, full_layout, next_layout).unwrap();
+            EXPECT_NE(next.pointer, full.pointer);
+            EXPECT_EQ(reinterpret_cast<uintptr_t>(next.pointer) % 16, 0u);
+            for (unsigned i = 0; i <= capacities[index]; ++i)
+                EXPECT_EQ(static_cast<unsigned char*>(next.pointer)[i], i == 0 ? 57 : 0);
+            pool.deallocate(next.pointer, next_layout);
+            pool.trim();
+            previous = capacities[index];
+        }
     }
     EXPECT_EQ(pool.statistics().slabs, usize());
 }
@@ -345,10 +361,12 @@ TEST(PoolAllocator, ExtendedSizeClassesPreserveIndicesAndHonorConfiguredLimit) {
         const unsigned fine[] { 0, 0, 1, 1, 63, 64, 64, 64, 65, 67, 68 };
         const unsigned powers[] { 0, 0, 1, 1, 12, 13, 13, 13, 13, 13, 14 };
         for (unsigned index = 0; index < 11; ++index) {
-            PoolAllocator limited(PoolOptions { .max_pooled_block_bytes = usize(limits[index]),
-                                                .size_classes           = mode });
-            EXPECT_EQ(limited.class_count(),
-                      usize(mode == PoolSizeClasses::Fine ? fine[index] : powers[index]));
+            [[unsafe]] {
+                PoolAllocator limited(PoolOptions { .max_pooled_block_bytes = usize(limits[index]),
+                                                    .size_classes           = mode });
+                EXPECT_EQ(limited.class_count(),
+                          usize(mode == PoolSizeClasses::Fine ? fine[index] : powers[index]));
+            }
         }
     }
 }
@@ -406,21 +424,23 @@ TEST(PoolAllocator, ExtendedHotspotsReuseSlabsAndTrimVirtualMemory) {
             EXPECT_EQ(pool.statistics().slabs, usize(1));
             EXPECT_EQ(upstream.statistics().allocation_calls, usize(1));
             rstd::mem::memset(second.pointer, u8(57), layout.size());
-            pool.deallocate(first.pointer, layout);
+            [[unsafe]] { pool.deallocate(first.pointer, layout); }
             auto reused = pool.allocate(layout).unwrap();
             EXPECT_EQ(reused.pointer, first.pointer);
             EXPECT_EQ(upstream.statistics().allocation_calls, usize(1));
             EXPECT_EQ(pool.trim().slabs, usize());
-            EXPECT_EQ(static_cast<unsigned char*>(second.pointer)[size - 1], 57);
-            pool.deallocate(reused.pointer, layout);
-            pool.deallocate(second.pointer, layout);
+            [[unsafe]] {
+                EXPECT_EQ(static_cast<unsigned char*>(second.pointer)[size - 1], 57);
+                pool.deallocate(reused.pointer, layout);
+                pool.deallocate(second.pointer, layout);
+            }
             EXPECT_GT(pool.statistics().retained_bytes, usize());
             auto from_empty = pool.allocate(layout).unwrap();
             EXPECT_EQ(from_empty.pointer, second.pointer);
             EXPECT_EQ(pool.allocation_size(from_empty.pointer), layout.size());
             EXPECT_EQ(pool.usable_size(from_empty.pointer), usize(capacity));
             EXPECT_EQ(upstream.statistics().allocation_calls, usize(1));
-            pool.deallocate(from_empty.pointer, layout);
+            [[unsafe]] { pool.deallocate(from_empty.pointer, layout); }
             auto before_trim = pool.statistics();
             auto trimmed     = pool.trim();
             EXPECT_EQ(trimmed.slabs, usize(1));
@@ -445,7 +465,7 @@ TEST(PoolAllocator, AboveExtendedBoundaryUsesDedicatedCapacityAndReleasesImmedia
     EXPECT_EQ(pool.allocation_size(block.pointer), layout.size());
     EXPECT_EQ(pool.usable_size(block.pointer), layout.size());
     EXPECT_EQ(pool.trim().slabs, usize());
-    pool.deallocate(block.pointer, layout);
+    [[unsafe]] { pool.deallocate(block.pointer, layout); }
     EXPECT_EQ(pool.statistics().retained_bytes, usize());
     EXPECT_EQ(pool.statistics().reserved_bytes, usize());
     EXPECT_EQ(upstream.statistics().mapped_bytes, usize());
@@ -462,8 +482,10 @@ TEST(PoolAllocator, FineLargeBlockUsesLessSlotCapacityThanDefault) {
     EXPECT_EQ(powers.classify(layout).unwrap().capacity, usize(65536));
     EXPECT_EQ(fine.statistics().live_block_bytes + usize(12288),
               powers.statistics().live_block_bytes);
-    fine.deallocate(first.pointer, layout);
-    powers.deallocate(second.pointer, layout);
+    [[unsafe]] {
+        fine.deallocate(first.pointer, layout);
+        powers.deallocate(second.pointer, layout);
+    }
 }
 
 TEST(PoolAllocator, OveralignedRequestsBypassBothSizeClassModes) {
@@ -471,10 +493,10 @@ TEST(PoolAllocator, OveralignedRequestsBypassBothSizeClassModes) {
         PoolAllocator pool(PoolOptions { .size_classes = mode });
         auto          layout = Layout::from_size_align(usize(48), usize(64)).unwrap();
         auto          block  = pool.allocate(layout).unwrap();
-        EXPECT_EQ(reinterpret_cast<uintptr_t>(block.pointer) % 64, 0u);
+        [[unsafe]] { EXPECT_EQ(reinterpret_cast<uintptr_t>(block.pointer) % 64, 0u); }
         EXPECT_EQ(pool.statistics().retained_bytes, usize());
         EXPECT_EQ(pool.trim().slabs, usize());
-        pool.deallocate(block.pointer, layout);
+        [[unsafe]] { pool.deallocate(block.pointer, layout); }
         EXPECT_EQ(pool.statistics().slabs, usize());
         EXPECT_EQ(pool.statistics().reserved_bytes, usize());
         EXPECT_EQ(pool.statistics().metadata_bytes, usize());
@@ -488,29 +510,31 @@ TEST(PoolAllocator, PartialSlabIsReusedBeforeMoreRecentlyEmptiedSlab) {
         void*         blocks[64] {};
         unsigned      count = 0;
         do {
-            blocks[count++] = pool.allocate(layout).unwrap().pointer;
+            [[unsafe]] { blocks[count++] = pool.allocate(layout).unwrap().pointer; }
         } while (count < 63 && pool.statistics().slabs == usize(1));
         EXPECT_EQ(pool.statistics().slabs, usize(2));
-        auto* remaining = blocks[count - 1];
-        auto* reusable  = pool.allocate(layout).unwrap().pointer;
-        pool.deallocate(reusable, layout);
-        for (unsigned i = 0; i + 1 < count; ++i) pool.deallocate(blocks[i], layout);
-        auto before = pool.statistics();
-        EXPECT_EQ(before.retained_bytes, usize(1024));
-        auto allocation = pool.allocate(layout).unwrap();
-        EXPECT_EQ(allocation.pointer, reusable);
-        EXPECT_EQ(pool.statistics().retained_bytes, before.retained_bytes);
-        EXPECT_EQ(pool.statistics().slabs, before.slabs);
-        EXPECT_EQ(pool.statistics().reuses, before.reuses + usize(1));
-        auto trimmed = pool.trim();
-        EXPECT_EQ(trimmed.bytes, usize(1024));
-        EXPECT_EQ(trimmed.slabs, usize(1));
-        EXPECT_EQ(pool.statistics().slabs, usize(1));
-        EXPECT_EQ(pool.statistics().live_bytes, usize(512));
-        pool.deallocate(allocation.pointer, layout);
-        pool.deallocate(remaining, layout);
-        EXPECT_EQ(pool.trim().slabs, usize(1));
-        EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+        [[unsafe]] {
+            auto* remaining = blocks[count - 1];
+            auto* reusable  = pool.allocate(layout).unwrap().pointer;
+            pool.deallocate(reusable, layout);
+            for (unsigned i = 0; i + 1 < count; ++i) pool.deallocate(blocks[i], layout);
+            auto before = pool.statistics();
+            EXPECT_EQ(before.retained_bytes, usize(1024));
+            auto allocation = pool.allocate(layout).unwrap();
+            EXPECT_EQ(allocation.pointer, reusable);
+            EXPECT_EQ(pool.statistics().retained_bytes, before.retained_bytes);
+            EXPECT_EQ(pool.statistics().slabs, before.slabs);
+            EXPECT_EQ(pool.statistics().reuses, before.reuses + usize(1));
+            auto trimmed = pool.trim();
+            EXPECT_EQ(trimmed.bytes, usize(1024));
+            EXPECT_EQ(trimmed.slabs, usize(1));
+            EXPECT_EQ(pool.statistics().slabs, usize(1));
+            EXPECT_EQ(pool.statistics().live_bytes, usize(512));
+            pool.deallocate(allocation.pointer, layout);
+            pool.deallocate(remaining, layout);
+            EXPECT_EQ(pool.trim().slabs, usize(1));
+            EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+        }
     }
 }
 
@@ -520,14 +544,14 @@ TEST(PoolAllocator, SingleSlotSlabMovesBetweenFullAndEmptyLists) {
         auto          layout = Layout::from_size_align(usize(4096), usize(16)).unwrap();
         auto          first  = pool.allocate(layout).unwrap();
         EXPECT_EQ(pool.trim().slabs, usize());
-        pool.deallocate(first.pointer, layout);
+        [[unsafe]] { pool.deallocate(first.pointer, layout); }
         auto retained = pool.statistics().retained_bytes;
         EXPECT_GT(retained, usize(4096));
         auto reused = pool.allocate(layout).unwrap();
         EXPECT_EQ(reused.pointer, first.pointer);
         EXPECT_EQ(pool.statistics().retained_bytes, usize());
         EXPECT_EQ(pool.trim().slabs, usize());
-        pool.deallocate(reused.pointer, layout);
+        [[unsafe]] { pool.deallocate(reused.pointer, layout); }
         EXPECT_EQ(pool.trim().bytes, retained);
         EXPECT_EQ(pool.statistics().slabs, usize());
         EXPECT_EQ(pool.statistics().metadata_bytes, usize());
@@ -543,9 +567,9 @@ TEST(PoolAllocator, EmptyRetentionBudgetIsGlobalAcrossFineClasses) {
     auto          first  = pool.allocate(small).unwrap();
     auto          second = pool.allocate(large).unwrap();
     EXPECT_EQ(pool.statistics().slabs, usize(2));
-    pool.deallocate(first.pointer, small);
+    [[unsafe]] { pool.deallocate(first.pointer, small); }
     EXPECT_EQ(pool.statistics().retained_bytes, usize(1024));
-    pool.deallocate(second.pointer, large);
+    [[unsafe]] { pool.deallocate(second.pointer, large); }
     EXPECT_EQ(pool.statistics().retained_bytes, usize(1024));
     EXPECT_EQ(pool.statistics().reserved_bytes, usize(1024));
     EXPECT_EQ(pool.statistics().released_bytes, usize(1024));
@@ -554,7 +578,7 @@ TEST(PoolAllocator, EmptyRetentionBudgetIsGlobalAcrossFineClasses) {
     auto reused = pool.allocate(large).unwrap();
     EXPECT_EQ(reused.pointer, second.pointer);
     EXPECT_EQ(pool.statistics().reuses, before.reuses + usize(1));
-    pool.deallocate(reused.pointer, large);
+    [[unsafe]] { pool.deallocate(reused.pointer, large); }
     EXPECT_EQ(pool.trim().bytes, usize(1024));
 }
 
@@ -571,7 +595,7 @@ TEST(PoolAllocator, ColdClassesGiveWayToHotSlabsWithinRetentionBudget) {
             void* blocks[8] {};
             for (auto& block : blocks) block = pool.allocate(layout).unwrap().pointer;
             for (auto block : blocks) {
-                pool.deallocate(block, layout);
+                [[unsafe]] { pool.deallocate(block, layout); }
                 EXPECT_LE(pool.statistics().retained_bytes, options.retained_bytes);
             }
         }
@@ -585,9 +609,9 @@ TEST(PoolAllocator, ColdClassesGiveWayToHotSlabsWithinRetentionBudget) {
             auto second = pool.allocate(second_layout).unwrap();
             EXPECT_EQ(pool.allocation_size(first.pointer), first_layout.size());
             EXPECT_EQ(pool.allocation_size(second.pointer), second_layout.size());
-            pool.deallocate(first.pointer, first_layout);
+            [[unsafe]] { pool.deallocate(first.pointer, first_layout); }
             EXPECT_LE(pool.statistics().retained_bytes, options.retained_bytes);
-            pool.deallocate(second.pointer, second_layout);
+            [[unsafe]] { pool.deallocate(second.pointer, second_layout); }
             EXPECT_LE(pool.statistics().retained_bytes, options.retained_bytes);
             EXPECT_EQ(upstream.statistics().allocation_calls, before.allocation_calls + usize(2));
         }
@@ -616,9 +640,11 @@ TEST(PoolAllocator, RetentionEvictsByEmptyOrderRatherThanCreationOrder) {
         auto first         = pool.allocate(first_layout).unwrap();
         auto second        = pool.allocate(second_layout).unwrap();
         auto third         = pool.allocate(third_layout).unwrap();
-        pool.deallocate(third.pointer, third_layout);
-        pool.deallocate(first.pointer, first_layout);
-        pool.deallocate(second.pointer, second_layout);
+        [[unsafe]] {
+            pool.deallocate(third.pointer, third_layout);
+            pool.deallocate(first.pointer, first_layout);
+            pool.deallocate(second.pointer, second_layout);
+        }
         EXPECT_EQ(pool.statistics().retained_bytes, usize(8192));
         EXPECT_EQ(upstream.statistics().deallocation_calls, usize(1));
         auto reused_first  = pool.allocate(first_layout).unwrap();
@@ -628,8 +654,10 @@ TEST(PoolAllocator, RetentionEvictsByEmptyOrderRatherThanCreationOrder) {
         EXPECT_EQ(pool.statistics().reuses, usize(2));
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(3));
         EXPECT_EQ(pool.trim().slabs, usize());
-        pool.deallocate(reused_first.pointer, first_layout);
-        pool.deallocate(reused_second.pointer, second_layout);
+        [[unsafe]] {
+            pool.deallocate(reused_first.pointer, first_layout);
+            pool.deallocate(reused_second.pointer, second_layout);
+        }
         EXPECT_EQ(pool.trim().bytes, usize(8192));
         EXPECT_EQ(upstream.statistics().mapped_bytes, usize());
     }
@@ -647,37 +675,50 @@ TEST(PoolAllocator, EmptyQueueUnlinksMiddleTailAndHeadBeforeFifoTrim) {
         Layout                 layouts[3];
         void*                  blocks[3] {};
         for (unsigned index = 0; index < 3; ++index) {
-            layouts[index] = Layout::from_size_align(usize(sizes[index]), usize(16)).unwrap();
-            blocks[index]  = pool.allocate(layouts[index]).unwrap().pointer;
+            [[unsafe]] {
+                layouts[index] = Layout::from_size_align(usize(sizes[index]), usize(16)).unwrap();
+                blocks[index]  = pool.allocate(layouts[index]).unwrap().pointer;
+            }
         }
-        for (unsigned index = 0; index < 3; ++index) pool.deallocate(blocks[index], layouts[index]);
+        [[unsafe]] {
+            for (unsigned index = 0; index < 3; ++index)
+                pool.deallocate(blocks[index], layouts[index]);
+        }
         const unsigned reused[] { 1, 2, 0 };
         for (unsigned index : reused) {
-            auto block = pool.allocate(layouts[index]).unwrap();
-            EXPECT_EQ(block.pointer, blocks[index]);
-            rstd::mem::memset(block.pointer, u8(57), layouts[index].size());
+            [[unsafe]] {
+                auto block = pool.allocate(layouts[index]).unwrap();
+                EXPECT_EQ(block.pointer, blocks[index]);
+                rstd::mem::memset(block.pointer, u8(57), layouts[index].size());
+            }
         }
         EXPECT_EQ(pool.statistics().retained_bytes, usize());
         EXPECT_EQ(pool.trim().slabs, usize());
         const unsigned emptied[] { 2, 0, 1 };
-        for (unsigned index : emptied) pool.deallocate(blocks[index], layouts[index]);
+        [[unsafe]] {
+            for (unsigned index : emptied) pool.deallocate(blocks[index], layouts[index]);
+        }
         EXPECT_EQ(pool.trim(usize(8192)).bytes, usize(4096));
         EXPECT_EQ(pool.statistics().retained_bytes, usize(8192));
         for (unsigned index = 0; index < 2; ++index) {
-            auto block = pool.allocate(layouts[index]).unwrap();
-            EXPECT_EQ(block.pointer, blocks[index]);
-            EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[sizes[index] - 1], 57);
+            [[unsafe]] {
+                auto block = pool.allocate(layouts[index]).unwrap();
+                EXPECT_EQ(block.pointer, blocks[index]);
+                EXPECT_EQ(static_cast<unsigned char*>(block.pointer)[sizes[index] - 1], 57);
+            }
         }
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(3));
         EXPECT_EQ(pool.statistics().reuses, usize(5));
         EXPECT_EQ(pool.trim().slabs, usize());
-        pool.deallocate(blocks[1], layouts[1]);
-        pool.deallocate(blocks[0], layouts[0]);
+        [[unsafe]] {
+            pool.deallocate(blocks[1], layouts[1]);
+            pool.deallocate(blocks[0], layouts[0]);
+        }
         EXPECT_EQ(pool.trim(usize(4096)).bytes, usize(4096));
         auto last = pool.allocate(layouts[0]).unwrap();
         EXPECT_EQ(last.pointer, blocks[0]);
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(3));
-        pool.deallocate(last.pointer, layouts[0]);
+        [[unsafe]] { pool.deallocate(last.pointer, layouts[0]); }
         EXPECT_EQ(pool.trim().slabs, usize(1));
         EXPECT_EQ(upstream.statistics().mapped_bytes, usize());
     }
@@ -697,11 +738,13 @@ TEST(PoolAllocator, OversizedEmptySlabDoesNotEvictSmallerCachedSlabs) {
         auto                   large  = Layout::from_size_align(usize(87368), usize(16)).unwrap();
         auto                   first  = pool.allocate(small).unwrap();
         auto                   second = pool.allocate(medium).unwrap();
-        pool.deallocate(first.pointer, small);
-        pool.deallocate(second.pointer, medium);
+        [[unsafe]] {
+            pool.deallocate(first.pointer, small);
+            pool.deallocate(second.pointer, medium);
+        }
         auto huge = pool.allocate(large).unwrap();
         EXPECT_EQ(pool.statistics().retained_bytes, usize(8192));
-        pool.deallocate(huge.pointer, large);
+        [[unsafe]] { pool.deallocate(huge.pointer, large); }
         EXPECT_EQ(pool.statistics().retained_bytes, usize(8192));
         EXPECT_EQ(pool.statistics().reserved_bytes, usize(8192));
         EXPECT_EQ(upstream.statistics().deallocation_calls, usize(1));
@@ -711,8 +754,10 @@ TEST(PoolAllocator, OversizedEmptySlabDoesNotEvictSmallerCachedSlabs) {
         EXPECT_EQ(reused_second.pointer, second.pointer);
         EXPECT_EQ(pool.statistics().reuses, usize(2));
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(3));
-        pool.deallocate(reused_first.pointer, small);
-        pool.deallocate(reused_second.pointer, medium);
+        [[unsafe]] {
+            pool.deallocate(reused_first.pointer, small);
+            pool.deallocate(reused_second.pointer, medium);
+        }
         EXPECT_EQ(pool.trim().slabs, usize(2));
         EXPECT_EQ(upstream.statistics().mapped_bytes, usize());
     }
@@ -731,9 +776,11 @@ TEST(PoolAllocator, EmptyQueueAndClassChainTrackMultipleSingleSlotSlabs) {
         auto                   second = pool.allocate(layout).unwrap();
         auto                   third  = pool.allocate(layout).unwrap();
         EXPECT_EQ(pool.statistics().slabs, usize(3));
-        pool.deallocate(third.pointer, layout);
-        pool.deallocate(first.pointer, layout);
-        pool.deallocate(second.pointer, layout);
+        [[unsafe]] {
+            pool.deallocate(third.pointer, layout);
+            pool.deallocate(first.pointer, layout);
+            pool.deallocate(second.pointer, layout);
+        }
         EXPECT_EQ(pool.statistics().slabs, usize(2));
         EXPECT_EQ(pool.statistics().retained_bytes, usize(16384));
         auto reused_second = pool.allocate(layout).unwrap();
@@ -743,14 +790,16 @@ TEST(PoolAllocator, EmptyQueueAndClassChainTrackMultipleSingleSlotSlabs) {
         EXPECT_EQ(pool.statistics().reuses, usize(2));
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(3));
         EXPECT_EQ(pool.trim().slabs, usize());
-        pool.deallocate(reused_first.pointer, layout);
-        pool.deallocate(reused_second.pointer, layout);
+        [[unsafe]] {
+            pool.deallocate(reused_first.pointer, layout);
+            pool.deallocate(reused_second.pointer, layout);
+        }
         EXPECT_EQ(pool.trim(usize(8192)).bytes, usize(8192));
         auto last = pool.allocate(layout).unwrap();
         EXPECT_EQ(last.pointer, second.pointer);
         EXPECT_EQ(pool.statistics().reuses, usize(3));
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(3));
-        pool.deallocate(last.pointer, layout);
+        [[unsafe]] { pool.deallocate(last.pointer, layout); }
         EXPECT_EQ(pool.trim().slabs, usize(1));
         EXPECT_EQ(upstream.statistics().mapped_bytes, usize());
     }
@@ -765,7 +814,7 @@ TEST(PoolAllocator, ZeroRetentionBudgetLeavesNoEmptyQueueEntries) {
     auto                   layout = Layout::from_size_align(usize(17), usize(16)).unwrap();
     for (unsigned iteration = 0; iteration < 8; ++iteration) {
         auto block = pool.allocate(layout).unwrap();
-        pool.deallocate(block.pointer, layout);
+        [[unsafe]] { pool.deallocate(block.pointer, layout); }
         EXPECT_EQ(pool.statistics().retained_bytes, usize());
         EXPECT_EQ(pool.statistics().reserved_bytes, usize());
         EXPECT_EQ(pool.statistics().metadata_bytes, usize());
@@ -787,9 +836,11 @@ TEST(PoolAllocator, TrimHonorsGlobalTargetWithoutReleasingPartialSlabs) {
     auto second        = pool.allocate(second_layout).unwrap();
     auto third         = pool.allocate(third_layout).unwrap();
     rstd::mem::memset(live.pointer, u8(57), first_layout.size());
-    pool.deallocate(first.pointer, first_layout);
-    pool.deallocate(second.pointer, second_layout);
-    pool.deallocate(third.pointer, third_layout);
+    [[unsafe]] {
+        pool.deallocate(first.pointer, first_layout);
+        pool.deallocate(second.pointer, second_layout);
+        pool.deallocate(third.pointer, third_layout);
+    }
     EXPECT_EQ(pool.statistics().retained_bytes, usize(2048));
     auto retained = pool.trim(usize(1024));
     EXPECT_EQ(retained.bytes, usize(1024));
@@ -799,8 +850,11 @@ TEST(PoolAllocator, TrimHonorsGlobalTargetWithoutReleasingPartialSlabs) {
     EXPECT_EQ(pool.trim().slabs, usize(1));
     EXPECT_EQ(pool.statistics().reserved_bytes, usize(1024));
     EXPECT_EQ(pool.statistics().live_bytes, first_layout.size());
-    for (unsigned i = 0; i < 48; ++i) EXPECT_EQ(static_cast<unsigned char*>(live.pointer)[i], 57);
-    pool.deallocate(live.pointer, first_layout);
+    [[unsafe]] {
+        for (unsigned i = 0; i < 48; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(live.pointer)[i], 57);
+        pool.deallocate(live.pointer, first_layout);
+    }
     EXPECT_EQ(pool.trim().slabs, usize(1));
     EXPECT_EQ(pool.statistics().released_bytes, usize(3072));
     EXPECT_EQ(pool.statistics().metadata_bytes, usize());
@@ -818,45 +872,47 @@ void exercise_pool_in_place(const A& pool) {
     EXPECT_EQ(pool.usable_size(initial.pointer), pool.good_size(full));
     rstd::mem::memset(initial.pointer, u8(0xab), full.size());
     auto baseline = pool.statistics();
-    auto shrunk   = api.shrink(initial.pointer, full, small).unwrap();
-    EXPECT_EQ(shrunk.pointer, initial.pointer);
-    EXPECT_EQ(shrunk.size, small.size());
-    EXPECT_EQ(pool.allocation_size(shrunk.pointer), small.size());
-    EXPECT_EQ(pool.usable_size(shrunk.pointer), full.size());
-    EXPECT_EQ(pool.statistics().live_bytes, small.size());
-    auto grown = api.grow(shrunk.pointer, small, grown_layout).unwrap();
-    EXPECT_EQ(grown.pointer, initial.pointer);
-    EXPECT_EQ(grown.size, grown_layout.size());
-    EXPECT_EQ(pool.allocation_size(grown.pointer), grown_layout.size());
-    EXPECT_EQ(pool.usable_size(grown.pointer), full.size());
-    for (unsigned i = 0; i < 31; ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], 0xab);
-    shrunk = api.shrink(grown.pointer, grown_layout, tiny).unwrap();
-    EXPECT_EQ(pool.allocation_size(shrunk.pointer), tiny.size());
-    EXPECT_EQ(pool.usable_size(shrunk.pointer), full.size());
-    auto zeroed = api.grow_zeroed(shrunk.pointer, tiny, full).unwrap();
-    EXPECT_EQ(zeroed.pointer, initial.pointer);
-    EXPECT_EQ(pool.allocation_size(zeroed.pointer), full.size());
-    EXPECT_EQ(pool.usable_size(zeroed.pointer), full.size());
-    for (unsigned i = 0; i < 32; ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(zeroed.pointer)[i], i < 7 ? 0xab : 0);
-    auto stats = pool.statistics();
-    EXPECT_EQ(stats.live_bytes, full.size());
-    EXPECT_EQ(stats.peak_live_bytes, full.size());
-    EXPECT_EQ(stats.live_block_bytes, baseline.live_block_bytes);
-    EXPECT_EQ(stats.reserved_bytes, baseline.reserved_bytes);
-    EXPECT_EQ(stats.metadata_bytes, baseline.metadata_bytes);
-    EXPECT_EQ(stats.allocations, baseline.allocations);
-    EXPECT_EQ(stats.in_place_resizes, usize(4));
-    EXPECT_EQ(stats.grows, usize(2));
-    EXPECT_EQ(stats.shrinks, usize(2));
-    EXPECT_EQ(stats.copied_bytes, usize());
-    EXPECT_EQ(pool.trim().slabs, usize());
-    api.deallocate(zeroed.pointer, full);
-    EXPECT_EQ(pool.statistics().live_bytes, usize());
-    EXPECT_EQ(pool.statistics().live_block_bytes, usize());
-    pool.trim();
-    EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    [[unsafe]] {
+        auto shrunk = api.shrink(initial.pointer, full, small).unwrap();
+        EXPECT_EQ(shrunk.pointer, initial.pointer);
+        EXPECT_EQ(shrunk.size, small.size());
+        EXPECT_EQ(pool.allocation_size(shrunk.pointer), small.size());
+        EXPECT_EQ(pool.usable_size(shrunk.pointer), full.size());
+        EXPECT_EQ(pool.statistics().live_bytes, small.size());
+        auto grown = api.grow(shrunk.pointer, small, grown_layout).unwrap();
+        EXPECT_EQ(grown.pointer, initial.pointer);
+        EXPECT_EQ(grown.size, grown_layout.size());
+        EXPECT_EQ(pool.allocation_size(grown.pointer), grown_layout.size());
+        EXPECT_EQ(pool.usable_size(grown.pointer), full.size());
+        for (unsigned i = 0; i < 31; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], 0xab);
+        shrunk = api.shrink(grown.pointer, grown_layout, tiny).unwrap();
+        EXPECT_EQ(pool.allocation_size(shrunk.pointer), tiny.size());
+        EXPECT_EQ(pool.usable_size(shrunk.pointer), full.size());
+        auto zeroed = api.grow_zeroed(shrunk.pointer, tiny, full).unwrap();
+        EXPECT_EQ(zeroed.pointer, initial.pointer);
+        EXPECT_EQ(pool.allocation_size(zeroed.pointer), full.size());
+        EXPECT_EQ(pool.usable_size(zeroed.pointer), full.size());
+        for (unsigned i = 0; i < 32; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(zeroed.pointer)[i], i < 7 ? 0xab : 0);
+        auto stats = pool.statistics();
+        EXPECT_EQ(stats.live_bytes, full.size());
+        EXPECT_EQ(stats.peak_live_bytes, full.size());
+        EXPECT_EQ(stats.live_block_bytes, baseline.live_block_bytes);
+        EXPECT_EQ(stats.reserved_bytes, baseline.reserved_bytes);
+        EXPECT_EQ(stats.metadata_bytes, baseline.metadata_bytes);
+        EXPECT_EQ(stats.allocations, baseline.allocations);
+        EXPECT_EQ(stats.in_place_resizes, usize(4));
+        EXPECT_EQ(stats.grows, usize(2));
+        EXPECT_EQ(stats.shrinks, usize(2));
+        EXPECT_EQ(stats.copied_bytes, usize());
+        EXPECT_EQ(pool.trim().slabs, usize());
+        api.deallocate(zeroed.pointer, full);
+        EXPECT_EQ(pool.statistics().live_bytes, usize());
+        EXPECT_EQ(pool.statistics().live_block_bytes, usize());
+        pool.trim();
+        EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    }
 }
 
 TEST(PoolAllocator, ResizesInPlaceWithoutChangingSlotOrUpstreamAccounting) {
@@ -887,7 +943,7 @@ TEST(SharedPoolCache, ReleasesAcrossThreadsAfterProducerExit) {
     auto producer = rstd::thread::spawn([allocator = pool.clone(), layout] {
                         auto first = allocator.allocate(layout).unwrap();
                         auto other = allocator.allocate(layout).unwrap();
-                        allocator.deallocate(other.pointer, layout);
+                        [[unsafe]] { allocator.deallocate(other.pointer, layout); }
                         return first;
                     }).unwrap();
     auto block    = rstd::move(producer).join().unwrap();
@@ -898,7 +954,7 @@ TEST(SharedPoolCache, ReleasesAcrossThreadsAfterProducerExit) {
     EXPECT_GT(upstream->statistics().mapped_bytes, usize());
 
     // This thread has not allocated from the pool and releases directly to it.
-    pool.deallocate(block.pointer, layout);
+    [[unsafe]] { pool.deallocate(block.pointer, layout); }
     EXPECT_EQ(pool.statistics().cached_block_bytes, usize());
     EXPECT_EQ(pool.trim().slabs, usize(1));
     EXPECT_EQ(upstream->statistics().mapped_bytes, usize());
@@ -914,15 +970,19 @@ TEST(SharedPoolCache, ReleaseUsesReceivingThreadsCache) {
                     }).unwrap();
     auto received = rstd::move(producer).join().unwrap();
     auto local    = pool.allocate(layout).unwrap();
-    pool.deallocate(local.pointer, layout);
-    pool.deallocate(received.pointer, layout);
+    [[unsafe]] {
+        pool.deallocate(local.pointer, layout);
+        pool.deallocate(received.pointer, layout);
+    }
     EXPECT_EQ(pool.statistics().live_bytes, usize());
     EXPECT_GT(pool.statistics().cached_block_bytes, usize());
     const auto hits   = pool.statistics().cache_hits;
     auto       reused = pool.allocate_zeroed(layout).unwrap();
     EXPECT_EQ(pool.statistics().cache_hits, hits + usize(1));
-    EXPECT_EQ(static_cast<unsigned char*>(reused.pointer)[30], 0);
-    pool.deallocate(reused.pointer, layout);
+    [[unsafe]] {
+        EXPECT_EQ(static_cast<unsigned char*>(reused.pointer)[30], 0);
+        pool.deallocate(reused.pointer, layout);
+    }
     pool.flush_thread_cache();
     EXPECT_EQ(pool.statistics().cached_block_bytes, usize());
     EXPECT_EQ(pool.trim().slabs, usize(1));
@@ -932,18 +992,19 @@ TEST(SharedPoolCache, TrimKeepsSlotsCachedOnAnotherThread) {
     auto pool =
         SharedPoolAllocator::try_make({}, ThreadCacheOptions { .capacity_bytes = usize(4096) })
             .unwrap();
-    auto                             layout = Layout::array<u8>(usize(32)).unwrap();
-    rstd::sync::atomic::Atomic<bool> ready(false), finish(false);
-    auto worker = rstd::thread::spawn([allocator = pool.clone(), layout, &ready, &finish] {
+    auto layout = Layout::array<u8>(usize(32)).unwrap();
+    auto ready  = std::make_shared<rstd::sync::atomic::Atomic<bool>>(false);
+    auto finish = std::make_shared<rstd::sync::atomic::Atomic<bool>>(false);
+    auto worker = rstd::thread::spawn([allocator = pool.clone(), layout, ready, finish] {
                       auto block = allocator.allocate(layout).unwrap();
-                      allocator.deallocate(block.pointer, layout);
-                      ready.store(true);
-                      while (! finish.load()) rstd::thread::yield_now();
+                      [[unsafe]] { allocator.deallocate(block.pointer, layout); }
+                      ready->store(true);
+                      while (! finish->load()) rstd::thread::yield_now();
                   }).unwrap();
-    while (! ready.load()) rstd::thread::yield_now();
+    while (! ready->load()) rstd::thread::yield_now();
     EXPECT_GT(pool.statistics().cached_block_bytes, usize());
     EXPECT_EQ(pool.trim().slabs, usize());
-    finish.store(true);
+    finish->store(true);
     rstd::move(worker).join().unwrap();
     EXPECT_EQ(pool.statistics().cached_block_bytes, usize());
     EXPECT_EQ(pool.trim().slabs, usize(1));
@@ -957,14 +1018,16 @@ TEST(SharedPoolCache, EmptyCacheRemainsRegisteredUntilRelease) {
     auto first  = pool.allocate(layout).unwrap();
     auto second = pool.allocate(layout).unwrap();
     EXPECT_EQ(pool.statistics().cached_block_bytes, usize());
-    pool.deallocate(first.pointer, layout);
-    pool.deallocate(second.pointer, layout);
+    [[unsafe]] {
+        pool.deallocate(first.pointer, layout);
+        pool.deallocate(second.pointer, layout);
+    }
     EXPECT_EQ(pool.statistics().cached_block_bytes, usize(96));
     auto stats  = pool.statistics();
     auto reused = pool.allocate(layout).unwrap();
     EXPECT_EQ(pool.statistics().cache_hits, stats.cache_hits + usize(1));
     EXPECT_EQ(pool.statistics().cache_refills, stats.cache_refills);
-    pool.deallocate(reused.pointer, layout);
+    [[unsafe]] { pool.deallocate(reused.pointer, layout); }
     EXPECT_EQ(pool.trim().slabs, usize(1));
 }
 
@@ -975,15 +1038,17 @@ TEST(SharedPoolCache, RefillKeepsItsEntryWhenUpstreamAlsoUsesThreadCache) {
     auto       second = SharedPoolAllocator::try_make({}, cache).unwrap();
     auto       third  = SharedPoolAllocator::try_make({}, cache).unwrap();
     for (auto* pool : { &first, &second, &third }) {
-        auto block = pool->allocate(small).unwrap();
-        pool->deallocate(block.pointer, small);
+        [[unsafe]] {
+            auto block = pool->allocate(small).unwrap();
+            pool->deallocate(block.pointer, small);
+        }
     }
     auto upstream = SharedPoolAllocator::try_make({}, cache).unwrap();
     auto outer    = SharedPoolAllocator::try_make(
                         PoolOptions { .slab_bytes = usize(256) }, upstream.clone(), cache)
                         .unwrap();
     auto block    = outer.allocate(small).unwrap();
-    outer.deallocate(block.pointer, small);
+    [[unsafe]] { outer.deallocate(block.pointer, small); }
     EXPECT_GT(outer.statistics().cached_block_bytes, usize());
     EXPECT_EQ(upstream.statistics().cache_refills, usize());
     outer.trim();
@@ -1004,7 +1069,7 @@ TEST(SharedPoolCache, ThreadExitReleasesCacheAfterLastHandleDrops) {
                                          observer  = upstream.clone()]() mutable {
                       auto layout = Layout::array<u8>(usize(31)).unwrap();
                       auto block  = allocator->allocate(layout).unwrap();
-                      allocator->deallocate(block.pointer, layout);
+                      [[unsafe]] { allocator->deallocate(block.pointer, layout); }
                       allocator = None();
                       return observer->statistics().mapped_bytes;
                     }).unwrap();
@@ -1018,7 +1083,7 @@ TEST(SharedPoolCache, AllocationDuringLaterTlsDestructionUsesSharedPool) {
         ~ExitAllocation() {
             auto layout = Layout::array<u8>(usize(31)).unwrap();
             auto block  = pool->allocate(layout).unwrap();
-            pool->deallocate(block.pointer, layout);
+            [[unsafe]] { pool->deallocate(block.pointer, layout); }
         }
     };
 
@@ -1029,7 +1094,7 @@ TEST(SharedPoolCache, AllocationDuringLaterTlsDestructionUsesSharedPool) {
                       thread_local ExitAllocation later { Some(allocator.clone()) };
                       auto                        layout = Layout::array<u8>(usize(31)).unwrap();
                       auto                        block  = allocator.allocate(layout).unwrap();
-                      allocator.deallocate(block.pointer, layout);
+                      [[unsafe]] { allocator.deallocate(block.pointer, layout); }
                   }).unwrap();
     rstd::move(worker).join().unwrap();
     const auto stats = pool.statistics();
@@ -1085,7 +1150,7 @@ TEST(SharedPoolCache, PartialRefillPreservesSuccessAndCachedAccounting) {
     EXPECT_TRUE(pool.allocate(layout).is_err());
     EXPECT_EQ(pool.statistics().allocations, usize(1));
     EXPECT_EQ(pool.statistics().failures, usize(1));
-    pool.deallocate(first.pointer, layout);
+    [[unsafe]] { pool.deallocate(first.pointer, layout); }
     EXPECT_EQ(pool.statistics().live_bytes, usize());
     pool.flush_thread_cache();
     EXPECT_EQ(upstream.statistics().live_bytes, usize());
@@ -1105,16 +1170,18 @@ TEST(PoolAllocator, SharedOwnerSizeQueriesUseTheSamePoolAcrossClones) {
     auto block = clone.allocate(layout).unwrap();
     EXPECT_EQ(pool.allocation_size(block.pointer), layout.size());
     EXPECT_EQ(pool.usable_size(block.pointer), usize(98304));
-    auto shrunk = pool.shrink(block.pointer, layout, smaller).unwrap();
-    EXPECT_EQ(shrunk.pointer, block.pointer);
-    EXPECT_EQ(clone.allocation_size(shrunk.pointer), smaller.size());
-    EXPECT_EQ(clone.usable_size(shrunk.pointer), usize(98304));
-    EXPECT_EQ(clone.good_size(smaller), usize(81920));
-    EXPECT_EQ(clone.trim().slabs, usize());
-    clone.deallocate(shrunk.pointer, smaller);
-    EXPECT_EQ(pool.trim().slabs, usize(1));
-    EXPECT_EQ(upstream->statistics().mapped_bytes, usize());
-    EXPECT_EQ(clone.statistics().live_bytes, usize());
+    [[unsafe]] {
+        auto shrunk = pool.shrink(block.pointer, layout, smaller).unwrap();
+        EXPECT_EQ(shrunk.pointer, block.pointer);
+        EXPECT_EQ(clone.allocation_size(shrunk.pointer), smaller.size());
+        EXPECT_EQ(clone.usable_size(shrunk.pointer), usize(98304));
+        EXPECT_EQ(clone.good_size(smaller), usize(81920));
+        EXPECT_EQ(clone.trim().slabs, usize());
+        clone.deallocate(shrunk.pointer, smaller);
+        EXPECT_EQ(pool.trim().slabs, usize(1));
+        EXPECT_EQ(upstream->statistics().mapped_bytes, usize());
+        EXPECT_EQ(clone.statistics().live_bytes, usize());
+    }
 }
 
 TEST(PoolAllocator, DedicatedBlockKeepsItsCapacityAcrossShrinkAndRegrow) {
@@ -1131,29 +1198,33 @@ TEST(PoolAllocator, DedicatedBlockKeepsItsCapacityAcrossShrinkAndRegrow) {
     EXPECT_EQ(pool.usable_size(initial.pointer), original.size());
     rstd::mem::memset(initial.pointer, u8(57), original.size());
     auto reserved = upstream.statistics().live_bytes;
-    auto shrunk   = api.shrink(initial.pointer, original, small).unwrap();
-    EXPECT_EQ(pool.allocation_size(shrunk.pointer), small.size());
-    EXPECT_EQ(pool.usable_size(shrunk.pointer), original.size());
-    auto grown = api.grow_zeroed(shrunk.pointer, small, grown_layout).unwrap();
-    EXPECT_EQ(pool.allocation_size(grown.pointer), grown_layout.size());
-    EXPECT_EQ(pool.usable_size(grown.pointer), original.size());
-    EXPECT_EQ(shrunk.pointer, initial.pointer);
-    EXPECT_EQ(grown.pointer, initial.pointer);
-    EXPECT_EQ(upstream.statistics().live_bytes, reserved);
-    EXPECT_EQ(pool.statistics().allocations, usize(1));
-    EXPECT_EQ(pool.statistics().in_place_resizes, usize(2));
-    EXPECT_EQ(pool.statistics().copied_bytes, usize());
-    for (unsigned i = 0; i < 384; ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], i < 8 ? 57 : 0);
-    api.deallocate(grown.pointer, grown_layout);
-    EXPECT_EQ(upstream.statistics().live_bytes, usize());
-    EXPECT_EQ(pool.statistics().slabs, usize());
+    [[unsafe]] {
+        auto shrunk = api.shrink(initial.pointer, original, small).unwrap();
+        EXPECT_EQ(pool.allocation_size(shrunk.pointer), small.size());
+        EXPECT_EQ(pool.usable_size(shrunk.pointer), original.size());
+        auto grown = api.grow_zeroed(shrunk.pointer, small, grown_layout).unwrap();
+        EXPECT_EQ(pool.allocation_size(grown.pointer), grown_layout.size());
+        EXPECT_EQ(pool.usable_size(grown.pointer), original.size());
+        EXPECT_EQ(shrunk.pointer, initial.pointer);
+        EXPECT_EQ(grown.pointer, initial.pointer);
+        EXPECT_EQ(upstream.statistics().live_bytes, reserved);
+        EXPECT_EQ(pool.statistics().allocations, usize(1));
+        EXPECT_EQ(pool.statistics().in_place_resizes, usize(2));
+        EXPECT_EQ(pool.statistics().copied_bytes, usize());
+        for (unsigned i = 0; i < 384; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], i < 8 ? 57 : 0);
+        api.deallocate(grown.pointer, grown_layout);
+        EXPECT_EQ(upstream.statistics().live_bytes, usize());
+        EXPECT_EQ(pool.statistics().slabs, usize());
+    }
 }
 
 auto incompatible_pool_alignment(void* pointer) -> usize {
     usize alignment(32);
-    while (reinterpret_cast<uintptr_t>(pointer) % alignment.to_primitive() == 0)
-        alignment *= usize(2);
+    [[unsafe]] {
+        while (reinterpret_cast<uintptr_t>(pointer) % alignment.to_primitive() == 0)
+            alignment *= usize(2);
+    }
     return alignment;
 }
 
@@ -1168,38 +1239,41 @@ void exercise_pool_failed_resizes(PoolSizeClasses size_classes) {
     auto          huge      = Layout::from_size_align(usize(2048), usize(64)).unwrap();
     auto          initial   = api.allocate(original).unwrap();
     rstd::mem::memset(initial.pointer, u8(111), original.size());
-    auto grown = api.grow(initial.pointer, original, same_slot).unwrap();
-    EXPECT_EQ(grown.pointer, initial.pointer);
-    EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
-    auto capacity = pool.usable_size(grown.pointer);
-    auto before   = pool.statistics();
-    EXPECT_TRUE(api.grow(grown.pointer, same_slot, larger).is_err());
-    EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
-    EXPECT_EQ(pool.usable_size(grown.pointer), capacity);
-    EXPECT_TRUE(api.grow_zeroed(grown.pointer, same_slot, huge).is_err());
-    EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
-    EXPECT_EQ(pool.usable_size(grown.pointer), capacity);
-    auto aligned =
-        Layout::from_size_align(usize(8), incompatible_pool_alignment(grown.pointer)).unwrap();
-    EXPECT_TRUE(api.shrink(grown.pointer, same_slot, aligned).is_err());
-    EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
-    EXPECT_EQ(pool.usable_size(grown.pointer), capacity);
-    for (unsigned i = 0; i < 17; ++i) EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], 111);
-    auto after = pool.statistics();
-    EXPECT_EQ(after.live_bytes, before.live_bytes);
-    EXPECT_EQ(after.live_block_bytes, before.live_block_bytes);
-    EXPECT_EQ(after.peak_live_bytes, before.peak_live_bytes);
-    EXPECT_EQ(after.metadata_bytes, before.metadata_bytes);
-    EXPECT_EQ(after.reserved_bytes, before.reserved_bytes);
-    EXPECT_EQ(after.allocations, before.allocations);
-    EXPECT_EQ(after.in_place_resizes, usize(1));
-    EXPECT_EQ(after.grows, usize(3));
-    EXPECT_EQ(after.shrinks, usize(1));
-    EXPECT_EQ(after.failures, usize(3));
-    EXPECT_EQ(after.copied_bytes, usize());
-    api.deallocate(grown.pointer, same_slot);
-    pool.trim();
-    EXPECT_EQ(upstream.statistics().live_bytes, usize());
+    [[unsafe]] {
+        auto grown = api.grow(initial.pointer, original, same_slot).unwrap();
+        EXPECT_EQ(grown.pointer, initial.pointer);
+        EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
+        auto capacity = pool.usable_size(grown.pointer);
+        auto before   = pool.statistics();
+        EXPECT_TRUE(api.grow(grown.pointer, same_slot, larger).is_err());
+        EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
+        EXPECT_EQ(pool.usable_size(grown.pointer), capacity);
+        EXPECT_TRUE(api.grow_zeroed(grown.pointer, same_slot, huge).is_err());
+        EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
+        EXPECT_EQ(pool.usable_size(grown.pointer), capacity);
+        auto aligned =
+            Layout::from_size_align(usize(8), incompatible_pool_alignment(grown.pointer)).unwrap();
+        EXPECT_TRUE(api.shrink(grown.pointer, same_slot, aligned).is_err());
+        EXPECT_EQ(pool.allocation_size(grown.pointer), same_slot.size());
+        EXPECT_EQ(pool.usable_size(grown.pointer), capacity);
+        for (unsigned i = 0; i < 17; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], 111);
+        auto after = pool.statistics();
+        EXPECT_EQ(after.live_bytes, before.live_bytes);
+        EXPECT_EQ(after.live_block_bytes, before.live_block_bytes);
+        EXPECT_EQ(after.peak_live_bytes, before.peak_live_bytes);
+        EXPECT_EQ(after.metadata_bytes, before.metadata_bytes);
+        EXPECT_EQ(after.reserved_bytes, before.reserved_bytes);
+        EXPECT_EQ(after.allocations, before.allocations);
+        EXPECT_EQ(after.in_place_resizes, usize(1));
+        EXPECT_EQ(after.grows, usize(3));
+        EXPECT_EQ(after.shrinks, usize(1));
+        EXPECT_EQ(after.failures, usize(3));
+        EXPECT_EQ(after.copied_bytes, usize());
+        api.deallocate(grown.pointer, same_slot);
+        pool.trim();
+        EXPECT_EQ(upstream.statistics().live_bytes, usize());
+    }
 }
 
 TEST(PoolAllocator, FailedMovingResizesPreservePayloadAndAccounting) {
@@ -1214,27 +1288,30 @@ void exercise_pool_moving_resizes(PoolSizeClasses size_classes) {
     auto          larger   = Layout::from_size_align(usize(65), usize(16)).unwrap();
     auto          initial  = api.allocate(original).unwrap();
     rstd::mem::memset(initial.pointer, u8(63), original.size());
-    auto grown = api.grow_zeroed(initial.pointer, original, larger).unwrap();
-    EXPECT_EQ(pool.allocation_size(grown.pointer), larger.size());
-    EXPECT_EQ(pool.usable_size(grown.pointer), pool.good_size(larger));
-    EXPECT_NE(grown.pointer, initial.pointer);
-    for (unsigned i = 0; i < 65; ++i)
-        EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], i < 17 ? 63 : 0);
-    auto aligned =
-        Layout::from_size_align(usize(8), incompatible_pool_alignment(grown.pointer)).unwrap();
-    auto shrunk = api.shrink(grown.pointer, larger, aligned).unwrap();
-    EXPECT_EQ(pool.allocation_size(shrunk.pointer), aligned.size());
-    EXPECT_EQ(pool.usable_size(shrunk.pointer), aligned.size());
-    EXPECT_NE(shrunk.pointer, grown.pointer);
-    EXPECT_EQ(reinterpret_cast<uintptr_t>(shrunk.pointer) % aligned.align().to_primitive(), 0u);
-    for (unsigned i = 0; i < 8; ++i) EXPECT_EQ(static_cast<unsigned char*>(shrunk.pointer)[i], 63);
-    EXPECT_EQ(pool.statistics().copied_bytes, usize(25));
-    EXPECT_EQ(pool.statistics().in_place_resizes, usize());
-    EXPECT_EQ(pool.statistics().live_bytes, usize(8));
-    EXPECT_EQ(pool.statistics().peak_live_bytes, usize(82));
-    api.deallocate(shrunk.pointer, aligned);
-    pool.trim();
-    EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    [[unsafe]] {
+        auto grown = api.grow_zeroed(initial.pointer, original, larger).unwrap();
+        EXPECT_EQ(pool.allocation_size(grown.pointer), larger.size());
+        EXPECT_EQ(pool.usable_size(grown.pointer), pool.good_size(larger));
+        EXPECT_NE(grown.pointer, initial.pointer);
+        for (unsigned i = 0; i < 65; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], i < 17 ? 63 : 0);
+        auto aligned =
+            Layout::from_size_align(usize(8), incompatible_pool_alignment(grown.pointer)).unwrap();
+        auto shrunk = api.shrink(grown.pointer, larger, aligned).unwrap();
+        EXPECT_EQ(pool.allocation_size(shrunk.pointer), aligned.size());
+        EXPECT_EQ(pool.usable_size(shrunk.pointer), aligned.size());
+        EXPECT_NE(shrunk.pointer, grown.pointer);
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(shrunk.pointer) % aligned.align().to_primitive(), 0u);
+        for (unsigned i = 0; i < 8; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(shrunk.pointer)[i], 63);
+        EXPECT_EQ(pool.statistics().copied_bytes, usize(25));
+        EXPECT_EQ(pool.statistics().in_place_resizes, usize());
+        EXPECT_EQ(pool.statistics().live_bytes, usize(8));
+        EXPECT_EQ(pool.statistics().peak_live_bytes, usize(82));
+        api.deallocate(shrunk.pointer, aligned);
+        pool.trim();
+        EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    }
 }
 
 TEST(PoolAllocator, MovingResizeCopiesOnlyPreservedPrefixAndHonorsNewAlignment) {
@@ -1251,19 +1328,22 @@ void exercise_pool_zero_sized_resizes(PoolSizeClasses size_classes) {
     auto          initial     = api.allocate(empty).unwrap();
     EXPECT_EQ(initial.pointer, empty.dangling());
     EXPECT_EQ(pool.statistics().slabs, usize());
-    auto grown = api.grow_zeroed(initial.pointer, empty, full).unwrap();
-    for (unsigned i = 0; i < 17; ++i) EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], 0);
-    auto shrunk = api.shrink(grown.pointer, full, empty).unwrap();
-    EXPECT_EQ(shrunk.pointer, empty.dangling());
-    auto moved_empty = api.grow(shrunk.pointer, empty, other_empty).unwrap();
-    EXPECT_EQ(moved_empty.pointer, other_empty.dangling());
-    api.deallocate(moved_empty.pointer, other_empty);
-    EXPECT_EQ(pool.statistics().live_bytes, usize());
-    EXPECT_EQ(pool.statistics().live_block_bytes, usize());
-    EXPECT_EQ(pool.statistics().allocations, usize(1));
-    EXPECT_EQ(pool.statistics().copied_bytes, usize());
-    pool.trim();
-    EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    [[unsafe]] {
+        auto grown = api.grow_zeroed(initial.pointer, empty, full).unwrap();
+        for (unsigned i = 0; i < 17; ++i)
+            EXPECT_EQ(static_cast<unsigned char*>(grown.pointer)[i], 0);
+        auto shrunk = api.shrink(grown.pointer, full, empty).unwrap();
+        EXPECT_EQ(shrunk.pointer, empty.dangling());
+        auto moved_empty = api.grow(shrunk.pointer, empty, other_empty).unwrap();
+        EXPECT_EQ(moved_empty.pointer, other_empty.dangling());
+        api.deallocate(moved_empty.pointer, other_empty);
+        EXPECT_EQ(pool.statistics().live_bytes, usize());
+        EXPECT_EQ(pool.statistics().live_block_bytes, usize());
+        EXPECT_EQ(pool.statistics().allocations, usize(1));
+        EXPECT_EQ(pool.statistics().copied_bytes, usize());
+        pool.trim();
+        EXPECT_EQ(pool.statistics().reserved_bytes, usize());
+    }
 }
 
 TEST(PoolAllocator, ZeroSizedResizeDoesNotReadHeadersOrCreateSlabs) {

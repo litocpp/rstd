@@ -87,34 +87,39 @@ TEST(RandomSeed, StandardExpansionAndOwnership) {
     array<u32, 624>            output {};
     array<rstd::uint32_t, 624> expected {};
     for (usize size : array<usize, 3> { usize(), usize(1), usize(5) }) {
-        auto sequence = random::SeedSeq::make(ref<u32[]>::from_raw_parts(input.data(), size));
-        EXPECT_EQ(sequence.size(), size);
-        for (usize n : array<usize, 12> { usize(),
-                                          usize(1),
-                                          usize(6),
-                                          usize(7),
-                                          usize(38),
-                                          usize(39),
-                                          usize(67),
-                                          usize(68),
-                                          usize(312),
-                                          usize(622),
-                                          usize(623),
-                                          usize(624) }) {
-            random_oracle_seed(raw.data(), size.to_primitive(), expected.data(), n.to_primitive());
-            for (int repeat = 0; repeat < 2; ++repeat) {
-                sequence.generate(mut_ref<u32[]>::from_raw_parts(output.data(), n));
-                for (usize i {}; i < n; ++i) ASSERT_EQ(output[i], u32(expected[i]));
+        [[unsafe]] {
+            auto sequence = random::SeedSeq::make(ref<u32[]>::from_raw_parts(input.data(), size));
+            EXPECT_EQ(sequence.size(), size);
+            for (usize n : array<usize, 12> { usize(),
+                                              usize(1),
+                                              usize(6),
+                                              usize(7),
+                                              usize(38),
+                                              usize(39),
+                                              usize(67),
+                                              usize(68),
+                                              usize(312),
+                                              usize(622),
+                                              usize(623),
+                                              usize(624) }) {
+                random_oracle_seed(
+                    raw.data(), size.to_primitive(), expected.data(), n.to_primitive());
+                for (int repeat = 0; repeat < 2; ++repeat) {
+                    [[unsafe]] {
+                        sequence.generate(mut_ref<u32[]>::from_raw_parts(output.data(), n));
+                    }
+                    for (usize i {}; i < n; ++i) ASSERT_EQ(output[i], u32(expected[i]));
+                }
             }
-        }
-        array<rstd::uint32_t, 1300> a {};
-        array<rstd::uint64_t, 1300> b {};
-        random_oracle_seeded(raw.data(), size.to_primitive(), a.data(), b.data(), 1300);
-        auto left  = random::Mt19937::from_seed_sequence(sequence);
-        auto right = random::Mt19937_64::from_seed_sequence(sequence);
-        for (usize i {}; i < usize(1300); ++i) {
-            ASSERT_EQ(left.next(), u32(a[i]));
-            ASSERT_EQ(right.next(), u64(b[i]));
+            array<rstd::uint32_t, 1300> a {};
+            array<rstd::uint64_t, 1300> b {};
+            random_oracle_seeded(raw.data(), size.to_primitive(), a.data(), b.data(), 1300);
+            auto left  = random::Mt19937::from_seed_sequence(sequence);
+            auto right = random::Mt19937_64::from_seed_sequence(sequence);
+            for (usize i {}; i < usize(1300); ++i) {
+                ASSERT_EQ(left.next(), u32(a[i]));
+                ASSERT_EQ(right.next(), u64(b[i]));
+            }
         }
     }
     auto owned     = random::SeedSeq::make(input.as_slice());

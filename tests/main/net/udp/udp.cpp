@@ -377,15 +377,17 @@ TEST(Udp, OwnedFileCompletionReleaseStillClosesDescriptor) {
     auto runtime = async::RuntimeBuilder::current_thread().enable_all().build().unwrap();
     auto file    = fs::File::open("/dev/zero"_str).unwrap();
     auto raw     = file.as_raw_fd();
-    auto source =
-        async::CompletionSource::file(os::fd::OwnedFd::from_raw_fd(rstd::move(file).into_raw_fd()));
-    auto clone = source.clone();
-    auto read  = runtime.block_on(async::IoOperation::read(source, usize(4)));
-    ASSERT_TRUE(read.is_ok());
-    EXPECT_EQ(read->transferred(), usize(4));
-    auto closed = runtime.block_on(rstd::move(source).release());
-    ASSERT_TRUE(closed.is_ok());
-    EXPECT_LT(::fcntl(raw, F_GETFD), 0);
+    [[unsafe]] {
+        auto source = async::CompletionSource::file(
+            os::fd::OwnedFd::from_raw_fd(rstd::move(file).into_raw_fd()));
+        auto clone = source.clone();
+        auto read  = runtime.block_on(async::IoOperation::read(source, usize(4)));
+        ASSERT_TRUE(read.is_ok());
+        EXPECT_EQ(read->transferred(), usize(4));
+        auto closed = runtime.block_on(rstd::move(source).release());
+        ASSERT_TRUE(closed.is_ok());
+        EXPECT_LT(::fcntl(raw, F_GETFD), 0);
+    }
 }
 
 TEST(Udp, CancelDrainDetachAndReimport) {
@@ -538,9 +540,11 @@ TEST(Udp, SpareCapacityDoesNotClearOrExposeHistoricalBytes) {
     EXPECT_EQ(spare.len(), usize(16));
     EXPECT_TRUE(buffer.is_empty());
     // The allocation was initialized above; observing its sentinel detects unwanted clearing.
-    EXPECT_EQ(static_cast<unsigned char>(spare.as_byte_ptr()[15]), 0xa5);
-    spare.as_byte_ptr()[0] = byte('x');
-    buffer.advance_mut_unchecked(usize(1));
+    [[unsafe]] {
+        EXPECT_EQ(static_cast<unsigned char>(spare.as_byte_ptr()[15]), 0xa5);
+        spare.as_byte_ptr()[0] = byte('x');
+        buffer.advance_mut_unchecked(usize(1));
+    }
     EXPECT_EQ(buffer.as_slice(), "x"_bytes);
 }
 

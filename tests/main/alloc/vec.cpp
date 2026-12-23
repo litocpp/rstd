@@ -1,3 +1,4 @@
+#include "../allocation_address.hpp"
 #include <rstd/test/gtest.hpp>
 import rstd;
 
@@ -81,7 +82,7 @@ TEST(Vec, EmplaceAndIndexShareInitializedStorage) {
     const auto& view = bytes;
     EXPECT_EQ(view.at(0_usize), u8(4));
     EXPECT_EQ(view.at(1_usize), u8(6));
-    EXPECT_EQ(bytes.at(1_usize).as_raw_ptr(), bytes.data() + 1);
+    [[unsafe]] { EXPECT_EQ(bytes.at(1_usize).as_raw_ptr(), bytes.data() + 1); }
 }
 
 TEST(Vec, EndpointsBorrowWithoutRemovingElements) {
@@ -95,7 +96,7 @@ TEST(Vec, EndpointsBorrowWithoutRemovingElements) {
     values.push(Box<int>::make(5));
     const auto& readonly = values;
     EXPECT_EQ(readonly.first()->as_raw_ptr(), values.data());
-    EXPECT_EQ(readonly.last()->as_raw_ptr(), values.data() + 1);
+    [[unsafe]] { EXPECT_EQ(readonly.last()->as_raw_ptr(), values.data() + 1); }
     *values.last_mut()->get_mut() = 9;
     EXPECT_EQ(*readonly.last()->get(), 9);
     EXPECT_EQ(values.len(), 2_usize);
@@ -113,7 +114,7 @@ TEST(Vec, ByteEndpointsPreserveProxyStorage) {
     EXPECT_EQ(values.first()->get(), u8(7));
     EXPECT_EQ(values.last()->get(), u8(9));
     EXPECT_EQ(first.as_raw_ptr(), values.data());
-    EXPECT_EQ(last.as_raw_ptr(), values.data() + 1);
+    [[unsafe]] { EXPECT_EQ(last.as_raw_ptr(), values.data() + 1); }
     EXPECT_EQ(values.len(), 2_usize);
 }
 
@@ -131,7 +132,7 @@ TEST(Vec, RangeIndexingBorrowsInitializedElements) {
     static_assert(rstd::mtp::same_as<decltype(prefix), slice<u8>>);
     middle[0_usize] = u8(7);
     EXPECT_EQ(prefix[1_usize], u8(7));
-    EXPECT_EQ(readonly.get(RangeFrom { 1_usize }).unwrap().as_raw_ptr(), data + 1);
+    [[unsafe]] { EXPECT_EQ(readonly.get(RangeFrom { 1_usize }).unwrap().as_raw_ptr(), data + 1); }
     EXPECT_TRUE(readonly.get(RangeTo { 4_usize }).is_none());
     values.get_mut(RangeInclusive { 2_usize, 2_usize }).unwrap()[0_usize] = u8(8);
 
@@ -269,7 +270,7 @@ struct HintedCollectIterator : rstd::iter::Iterator::Members<HintedCollectIterat
     }
 
     auto size_hint() const -> rstd::iter::SizeHint {
-        ++*hint_calls;
+        [[unsafe]] { ++*hint_calls; }
         auto remaining = usize(static_cast<rstd::size_t>(end - current));
         return { report_remaining ? remaining : usize(), rstd::None() };
     }
@@ -289,7 +290,9 @@ struct CollectMoveOnly {
     }
     auto operator=(CollectMoveOnly&&) -> CollectMoveOnly& = delete;
     ~CollectMoveOnly() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -306,13 +309,15 @@ struct CloneTracked : rstd::clone::Clone::Members<CloneTracked> {
     auto operator=(CloneTracked&&) -> CloneTracked&      = default;
 
     auto clone() const -> CloneTracked {
-        ++*clones;
-        return CloneTracked { value, *clones, *clone_froms };
+        [[unsafe]] {
+            ++*clones;
+            return CloneTracked { value, *clones, *clone_froms };
+        }
     }
 
     void clone_from(const CloneTracked& source) {
         value = source.value;
-        ++*clone_froms;
+        [[unsafe]] { ++*clone_froms; }
     }
 };
 
@@ -346,7 +351,9 @@ struct InPlaceSourceTracked {
     }
     auto operator=(InPlaceSourceTracked&&) -> InPlaceSourceTracked& = delete;
     ~InPlaceSourceTracked() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -365,7 +372,9 @@ struct InPlaceDestinationTracked {
     }
     auto operator=(InPlaceDestinationTracked&&) -> InPlaceDestinationTracked& = delete;
     ~InPlaceDestinationTracked() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -534,8 +543,8 @@ TEST(Vec, CollectCompactsAdvancedIntoIterInPlace) {
     {
         auto source = Vec<CollectMoveOnly>::with_capacity(usize(8));
         for (int value = 0; value < 8; ++value) source.emplace_back(value, drops);
-        auto* allocation = source.data();
-        auto  iterator   = rstd::move(source).into_iter();
+        const auto allocation = allocation_address(source.data());
+        auto       iterator   = rstd::move(source).into_iter();
         {
             auto first  = iterator.next();
             auto second = iterator.next();
@@ -548,7 +557,7 @@ TEST(Vec, CollectCompactsAdvancedIntoIterInPlace) {
 
         auto values = rstd::move(iterator).collect<Vec<CollectMoveOnly>>();
 
-        EXPECT_EQ(values.data(), allocation);
+        EXPECT_EQ(allocation_address(values.data()), allocation);
         EXPECT_EQ(values.capacity(), usize(8));
         ASSERT_EQ(values.len(), usize(6));
         for (usize index {}; index < values.len(); ++index) {
@@ -565,8 +574,8 @@ TEST(Vec, CollectCompactsWhenConsumedPrefixExceedsRemainder) {
     {
         auto source = Vec<CollectMoveOnly>::with_capacity(usize(3));
         for (int value = 0; value < 3; ++value) source.emplace_back(value, drops);
-        auto* allocation = source.data();
-        auto  iterator   = rstd::move(source).into_iter();
+        const auto allocation = allocation_address(source.data());
+        auto       iterator   = rstd::move(source).into_iter();
         {
             auto first  = iterator.next();
             auto second = iterator.next();
@@ -576,7 +585,7 @@ TEST(Vec, CollectCompactsWhenConsumedPrefixExceedsRemainder) {
 
         auto values = rstd::move(iterator).collect<Vec<CollectMoveOnly>>();
 
-        EXPECT_EQ(values.data(), allocation);
+        EXPECT_EQ(allocation_address(values.data()), allocation);
         EXPECT_EQ(values.capacity(), usize(3));
         ASSERT_EQ(values.len(), usize(1));
         EXPECT_EQ(values[usize()].value, 2);
@@ -740,8 +749,10 @@ TEST(Vec, InPlaceCollectNormalizesAllocationWithTrailingBytes) {
 
     auto boxed = values.into_boxed_slice();
     EXPECT_EQ(boxed.as_ptr().len(), usize(3));
-    EXPECT_EQ(boxed.as_ptr()[usize(1)].first, 4);
-    EXPECT_EQ(boxed.as_ptr()[usize(1)].second, 6);
+    [[unsafe]] {
+        EXPECT_EQ(boxed.as_ptr()[usize(1)].first, 4);
+        EXPECT_EQ(boxed.as_ptr()[usize(1)].second, 6);
+    }
 }
 
 TEST(Vec, InPlaceCollectedRemainderLayoutSupportsGrowth) {
@@ -775,7 +786,7 @@ TEST(Vec, InPlaceCollectMovesNonTrivialObjectsWithoutByteRelocation) {
     {
         auto source = Vec<InPlaceSourceTracked>::with_capacity(usize(6));
         for (int value = 0; value < 6; ++value) source.emplace_back(value, source_drops);
-        auto* allocation = source.data();
+        const auto allocation = allocation_address(source.data());
 
         auto values =
             rstd::move(source)
@@ -786,7 +797,7 @@ TEST(Vec, InPlaceCollectMovesNonTrivialObjectsWithoutByteRelocation) {
                 })
                 .collect<Vec<InPlaceDestinationTracked>>();
 
-        EXPECT_EQ(static_cast<void*>(values.data()), static_cast<void*>(allocation));
+        EXPECT_EQ(allocation_address(values.data()), allocation);
         EXPECT_EQ(source_drops, 6);
         EXPECT_EQ(destination_drops, 0);
         ASSERT_EQ(values.len(), usize(6));
@@ -834,11 +845,11 @@ TEST(Vec, InPlaceCollectTakeDropsSourceTail) {
     {
         auto source = Vec<CollectMoveOnly>::with_capacity(usize(6));
         for (int value = 0; value < 6; ++value) source.emplace_back(value, drops);
-        auto* allocation = source.data();
+        const auto allocation = allocation_address(source.data());
 
         auto values = rstd::move(source).into_iter().take(usize(2)).collect<Vec<CollectMoveOnly>>();
 
-        EXPECT_EQ(values.data(), allocation);
+        EXPECT_EQ(allocation_address(values.data()), allocation);
         EXPECT_EQ(drops, 4);
         ASSERT_EQ(values.len(), usize(2));
         EXPECT_EQ(values[usize()].value, 0);
@@ -877,7 +888,7 @@ TEST(Vec, InPlaceCollectStatefulAdaptersPreserveStopSemantics) {
     {
         auto source = Vec<CollectMoveOnly>::with_capacity(usize(8));
         for (int value = 0; value < 8; ++value) source.emplace_back(value, drops);
-        auto* allocation = source.data();
+        const auto allocation = allocation_address(source.data());
 
         auto values = rstd::move(source)
                           .into_iter()
@@ -894,7 +905,7 @@ TEST(Vec, InPlaceCollectStatefulAdaptersPreserveStopSemantics) {
                           })
                           .collect<Vec<CollectMoveOnly>>();
 
-        EXPECT_EQ(values.data(), allocation);
+        EXPECT_EQ(allocation_address(values.data()), allocation);
         ASSERT_EQ(values.len(), usize(2));
         EXPECT_EQ(values[usize()].value, 3);
         EXPECT_EQ(values[usize(1)].value, 4);
@@ -936,24 +947,24 @@ TEST(Vec, InPlaceCollectCopiedAndClonedPropagateOwningSource) {
 
     auto copied_source = Vec<rstd::ref<rstd::u64>>::with_capacity(usize(4));
     for (auto& value : backing) {
-        copied_source.push(rstd::ref<rstd::u64>::from_raw_parts(&value));
+        [[unsafe]] { copied_source.push(rstd::ref<rstd::u64>::from_raw_parts(&value)); }
     }
-    auto* copied_allocation = copied_source.data();
-    auto  copied = rstd::move(copied_source).into_iter().copied().collect<Vec<rstd::u64>>();
+    const auto copied_allocation = allocation_address(copied_source.data());
+    auto       copied = rstd::move(copied_source).into_iter().copied().collect<Vec<rstd::u64>>();
 
-    EXPECT_EQ(static_cast<void*>(copied.data()), static_cast<void*>(copied_allocation));
+    EXPECT_EQ(allocation_address(copied.data()), copied_allocation);
     ASSERT_EQ(copied.len(), usize(3));
     EXPECT_EQ(copied[usize()], rstd::u64(3));
     EXPECT_EQ(copied[usize(2)], rstd::u64(8));
 
     auto cloned_source = Vec<rstd::ref<rstd::u64>>::with_capacity(usize(4));
     for (auto& value : backing) {
-        cloned_source.push(rstd::ref<rstd::u64>::from_raw_parts(&value));
+        [[unsafe]] { cloned_source.push(rstd::ref<rstd::u64>::from_raw_parts(&value)); }
     }
-    auto* cloned_allocation = cloned_source.data();
-    auto  cloned = rstd::move(cloned_source).into_iter().cloned().collect<Vec<rstd::u64>>();
+    const auto cloned_allocation = allocation_address(cloned_source.data());
+    auto       cloned = rstd::move(cloned_source).into_iter().cloned().collect<Vec<rstd::u64>>();
 
-    EXPECT_EQ(static_cast<void*>(cloned.data()), static_cast<void*>(cloned_allocation));
+    EXPECT_EQ(allocation_address(cloned.data()), cloned_allocation);
     ASSERT_EQ(cloned.len(), usize(3));
     EXPECT_EQ(cloned[usize(1)], rstd::u64(5));
 }
@@ -1151,8 +1162,10 @@ TEST(Vec, IntoBoxedSlice) {
     EXPECT_EQ(v.len(), usize());
     // Box<T[]> should have metadata for length
     EXPECT_EQ(b.as_ptr().len(), usize(2));
-    EXPECT_EQ(b.as_ptr()[usize()], 1);
-    EXPECT_EQ(b.as_ptr()[usize(1)], 2);
+    [[unsafe]] {
+        EXPECT_EQ(b.as_ptr()[usize()], 1);
+        EXPECT_EQ(b.as_ptr()[usize(1)], 2);
+    }
     EXPECT_EQ(rstd::alloc::Layout::for_value(b.as_ptr()).size(), usize(2 * sizeof(int)));
 }
 
@@ -1161,13 +1174,13 @@ TEST(Vec, BoxedSliceRoundTripTransfersExactAllocation) {
     values.push(u8(3));
     values.push(u8(5));
     values.push(u8(8));
-    auto* allocation = values.data();
+    const auto allocation = allocation_address(values.data());
 
     auto boxed = values.into_boxed_slice();
-    EXPECT_EQ(boxed.get(), allocation);
+    EXPECT_EQ(allocation_address(boxed.get()), allocation);
 
     auto round_trip = Vec<rstd::u8>::from_boxed_slice(rstd::move(boxed));
-    EXPECT_EQ(round_trip.data(), allocation);
+    EXPECT_EQ(allocation_address(round_trip.data()), allocation);
     EXPECT_EQ(round_trip.capacity(), usize(3));
     EXPECT_EQ(round_trip.as_slice(), "\x03\x05\x08"_bytes);
 }
@@ -1192,7 +1205,9 @@ TEST(Vec, BoxedSliceDropsEveryElement) {
         DropProbe(DropProbe&& other) noexcept: drops(other.drops) { other.drops = nullptr; }
 
         ~DropProbe() {
-            if (drops != nullptr) ++*drops;
+            [[unsafe]] {
+                if (drops != nullptr) ++*drops;
+            }
         }
     };
 
@@ -1222,7 +1237,9 @@ TEST(Vec, InsertPreservesOrderAtEveryPosition) {
                         if (returning) {
                             auto inserted = values.insert_mut(usize(position), 41);
                             static_assert(rstd::mtp::same_as<decltype(inserted), mut_ref<int>>);
-                            EXPECT_EQ(inserted.as_raw_ptr(), values.data() + position);
+                            [[unsafe]] {
+                                EXPECT_EQ(inserted.as_raw_ptr(), values.data() + position);
+                            }
                             inserted.get_mut() = 42;
                         } else {
                             values.insert(usize(position), 42);
@@ -1257,9 +1274,11 @@ TEST(Vec, InsertMovesWithoutAssignmentAndPreservesResources) {
             ASSERT_EQ(values.len(), 4_usize);
             EXPECT_EQ(drops, 0);
             for (rstd::size_t i = 0; i < 4; ++i) {
-                auto& element = values.data()[i];
-                EXPECT_EQ(element.value, static_cast<int>(i) * 10);
-                EXPECT_EQ(element.value_ptr, &element.value);
+                [[unsafe]] {
+                    auto& element = values.data()[i];
+                    EXPECT_EQ(element.value, static_cast<int>(i) * 10);
+                    EXPECT_EQ(element.value_ptr, &element.value);
+                }
             }
         }
         EXPECT_EQ(drops, 4);
@@ -1274,21 +1293,25 @@ TEST(Vec, InsertOwnsAliasedInputBeforeGrowthOrShifting) {
                 {
                     auto values = Vec<CollectMoveOnly>::with_capacity(usize(3 + spare));
                     for (int i = 0; i < 3; ++i) values.emplace_back(i, drops);
-                    auto inserted =
-                        values.insert_mut(usize(position), rstd::move(values.data()[source]));
-                    ASSERT_EQ(values.len(), 4_usize);
-                    EXPECT_EQ(inserted.as_raw_ptr(), values.data() + position);
-                    EXPECT_EQ(inserted.get().value, static_cast<int>(source));
-                    EXPECT_EQ(inserted.get().drops, &drops);
-                    auto moved_from = source < position ? source : source + 1;
-                    for (rstd::size_t i = 0; i < 4; ++i) {
-                        auto& element = values.data()[i];
-                        EXPECT_EQ(element.value_ptr, &element.value);
-                        EXPECT_EQ(element.drops, i == moved_from ? nullptr : &drops);
-                        auto expected = i == position ? source : (i < position ? i : i - 1);
-                        EXPECT_EQ(element.value, static_cast<int>(expected));
+                    [[unsafe]] {
+                        auto inserted =
+                            values.insert_mut(usize(position), rstd::move(values.data()[source]));
+                        ASSERT_EQ(values.len(), 4_usize);
+                        EXPECT_EQ(inserted.as_raw_ptr(), values.data() + position);
+                        EXPECT_EQ(inserted.get().value, static_cast<int>(source));
+                        EXPECT_EQ(inserted.get().drops, &drops);
+                        auto moved_from = source < position ? source : source + 1;
+                        for (rstd::size_t i = 0; i < 4; ++i) {
+                            [[unsafe]] {
+                                auto& element = values.data()[i];
+                                EXPECT_EQ(element.value_ptr, &element.value);
+                                EXPECT_EQ(element.drops, i == moved_from ? nullptr : &drops);
+                                auto expected = i == position ? source : (i < position ? i : i - 1);
+                                EXPECT_EQ(element.value, static_cast<int>(expected));
+                            }
+                        }
+                        EXPECT_EQ(drops, 0);
                     }
-                    EXPECT_EQ(drops, 0);
                 }
                 EXPECT_EQ(drops, 3);
             }
@@ -1303,15 +1326,17 @@ TEST(Vec, InsertU8PreservesByteStorageAndReturnsWritableProxy) {
         values.push(u8(3));
         auto inserted = values.insert_mut(1_usize, u8(2));
         static_assert(rstd::mtp::same_as<decltype(inserted), mut_ref<u8>>);
-        EXPECT_EQ(inserted.as_raw_ptr(), values.data() + 1);
+        [[unsafe]] { EXPECT_EQ(inserted.as_raw_ptr(), values.data() + 1); }
         inserted = u8(9);
         values.insert(0_usize, u8(0));
         values.insert(values.len(), u8(4));
         ASSERT_EQ(values.len(), 5_usize);
         const unsigned char expected[] { 0, 1, 9, 3, 4 };
         for (rstd::size_t i = 0; i < 5; ++i) {
-            EXPECT_EQ(values[usize(i)], u8(expected[i]));
-            EXPECT_EQ(values.data()[i], rstd::byte { expected[i] });
+            [[unsafe]] {
+                EXPECT_EQ(values[usize(i)], u8(expected[i]));
+                EXPECT_EQ(values.data()[i], rstd::byte { expected[i] });
+            }
         }
     }
     Vec<u8> empty;
@@ -1365,7 +1390,9 @@ TEST(Vec, RetainPreservesOrderAndDropsRemovedElements) {
         }
         Tracked& operator=(Tracked&&) = delete;
         ~Tracked() {
-            if (drops != nullptr) ++*drops;
+            [[unsafe]] {
+                if (drops != nullptr) ++*drops;
+            }
         }
     };
 
@@ -1460,28 +1487,31 @@ TEST(Vec, U8GrowthKeepsByteStorageAndProxyWrites) {
     static_assert(rstd::mtp::same_as<decltype(values[usize()]), rstd::mut_ref<rstd::u8>>);
     values[usize(128)] = rstd::u8(17);
     EXPECT_EQ(values[usize(128)], rstd::u8(17));
-    EXPECT_EQ(values.data()[128], rstd::byte { 17 });
+    [[unsafe]] { EXPECT_EQ(values.data()[128], rstd::byte { 17 }); }
 
     auto boxed = values.into_boxed_slice();
     static_assert(rstd::mtp::same_as<decltype(boxed.get()), rstd::byte*>);
-    EXPECT_EQ(boxed.as_ptr()[usize(128)], rstd::u8(17));
+    [[unsafe]] { EXPECT_EQ(boxed.as_ptr()[usize(128)], rstd::u8(17)); }
 }
 
 TEST(Vec, FromSliceOwnsIndependentCopy) {
-    int  source[] { 3, 5, 8 };
-    auto source_slice = rstd::slice<int>::from_raw_parts(source, usize(3));
-    auto values = rstd::Impl<rstd::convert::From<rstd::slice<int>>, Vec<int>>::from(source_slice);
+    int source[] { 3, 5, 8 };
+    [[unsafe]] {
+        auto source_slice = rstd::slice<int>::from_raw_parts(source, usize(3));
+        auto values =
+            rstd::Impl<rstd::convert::From<rstd::slice<int>>, Vec<int>>::from(source_slice);
 
-    ASSERT_EQ(values.len(), usize(3));
-    EXPECT_EQ(values.capacity(), usize(3));
-    EXPECT_EQ(values[usize()], 3);
-    EXPECT_EQ(values[usize(1)], 5);
-    EXPECT_EQ(values[usize(2)], 8);
+        ASSERT_EQ(values.len(), usize(3));
+        EXPECT_EQ(values.capacity(), usize(3));
+        EXPECT_EQ(values[usize()], 3);
+        EXPECT_EQ(values[usize(1)], 5);
+        EXPECT_EQ(values[usize(2)], 8);
 
-    source[1]        = 13;
-    values[usize(2)] = 21;
-    EXPECT_EQ(values[usize(1)], 5);
-    EXPECT_EQ(source[2], 8);
+        source[1]        = 13;
+        values[usize(2)] = 21;
+        EXPECT_EQ(values[usize(1)], 5);
+        EXPECT_EQ(source[2], 8);
+    }
 }
 
 TEST(Vec, FromEmptySliceDoesNotAllocate) {
@@ -1496,14 +1526,16 @@ TEST(Vec, FromSliceSupportsCloneOnlyElements) {
     CloneTracked source[] { CloneTracked { 2, clones, clone_froms },
                             CloneTracked { 7, clones, clone_froms } };
 
-    auto values =
-        Vec<CloneTracked>::from(rstd::slice<CloneTracked>::from_raw_parts(source, usize(2)));
+    [[unsafe]] {
+        auto values =
+            Vec<CloneTracked>::from(rstd::slice<CloneTracked>::from_raw_parts(source, usize(2)));
 
-    ASSERT_EQ(values.len(), usize(2));
-    EXPECT_EQ(values[usize()].value, 2);
-    EXPECT_EQ(values[usize(1)].value, 7);
-    EXPECT_EQ(clones, 2);
-    EXPECT_EQ(clone_froms, 0);
+        ASSERT_EQ(values.len(), usize(2));
+        EXPECT_EQ(values[usize()].value, 2);
+        EXPECT_EQ(values[usize(1)].value, 7);
+        EXPECT_EQ(clones, 2);
+        EXPECT_EQ(clone_froms, 0);
+    }
 }
 
 TEST(Vec, ExtendFromOwnSliceSurvivesGrowth) {
@@ -1528,7 +1560,7 @@ TEST(Vec, ExtendFromPointerClonesWithoutGrowth) {
     auto         values     = Vec<CloneTracked>::with_capacity(usize(3));
     auto*        allocation = values.data();
 
-    values.extend_from_slice(source, usize(2));
+    [[unsafe]] { values.extend_from_slice(source, usize(2)); }
 
     EXPECT_EQ(values.data(), allocation);
     ASSERT_EQ(values.len(), usize(2));
@@ -1615,7 +1647,7 @@ TEST(Vec, SpareCapacityAndSetLen) {
     spare[usize()].write(u8(7));
     spare[usize(1)].write(u8(8));
     spare[usize(2)].write(u8(9));
-    v.set_len_unchecked(usize(3));
+    [[unsafe]] { v.set_len_unchecked(usize(3)); }
 
     EXPECT_EQ(v.len(), usize(3));
     EXPECT_EQ(v[usize()], u8(7));
@@ -1642,7 +1674,9 @@ TEST(Vec, SpareCapacityConstructsNonTrivialElements) {
             other.drops = nullptr;
         }
         ~Tracked() {
-            if (drops != nullptr) ++*drops;
+            [[unsafe]] {
+                if (drops != nullptr) ++*drops;
+            }
         }
     };
 
@@ -1650,7 +1684,7 @@ TEST(Vec, SpareCapacityConstructsNonTrivialElements) {
     {
         auto values = Vec<Tracked>::with_capacity(usize(1));
         values.spare_capacity_mut()[usize()].write(Tracked(drops, 7));
-        values.set_len_unchecked(usize(1));
+        [[unsafe]] { values.set_len_unchecked(usize(1)); }
         EXPECT_EQ(values[usize()].value, 7);
         EXPECT_EQ(drops, 0);
     }
@@ -1747,15 +1781,15 @@ TEST(Vec, SwapTransfersBuffersAndAllocatorsWithoutMovingElements) {
         a.emplace_back(1, drops);
         b.emplace_back(2, drops);
         b.emplace_back(3, drops);
-        auto* left           = a.data();
-        auto* right          = b.data();
-        auto  left_capacity  = a.capacity();
-        auto  right_capacity = b.capacity();
+        const auto left           = allocation_address(a.data());
+        const auto right          = allocation_address(b.data());
+        auto       left_capacity  = a.capacity();
+        auto       right_capacity = b.capacity();
         static_assert(noexcept(rstd::swap(a, b)));
         rstd::swap(a, b);
         rstd::swap(a, a);
-        EXPECT_EQ(a.data(), right);
-        EXPECT_EQ(b.data(), left);
+        EXPECT_EQ(allocation_address(a.data()), right);
+        EXPECT_EQ(allocation_address(b.data()), left);
         EXPECT_EQ(a.capacity(), right_capacity);
         EXPECT_EQ(b.capacity(), left_capacity);
         EXPECT_EQ(a.allocator().state, &second);
@@ -1765,8 +1799,8 @@ TEST(Vec, SwapTransfersBuffersAndAllocatorsWithoutMovingElements) {
         EXPECT_EQ(a[1_usize].value, 3);
         EXPECT_EQ(b[0_usize].value, 1);
         rstd::mem::swap(a, b);
-        EXPECT_EQ(a.data(), left);
-        EXPECT_EQ(b.data(), right);
+        EXPECT_EQ(allocation_address(a.data()), left);
+        EXPECT_EQ(allocation_address(b.data()), right);
         EXPECT_EQ(drops, 0);
         EXPECT_EQ(first.deallocations + second.deallocations, 0);
     }
@@ -1848,17 +1882,20 @@ TEST(Vec, MoveAssignmentDropsOldElementsAndPreservesBufferOwnership) {
         auto destination = Vec<CollectMoveOnly, VecTestAllocator>::with_capacity_in(
             usize(1), VecTestAllocator { &second });
         destination.emplace_back(9, drops);
-        auto* pointer  = source.data();
-        auto  capacity = source.capacity();
-        destination    = rstd::move(source);
+        const auto pointer         = allocation_address(source.data());
+        auto       capacity        = source.capacity();
+        auto*      original_source = &source;
+        destination                = rstd::move(source);
         EXPECT_EQ(drops, 1);
         EXPECT_EQ(second.deallocations, 1);
-        EXPECT_EQ(destination.data(), pointer);
+        EXPECT_EQ(allocation_address(destination.data()), pointer);
         EXPECT_EQ(destination.capacity(), capacity);
         EXPECT_EQ(destination.allocator().state, &first);
-        EXPECT_TRUE(source.is_empty());
-        EXPECT_EQ(source.capacity(), usize());
-        source.emplace_back(3, drops);
+        [[unsafe]] {
+            EXPECT_TRUE(original_source->is_empty());
+            EXPECT_EQ(original_source->capacity(), usize());
+            original_source->emplace_back(3, drops);
+        }
         auto& same  = destination;
         destination = rstd::move(same);
         EXPECT_EQ(drops, 1);
@@ -1946,7 +1983,7 @@ TEST(Vec, AppendPreservesSourceAllocationAndAllocatorOwnership) {
     target.append(source);
     EXPECT_EQ(target[0_usize], u8(7));
     target[0_usize] = u8(9);
-    EXPECT_EQ(target.data()[0], rstd::byte { 9 });
+    [[unsafe]] { EXPECT_EQ(target.data()[0], rstd::byte { 9 }); }
 }
 
 TEST(Vec, AppendMovesNonTrivialElementsWithoutAssignment) {
@@ -2292,21 +2329,26 @@ TEST(Vec, IntoBytesTransfersNativeRepresentationWithoutAllocation) {
     auto values = Vec<u32>::with_capacity(usize(8));
     values.push(u32(0x12345678));
     values.push(u32(0xabcdef01));
-    u32   expected[] { u32(0x12345678), u32(0xabcdef01) };
-    auto* pointer = reinterpret_cast<byte*>(values.data());
-    auto  bytes   = rstd::move(values).into_bytes();
-    EXPECT_TRUE(values.is_empty());
-    EXPECT_EQ(values.capacity(), usize());
-    EXPECT_EQ(bytes.data(), pointer);
-    EXPECT_EQ(bytes.len(), usize(sizeof(expected)));
-    EXPECT_EQ(bytes.capacity(), usize(8 * sizeof(u32)));
-    EXPECT_EQ(bytes.allocation_alignment(), usize(alignof(u32)));
-    EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
-    bytes.reserve(usize(256));
-    EXPECT_EQ(bytes.allocation_alignment(), usize(alignof(u32)));
-    bytes.shrink_to_fit();
-    EXPECT_EQ(bytes.allocation_alignment(), usize(alignof(u32)));
-    EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
+    u32 expected[] { u32(0x12345678), u32(0xabcdef01) };
+    [[unsafe]] {
+        auto* pointer         = reinterpret_cast<byte*>(values.data());
+        auto* original_values = &values;
+        auto  bytes           = rstd::move(values).into_bytes();
+        [[unsafe]] {
+            EXPECT_TRUE(original_values->is_empty());
+            EXPECT_EQ(original_values->capacity(), usize());
+        }
+        EXPECT_EQ(bytes.data(), pointer);
+        EXPECT_EQ(bytes.len(), usize(sizeof(expected)));
+        EXPECT_EQ(bytes.capacity(), usize(8 * sizeof(u32)));
+        EXPECT_EQ(bytes.allocation_alignment(), usize(alignof(u32)));
+        EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
+        bytes.reserve(usize(256));
+        EXPECT_EQ(bytes.allocation_alignment(), usize(alignof(u32)));
+        bytes.shrink_to_fit();
+        EXPECT_EQ(bytes.allocation_alignment(), usize(alignof(u32)));
+        EXPECT_EQ(__builtin_memcmp(bytes.data(), expected, sizeof(expected)), 0);
+    }
 }
 
 TEST(ByteBuffer, RetainsAlignmentAcrossZeroCapacity) {
@@ -2324,5 +2366,5 @@ TEST(ByteBuffer, RetainsAlignmentAcrossZeroCapacity) {
     EXPECT_EQ(bytes.allocation_alignment(), usize(256));
     bytes.resize(usize(1), u8(9));
     EXPECT_EQ(bytes.allocation_alignment(), usize(256));
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes.data()) % 256, 0u);
+    [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes.data()) % 256, 0u); }
 }

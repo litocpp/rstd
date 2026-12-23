@@ -32,17 +32,19 @@ extern "C" int sigaction(int number, const struct sigaction* action, struct siga
     noexcept
 #endif
 {
-    using Function   = int (*)(int, const struct sigaction*, struct sigaction*);
-    static auto real = reinterpret_cast<Function>(::dlsym(RTLD_NEXT, "sigaction"));
-    if (! real) ::_exit(122);
-    if (signal_child && action && number > 0 && number < NSIG) {
-        ++native_changes[number];
-        if (number == fail_install.load()) {
-            errno = EIO;
-            return -1;
+    using Function = int (*)(int, const struct sigaction*, struct sigaction*);
+    [[unsafe]] {
+        static auto real = reinterpret_cast<Function>(::dlsym(RTLD_NEXT, "sigaction"));
+        if (! real) ::_exit(122);
+        if (signal_child && action && number > 0 && number < NSIG) {
+            ++native_changes[number];
+            if (number == fail_install.load()) {
+                [[unsafe]] { errno = EIO; }
+                return -1;
+            }
         }
+        return real(number, action, old);
     }
-    return real(number, action, old);
 }
 
 namespace
@@ -90,7 +92,9 @@ struct MarkedRecv {
     std::atomic<bool>*  pending;
     auto                poll(mut_ref<MarkedRecv> self, task::Context& cx) -> task::Poll<Output> {
         auto result = future::poll(self->future, cx);
-        if (result.is_pending()) self->pending->store(true);
+        [[unsafe]] {
+            if (result.is_pending()) self->pending->store(true);
+        }
         return result;
     }
 };
@@ -108,10 +112,12 @@ struct PausedWake {
 
 static auto pause_clone(void* data) -> task::RawWaker;
 static void pause_wake(void* data) {
-    auto& state = *static_cast<PausedWake*>(data);
-    state.entered.store(true);
-    while (! state.release.load()) std::this_thread::yield();
-    state.finished.store(true);
+    [[unsafe]] {
+        auto& state = *static_cast<PausedWake*>(data);
+        state.entered.store(true);
+        while (! state.release.load()) std::this_thread::yield();
+        state.finished.store(true);
+    }
 }
 static void pause_drop(void*) {
 }
@@ -134,17 +140,20 @@ static auto child_case(const char* name) -> int {
                                   sig::unix::pipe().unwrap(),
                                   sig::unix::quit().unwrap() };
         int             numbers[] { SIGCHLD, SIGWINCH, SIGPIPE, SIGQUIT };
-        auto            subscription =
-            sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(4))).unwrap();
-        for (int i = 0; i < 4; ++i) {
-            CHECK(kinds[i].as_raw() == i32(numbers[i]));
-            CHECK(kinds[i] == sig::SignalKind::from_raw(i32(numbers[i])).unwrap());
-            CHECK(::raise(numbers[i]) == 0);
-            CHECK(subscription.recv().unwrap().unwrap() == kinds[i]);
+        [[unsafe]] {
+            auto subscription =
+                sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(4))).unwrap();
+            for (int i = 0; i < 4; ++i) {
+                CHECK(kinds[i].as_raw() == i32(numbers[i]));
+                CHECK(kinds[i] == sig::SignalKind::from_raw(i32(numbers[i])).unwrap());
+                CHECK(::raise(numbers[i]) == 0);
+                CHECK(subscription.recv().unwrap().unwrap() == kinds[i]);
+            }
+            CHECK(subscription.try_recv().unwrap_err().kind().code ==
+                  io::error::ErrorKind::WouldBlock);
+            CHECK(subscription.close().is_ok());
+            return 0;
         }
-        CHECK(subscription.try_recv().unwrap_err().kind().code == io::error::ErrorKind::WouldBlock);
-        CHECK(subscription.close().is_ok());
-        return 0;
     }
     if (std::strcmp(name, "invalid") == 0) {
         CHECK(sig::SignalKind::from_raw(i32(SIGKILL)).is_err());
@@ -164,45 +173,50 @@ static auto child_case(const char* name) -> int {
         return 0;
     }
     if (std::strcmp(name, "partial_custom") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         disposition(SIGTERM, custom_handler);
         sig::SignalKind kinds[] { interrupt, sig::unix::terminate().unwrap() };
-        auto result = sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(2)));
-        CHECK(result.is_err());
-        CHECK(result.unwrap_err().kind().code == io::error::ErrorKind::ResourceBusy);
-        CHECK(! is_disposition(SIGINT, SIG_IGN));
-        CHECK(is_disposition(SIGTERM, custom_handler));
-        auto changes = native_changes[SIGINT].load();
-        CHECK(::raise(SIGINT) == 0);
-        auto recovered = sig::subscribe(interrupt).unwrap();
-        CHECK(recovered.try_recv().unwrap_err().kind().code == io::error::ErrorKind::WouldBlock);
-        CHECK(::raise(SIGINT) == 0);
-        CHECK(recovered.recv().unwrap().unwrap() == interrupt);
-        CHECK(recovered.close().is_ok());
-        CHECK(native_changes[SIGINT].load() == changes);
-        return 0;
+        [[unsafe]] {
+            auto result = sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(2)));
+            CHECK(result.is_err());
+            CHECK(result.unwrap_err().kind().code == io::error::ErrorKind::ResourceBusy);
+            CHECK(! is_disposition(SIGINT, SIG_IGN));
+            CHECK(is_disposition(SIGTERM, custom_handler));
+            auto changes = native_changes[SIGINT].load();
+            CHECK(::raise(SIGINT) == 0);
+            auto recovered = sig::subscribe(interrupt).unwrap();
+            CHECK(recovered.try_recv().unwrap_err().kind().code ==
+                  io::error::ErrorKind::WouldBlock);
+            CHECK(::raise(SIGINT) == 0);
+            CHECK(recovered.recv().unwrap().unwrap() == interrupt);
+            CHECK(recovered.close().is_ok());
+            CHECK(native_changes[SIGINT].load() == changes);
+            return 0;
+        }
     }
     if (std::strcmp(name, "partial_error") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         disposition(SIGTERM, SIG_DFL);
         sig::SignalKind kinds[] { interrupt, sig::unix::terminate().unwrap() };
         fail_install.store(SIGTERM);
-        auto result = sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(2)));
-        CHECK(result.is_err());
-        CHECK(result.unwrap_err().raw_os_error().unwrap() == i32(EIO));
-        CHECK(! is_disposition(SIGINT, SIG_IGN));
-        CHECK(is_disposition(SIGTERM, SIG_DFL));
-        auto changes = native_changes[SIGINT].load();
-        fail_install.store(0);
-        auto recovered =
-            sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(2))).unwrap();
-        CHECK(::raise(SIGINT) == 0);
-        CHECK(recovered.recv().unwrap().unwrap() == interrupt);
-        CHECK(::raise(SIGTERM) == 0);
-        CHECK(recovered.recv().unwrap().unwrap() == kinds[1]);
-        CHECK(recovered.close().is_ok());
-        CHECK(native_changes[SIGINT].load() == changes);
-        return 0;
+        [[unsafe]] {
+            auto result = sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(2)));
+            CHECK(result.is_err());
+            CHECK(result.unwrap_err().raw_os_error().unwrap() == i32(EIO));
+            CHECK(! is_disposition(SIGINT, SIG_IGN));
+            CHECK(is_disposition(SIGTERM, SIG_DFL));
+            auto changes = native_changes[SIGINT].load();
+            fail_install.store(0);
+            auto recovered =
+                sig::subscribe(slice<sig::SignalKind>::from_raw_parts(kinds, usize(2))).unwrap();
+            CHECK(::raise(SIGINT) == 0);
+            CHECK(recovered.recv().unwrap().unwrap() == interrupt);
+            CHECK(::raise(SIGTERM) == 0);
+            CHECK(recovered.recv().unwrap().unwrap() == kinds[1]);
+            CHECK(recovered.close().is_ok());
+            CHECK(native_changes[SIGINT].load() == changes);
+            return 0;
+        }
     }
     if (std::strcmp(name, "default") == 0) {
         disposition(SIGINT, SIG_DFL);
@@ -221,21 +235,21 @@ static auto child_case(const char* name) -> int {
         return 0;
     }
     if (std::strcmp(name, "ignored") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         auto subscription = sig::subscribe(interrupt).unwrap();
-        errno             = E2BIG;
+        [[unsafe]] { errno = E2BIG; }
         CHECK(::raise(SIGINT) == 0);
-        CHECK(errno == E2BIG);
+        [[unsafe]] { CHECK(errno == E2BIG); }
         CHECK(subscription.recv().unwrap().unwrap() == interrupt);
         CHECK(subscription.close().is_ok());
         CHECK(subscription.close().is_ok());
-        CHECK(! is_disposition(SIGINT, SIG_IGN));
+        [[unsafe]] { CHECK(! is_disposition(SIGINT, SIG_IGN)); }
         CHECK(subscription.try_recv().unwrap().is_none());
         CHECK(::raise(SIGINT) == 0);
         return 0;
     }
     if (std::strcmp(name, "close_no_native") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         auto subscription = sig::subscribe(interrupt).unwrap();
         auto changes      = native_changes[SIGINT].load();
         fail_install.store(SIGINT);
@@ -310,21 +324,23 @@ static auto child_case(const char* name) -> int {
         auto       subscription = sig::subscribe(interrupt).unwrap();
         auto       receiver     = subscription.receiver().unwrap();
         PausedWake paused;
-        auto       waker = task::Waker::from_raw(pause_clone(&paused));
-        auto       cx    = task::Context::from_waker(waker);
-        CHECK(receiver.poll_recv(cx).is_pending());
-        CHECK(::raise(SIGINT) == 0);
-        while (! paused.entered.load()) std::this_thread::yield();
-        for (int i = 0; i < 100000; ++i) CHECK(::raise(SIGINT) == 0);
-        CHECK(receiver.try_recv().unwrap().unwrap() == interrupt);
-        paused.release.store(true);
-        while (! paused.finished.load()) std::this_thread::yield();
-        CHECK(::raise(SIGINT) == 0);
-        CHECK(receiver.recv().unwrap().unwrap() == interrupt);
-        return 0;
+        [[unsafe]] {
+            auto waker = task::Waker::from_raw(pause_clone(&paused));
+            auto cx    = task::Context::from_waker(waker);
+            CHECK(receiver.poll_recv(cx).is_pending());
+            CHECK(::raise(SIGINT) == 0);
+            while (! paused.entered.load()) std::this_thread::yield();
+            for (int i = 0; i < 100000; ++i) CHECK(::raise(SIGINT) == 0);
+            CHECK(receiver.try_recv().unwrap().unwrap() == interrupt);
+            paused.release.store(true);
+            while (! paused.finished.load()) std::this_thread::yield();
+            CHECK(::raise(SIGINT) == 0);
+            CHECK(receiver.recv().unwrap().unwrap() == interrupt);
+            return 0;
+        }
     }
     if (std::strcmp(name, "churn") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         auto seed = sig::subscribe(interrupt).unwrap();
         CHECK(seed.close().is_ok());
         auto              before = fd_count();
@@ -340,7 +356,7 @@ static auto child_case(const char* name) -> int {
         running.store(false);
         sender.join();
         CHECK(fd_count() == before);
-        CHECK(! is_disposition(SIGINT, SIG_IGN));
+        [[unsafe]] { CHECK(! is_disposition(SIGINT, SIG_IGN)); }
         CHECK(native_changes[SIGINT].load() == 2);
         return 0;
     }
@@ -366,28 +382,28 @@ static auto child_case(const char* name) -> int {
         return 0;
     }
     if (std::strcmp(name, "ctrl_c") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         auto future = async::signal::ctrl_c().unwrap();
         CHECK(::raise(SIGINT) == 0);
         auto runtime = async::RuntimeBuilder::current_thread().build().unwrap();
         CHECK(runtime.block_on(rstd::move(future)).unwrap().unwrap() == interrupt);
-        CHECK(! is_disposition(SIGINT, SIG_IGN));
+        [[unsafe]] { CHECK(! is_disposition(SIGINT, SIG_IGN)); }
         {
             auto canceled = async::signal::ctrl_c().unwrap();
             auto cx       = task::Context::from_waker(task::Waker::noop());
             CHECK(future::poll(canceled, cx).is_pending());
         }
-        CHECK(! is_disposition(SIGINT, SIG_IGN));
+        [[unsafe]] { CHECK(! is_disposition(SIGINT, SIG_IGN)); }
         CHECK(native_changes[SIGINT].load() == 2);
         return 0;
     }
     if (std::strcmp(name, "ctrl_c_install_error") == 0) {
-        disposition(SIGINT, SIG_IGN);
+        [[unsafe]] { disposition(SIGINT, SIG_IGN); }
         fail_install.store(SIGINT);
         auto result = async::signal::ctrl_c();
         CHECK(result.is_err());
         CHECK(result.unwrap_err().raw_os_error().unwrap() == i32(EIO));
-        CHECK(is_disposition(SIGINT, SIG_IGN));
+        [[unsafe]] { CHECK(is_disposition(SIGINT, SIG_IGN)); }
         fail_install.store(0);
         auto recovered = async::signal::ctrl_c().unwrap();
         CHECK(::raise(SIGINT) == 0);
@@ -503,9 +519,11 @@ static auto run_child(const char* name, int expected_signal = 0, int send_signal
     ::close(ready[0]);
     int   status;
     pid_t waited;
-    do {
-        waited = ::waitpid(pid, &status, 0);
-    } while (waited < 0 && errno == EINTR);
+    [[unsafe]] {
+        do {
+            waited = ::waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+    }
     if (waited != pid || ! handshake) return false;
     if (expected_signal != 0) return WIFSIGNALED(status) && WTERMSIG(status) == expected_signal;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
@@ -578,12 +596,16 @@ TEST(AsyncSignal, ShutdownPreservesOtherReceivers) {
 } // namespace
 
 int signal_test_mode(int argc, char** argv) {
-    executable = argv[0];
-    if (argc >= 2 && std::strcmp(argv[1], "--signal-child") == 0) {
-        if (argc < 3 || argc > 4) return 2;
-        signal_child = true;
-        if (argc == 4) expected_descriptors = std::atoi(argv[3]);
-        return child_case(argv[2]);
+    [[unsafe]] {
+        executable = argv[0];
+        if (argc >= 2 && std::strcmp(argv[1], "--signal-child") == 0) {
+            if (argc < 3 || argc > 4) return 2;
+            signal_child = true;
+            [[unsafe]] {
+                if (argc == 4) expected_descriptors = std::atoi(argv[3]);
+                return child_case(argv[2]);
+            }
+        }
     }
     return -1;
 }

@@ -86,7 +86,7 @@ struct DropCounter {
     }
     ~DropCounter() {
         if (drops != nullptr) {
-            ++*drops;
+            [[unsafe]] { ++*drops; }
         }
     }
 };
@@ -99,18 +99,20 @@ struct TakeOnlyValue {
 
     constexpr TakeOnlyValue(int& live_count, int& drop_count)
         : live(&live_count), drops(&drop_count) {
-        ++*live;
+        [[unsafe]] { ++*live; }
     }
     TakeOnlyValue(const TakeOnlyValue&)                    = delete;
     auto operator=(const TakeOnlyValue&) -> TakeOnlyValue& = delete;
     auto operator=(TakeOnlyValue&&) -> TakeOnlyValue&      = delete;
     constexpr TakeOnlyValue(TakeOnlyValue&& other) noexcept: live(other.live), drops(other.drops) {
-        ++*live;
+        [[unsafe]] { ++*live; }
         other.drops = nullptr;
     }
     constexpr ~TakeOnlyValue() {
-        --*live;
-        if (drops) ++*drops;
+        [[unsafe]] {
+            --*live;
+            if (drops) ++*drops;
+        }
     }
 };
 
@@ -399,7 +401,7 @@ TEST(Option, NonZeroNicheStorage) {
 TEST(Option, SelfMoveAssignmentKeepsValue) {
     auto value = Some<std::unique_ptr<int>>(std::make_unique<int>(9));
     auto same  = &value;
-    value      = std::move(*same);
+    [[unsafe]] { value = std::move(*same); }
 
     ASSERT_TRUE(value.is_some());
     ASSERT_NE(*value, nullptr);

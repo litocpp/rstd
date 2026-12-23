@@ -15,7 +15,7 @@ int main(int argc, char** argv) {
     auto signal_result = signal_test_mode(argc, argv);
     if (signal_result >= 0) return signal_result;
 #endif
-    rstd::env::args_init(argc, argv);
+    [[unsafe]] { rstd::env::args_init(argc, argv); }
     auto arguments = rstd::env::args();
     (void)arguments.next();
     auto mode = arguments.next();

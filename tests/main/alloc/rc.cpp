@@ -35,7 +35,9 @@ struct alignas(64) RcDynPayload {
     }
 
     ~RcDynPayload() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 
     auto value() const noexcept -> int { return stored; }
@@ -71,7 +73,9 @@ struct TestStruct {
 
     explicit TestStruct(int v, bool* d): value(v), destroyed(d) {}
     ~TestStruct() {
-        if (destroyed) *destroyed = true;
+        [[unsafe]] {
+            if (destroyed) *destroyed = true;
+        }
     }
 };
 
@@ -94,12 +98,16 @@ struct TestAllocator {
     }
 
     T* allocate(size_t n) {
-        if (used_allocate) *used_allocate = true;
-        return static_cast<T*>(::operator new(n * sizeof(T)));
+        [[unsafe]] {
+            if (used_allocate) *used_allocate = true;
+            return static_cast<T*>(::operator new(n * sizeof(T)));
+        }
     }
 
     void deallocate(T* p, size_t) {
-        if (used_deallocate) *used_deallocate = true;
+        [[unsafe]] {
+            if (used_deallocate) *used_deallocate = true;
+        }
         ::operator delete(p);
     }
 };
@@ -120,7 +128,9 @@ struct RcArrayDropProbe {
     explicit RcArrayDropProbe(int& drops): drops(&drops) {}
     RcArrayDropProbe(const RcArrayDropProbe&) = default;
 
-    ~RcArrayDropProbe() { ++*drops; }
+    ~RcArrayDropProbe() {
+        [[unsafe]] { ++*drops; }
+    }
 };
 
 TEST(RcCloneFromRef, CopiesUtf8IntoOneAllocation) {
@@ -147,7 +157,7 @@ struct RcCompareProbe {
     int  value;
 
     friend bool operator==(const RcCompareProbe& left, const RcCompareProbe& right) noexcept {
-        ++*left.calls;
+        [[unsafe]] { ++*left.calls; }
         return left.value == right.value;
     }
 };
@@ -197,11 +207,13 @@ TEST(Rc, BasicConstruction) {
     Rc<int> empty;
     EXPECT_EQ(empty.get(), nullptr);
 
-    auto    ptr = new int(42);
-    Rc<int> rc(ptr);
-    EXPECT_EQ(*rc, 42);
-    EXPECT_EQ(rc.strong_count(), usize(1));
-    EXPECT_EQ(rc.weak_count(), usize());
+    [[unsafe]] {
+        auto    ptr = new int(42);
+        Rc<int> rc(ptr);
+        EXPECT_EQ(*rc, 42);
+        EXPECT_EQ(rc.strong_count(), usize(1));
+        EXPECT_EQ(rc.weak_count(), usize());
+    }
 }
 
 TEST(Rc, MakeRc) {
@@ -226,8 +238,9 @@ TEST(Rc, CopyAndMove) {
     EXPECT_EQ(rc1.strong_count(), usize(2));
     EXPECT_EQ(rc2.strong_count(), usize(2));
 
-    auto rc3 = std::move(rc2);
-    EXPECT_EQ(rc2.get(), nullptr);
+    auto* original_rc2 = &rc2;
+    auto  rc3          = std::move(rc2);
+    [[unsafe]] { EXPECT_EQ(original_rc2->get(), nullptr); }
     EXPECT_EQ(rc1.strong_count(), usize(2));
     EXPECT_EQ(rc3.strong_count(), usize(2));
 }
@@ -235,8 +248,10 @@ TEST(Rc, CopyAndMove) {
 TEST(Rc, Destruction) {
     bool destroyed = false;
     {
-        auto rc = Rc<TestStruct>(new TestStruct(42, &destroyed));
-        EXPECT_FALSE(destroyed);
+        [[unsafe]] {
+            auto rc = Rc<TestStruct>(new TestStruct(42, &destroyed));
+            EXPECT_FALSE(destroyed);
+        }
     }
     EXPECT_TRUE(destroyed);
 }
@@ -265,34 +280,40 @@ TEST(Rc, CustomDeleter) {
     {
         auto deleter = [&custom_deleted](int* p) {
             custom_deleted = true;
-            delete p;
+            [[unsafe]] { delete p; }
         };
-        Rc<int> rc(new int(42), deleter);
+        [[unsafe]] { Rc<int> rc(new int(42), deleter); }
     }
     EXPECT_TRUE(custom_deleted);
 }
 
 TEST(Rc, ArraySupport) {
     auto rc = make_rc<int[]>(usize(3), 42);
-    EXPECT_EQ(rc.get()[0], 42);
-    EXPECT_EQ(rc.get()[1], 42);
-    EXPECT_EQ(rc.get()[2], 42);
+    [[unsafe]] {
+        EXPECT_EQ(rc.get()[0], 42);
+        EXPECT_EQ(rc.get()[1], 42);
+        EXPECT_EQ(rc.get()[2], 42);
+    }
 }
 
 TEST(Rc, ArrayOfStructs) {
     auto rc = make_rc<ArrayTestStruct[]>(usize(3), ArrayTestStruct(42, "test"));
 
-    EXPECT_EQ(rc.get()[0], ArrayTestStruct(42, "test"));
-    EXPECT_EQ(rc.get()[1], ArrayTestStruct(42, "test"));
-    EXPECT_EQ(rc.get()[2], ArrayTestStruct(42, "test"));
+    [[unsafe]] {
+        EXPECT_EQ(rc.get()[0], ArrayTestStruct(42, "test"));
+        EXPECT_EQ(rc.get()[1], ArrayTestStruct(42, "test"));
+        EXPECT_EQ(rc.get()[2], ArrayTestStruct(42, "test"));
+    }
 
     // Modify elements
-    rc.get()[1].value = 24;
-    rc.get()[1].name  = "modified";
+    [[unsafe]] {
+        rc.get()[1].value = 24;
+        rc.get()[1].name  = "modified";
 
-    EXPECT_EQ(rc.get()[0], ArrayTestStruct(42, "test"));
-    EXPECT_EQ(rc.get()[1], ArrayTestStruct(24, "modified"));
-    EXPECT_EQ(rc.get()[2], ArrayTestStruct(42, "test"));
+        EXPECT_EQ(rc.get()[0], ArrayTestStruct(42, "test"));
+        EXPECT_EQ(rc.get()[1], ArrayTestStruct(24, "modified"));
+        EXPECT_EQ(rc.get()[2], ArrayTestStruct(42, "test"));
+    }
 }
 
 TEST(Rc, Uniqueness) {
@@ -338,13 +359,15 @@ TEST(Rc, CustomDeleterAndAllocator) {
         TestAllocator<int> allocator(&allocated, &deallocated);
         auto               deleter = [&deleted](int* pointer) {
             deleted = true;
-            delete pointer;
+            [[unsafe]] { delete pointer; }
         };
-        Rc<int> rc(new int(31), deleter, allocator);
-        EXPECT_TRUE(allocated);
-        EXPECT_FALSE(deallocated);
-        EXPECT_FALSE(deleted);
-        EXPECT_EQ(*rc, 31);
+        [[unsafe]] {
+            Rc<int> rc(new int(31), deleter, allocator);
+            EXPECT_TRUE(allocated);
+            EXPECT_FALSE(deallocated);
+            EXPECT_FALSE(deleted);
+            EXPECT_EQ(*rc, 31);
+        }
     }
     EXPECT_TRUE(deleted);
     EXPECT_TRUE(deallocated);
@@ -455,7 +478,7 @@ TEST(RcDyn, DispatchCopyWeakAndRawRoundtrip) {
     auto rc    = make_rc<rstd::dyn<RcDynTrait>>(RcDynPayload { drops, 41 });
 
     EXPECT_EQ(rc->value(), 41);
-    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(rc.as_ptr().as_raw_ptr()) % 64, 0u);
+    [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(rc.as_ptr().as_raw_ptr()) % 64, 0u); }
 
     auto copy      = rc;
     auto weak      = rc.downgrade();
@@ -468,11 +491,12 @@ TEST(RcDyn, DispatchCopyWeakAndRawRoundtrip) {
     }
 
     copy.reset();
-    auto raw      = rc.into_raw();
-    auto metadata = raw.as_ptr().metadata();
-    auto restored = RcDyn::from_raw(rstd::move(raw));
+    auto* original_rc = &rc;
+    auto  raw         = rc.into_raw();
+    auto  metadata    = raw.as_ptr().metadata();
+    auto  restored    = RcDyn::from_raw(rstd::move(raw));
 
-    EXPECT_FALSE(rc);
+    [[unsafe]] { EXPECT_FALSE(*original_rc); }
     EXPECT_EQ(restored->value(), 41);
     EXPECT_EQ(restored.as_ptr().metadata(), metadata);
     EXPECT_EQ(weak.as_ptr().metadata(), metadata);

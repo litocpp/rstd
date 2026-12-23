@@ -61,7 +61,7 @@ TEST(AtomicNumeric, ExposesPrimitiveAddressForPalOwners) {
     auto value = Atomic<u32> { u32(7) };
     static_assert(std::is_same_v<decltype(value.as_native_ptr()), rstd::uint32_t*>);
     EXPECT_NE(value.as_native_ptr(), nullptr);
-    EXPECT_EQ(*value.as_native_ptr(), rstd::uint32_t(7));
+    [[unsafe]] { EXPECT_EQ(*value.as_native_ptr(), rstd::uint32_t(7)); }
 }
 
 TEST(AtomicNumeric, AlignsAggregateStorageForAtomicOperations) {

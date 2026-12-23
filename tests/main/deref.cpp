@@ -18,11 +18,11 @@ struct RefLike {
     Payload* value;
 
     auto deref() const noexcept -> rstd::ref<Payload> {
-        return rstd::ref<Payload>::from_raw_parts(value);
+        [[unsafe]] { return rstd::ref<Payload>::from_raw_parts(value); }
     }
 
     auto deref_mut() noexcept -> rstd::mut_ref<Payload> {
-        return rstd::mut_ref<Payload>::from_raw_parts(value);
+        [[unsafe]] { return rstd::mut_ref<Payload>::from_raw_parts(value); }
     }
 };
 
@@ -30,7 +30,7 @@ struct SameNamedOnly {
     Payload* value;
 
     auto deref() const noexcept -> rstd::ref<Payload> {
-        return rstd::ref<Payload>::from_raw_parts(value);
+        [[unsafe]] { return rstd::ref<Payload>::from_raw_parts(value); }
     }
 };
 
@@ -76,14 +76,18 @@ template<>
 struct Impl<ops::Deref, deref_test::ExternalRefLike> : ImplBase<deref_test::ExternalRefLike> {
     using Target = deref_test::ExternalPayload;
 
-    auto deref() const noexcept -> ref<Target> { return ref<Target>::from_raw_parts(self().value); }
+    auto deref() const noexcept -> ref<Target> {
+        [[unsafe]] { return ref<Target>::from_raw_parts(self().value); }
+    }
 };
 
 template<>
 struct Impl<ops::DerefMut, deref_test::ExternalRefLike> : ImplBase<deref_test::ExternalRefLike> {
     auto deref_mut() noexcept -> mut_ref<ops::deref_target_t<deref_test::ExternalRefLike>> {
-        return mut_ref<ops::deref_target_t<deref_test::ExternalRefLike>>::from_raw_parts(
-            self().value);
+        [[unsafe]] {
+            return mut_ref<ops::deref_target_t<deref_test::ExternalRefLike>>::from_raw_parts(
+                self().value);
+        }
     }
 };
 
@@ -162,13 +166,13 @@ TEST(Deref, ExternalImplOwnsAssociatedTarget) {
 
 TEST(Deref, ReferenceWrappersPreserveConstness) {
     Payload value { 11 };
-    auto    immutable = rstd::ref<Payload>::from_raw_parts(&value);
-    auto    mutable_  = rstd::mut_ref<Payload>::from_raw_parts(&value);
+    auto    immutable = rstd::ref<Payload>::from_ref(value);
 
     static_assert(std::is_same_v<decltype(*immutable), const Payload&>);
-    static_assert(std::is_same_v<decltype(*mutable_), Payload&>);
 
     EXPECT_EQ(immutable->value, 11);
+    auto mutable_ = rstd::mut_ref<Payload>::from_ref(value);
+    static_assert(std::is_same_v<decltype(*mutable_), Payload&>);
     mutable_->value = 13;
     EXPECT_EQ(value.value, 13);
 
@@ -178,7 +182,7 @@ TEST(Deref, ReferenceWrappersPreserveConstness) {
 
 TEST(Deref, OptionKeepsPresenceAndBorrowSeparate) {
     Payload value { 17 };
-    auto    member = rstd::Some(rstd::ref<Payload>::from_raw_parts(&value));
+    auto    member = rstd::Some(rstd::ref<Payload>::from_ref(value));
 
     ASSERT_TRUE(member.is_some());
     EXPECT_EQ((*member)->value, 17);
@@ -186,7 +190,7 @@ TEST(Deref, OptionKeepsPresenceAndBorrowSeparate) {
 
 TEST(Deref, UnsizedTraitProjectionKeepsMetadata) {
     int  values[] { 2, 3, 5 };
-    auto slice = rstd::ref<int[]>::from_raw_parts(values, rstd::usize(3));
+    auto slice = rstd::ref<int[]>::from_array(values);
 
     auto projected = slice.deref();
     EXPECT_EQ(projected.as_raw_ptr(), values);
@@ -194,12 +198,14 @@ TEST(Deref, UnsizedTraitProjectionKeepsMetadata) {
 }
 
 TEST(Deref, SliceReportsWhetherEmpty) {
-    int  values[] { 2, 3, 5 };
-    auto populated = rstd::slice<int>::from_raw_parts(values, rstd::usize(3));
-    auto empty     = rstd::slice<int>::from_raw_parts(values, rstd::usize());
-    auto mutable_  = rstd::mut_ref<int[]>::from_raw_parts(values, rstd::usize());
+    int values[] { 2, 3, 5 };
+    [[unsafe]] {
+        auto populated = rstd::slice<int>::from_raw_parts(values, rstd::usize(3));
+        auto empty     = rstd::slice<int>::from_raw_parts(values, rstd::usize());
 
-    EXPECT_FALSE(populated.is_empty());
-    EXPECT_TRUE(empty.is_empty());
-    EXPECT_TRUE(mutable_.is_empty());
+        EXPECT_FALSE(populated.is_empty());
+        EXPECT_TRUE(empty.is_empty());
+        auto mutable_ = rstd::mut_ref<int[]>::from_raw_parts(values, rstd::usize());
+        EXPECT_TRUE(mutable_.is_empty());
+    }
 }

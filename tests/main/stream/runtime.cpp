@@ -93,8 +93,10 @@ struct ObserveProgress {
     using Output = empty;
     int* progress;
     auto poll(mut_ref<ObserveProgress> self, Context&) -> Poll<empty> {
-        EXPECT_GT(*self->progress, 0);
-        EXPECT_LT(*self->progress, 1000);
+        [[unsafe]] {
+            EXPECT_GT(*self->progress, 0);
+            EXPECT_LT(*self->progress, 1000);
+        }
         return Poll<empty>::Ready(empty {});
     }
 };

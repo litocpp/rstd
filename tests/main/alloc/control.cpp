@@ -45,7 +45,9 @@ struct alignas(128) ControlSource {
     ControlSource(const ControlSource&) = delete;
     ControlSource(ControlSource&& other) noexcept: domain(rstd::exchange(other.domain, nullptr)) {}
     ~ControlSource() {
-        if (domain) --domain->data.lock().unwrap()->counts.handles;
+        [[unsafe]] {
+            if (domain) --domain->data.lock().unwrap()->counts.handles;
+        }
     }
 };
 
@@ -56,37 +58,42 @@ struct Impl<alloc::ThreadSafeAllocator, ControlSource> {};
 template<>
 struct Impl<Allocator, ControlSource> : ImplBase<ControlSource> {
     auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
-        auto state = this->self().domain->data.lock().unwrap();
-        ++state->counts.attempts;
-        if (rstd::exchange(state->fail_next, false)) return Err(AllocError {});
-        auto result = as<Allocator>(::alloc::GLOBAL).allocate(layout);
-        if (result.is_err()) return result;
-        for (auto& block : state->blocks) {
-            if (! block.pointer) {
-                block = { result->pointer, layout };
-                ++state->counts.allocations;
-                state->counts.live_bytes += layout.size();
-                state->counts.last_layout = layout;
-                return result;
+        [[unsafe]] {
+            auto state = this->self().domain->data.lock().unwrap();
+            ++state->counts.attempts;
+            if (rstd::exchange(state->fail_next, false)) return Err(AllocError {});
+            auto result = as<Allocator>(::alloc::GLOBAL).allocate(layout);
+            if (result.is_err()) return result;
+            for (auto& block : state->blocks) {
+                if (! block.pointer) {
+                    block = { result->pointer, layout };
+                    ++state->counts.allocations;
+                    state->counts.live_bytes += layout.size();
+                    state->counts.last_layout = layout;
+                    return result;
+                }
             }
+            as<Allocator>(::alloc::GLOBAL).deallocate(result->pointer, layout);
+            rstd::panic { "test block capacity exceeded" };
         }
-        as<Allocator>(::alloc::GLOBAL).deallocate(result->pointer, layout);
-        rstd::panic { "test block capacity exceeded" };
     }
     void deallocate(void* pointer, Layout layout) const noexcept {
-        auto state = this->self().domain->data.lock().unwrap();
-        for (auto& block : state->blocks) {
-            if (block.pointer == pointer) {
-                if (layout.size() != block.layout.size() || layout.align() != block.layout.align())
-                    ++state->counts.invalid_releases;
-                ++state->counts.deallocations;
-                state->counts.live_bytes -= block.layout.size();
-                as<Allocator>(::alloc::GLOBAL).deallocate(pointer, block.layout);
-                block.pointer = nullptr;
-                return;
+        [[unsafe]] {
+            auto state = this->self().domain->data.lock().unwrap();
+            for (auto& block : state->blocks) {
+                if (block.pointer == pointer) {
+                    if (layout.size() != block.layout.size() ||
+                        layout.align() != block.layout.align())
+                        ++state->counts.invalid_releases;
+                    ++state->counts.deallocations;
+                    state->counts.live_bytes -= block.layout.size();
+                    as<Allocator>(::alloc::GLOBAL).deallocate(pointer, block.layout);
+                    block.pointer = nullptr;
+                    return;
+                }
             }
+            ++state->counts.invalid_releases;
         }
-        ++state->counts.invalid_releases;
     }
 };
 } // namespace rstd
@@ -98,7 +105,9 @@ using ControlledBudget   = rstd::alloc::BudgetAllocator<ControlSource>;
 struct alignas(256) ControlPayload {
     int* drops;
     explicit ControlPayload(int& drops): drops(&drops) {}
-    ~ControlPayload() { ++*drops; }
+    ~ControlPayload() {
+        [[unsafe]] { ++*drops; }
+    }
 };
 constexpr auto control_payload_layout = Arc<ControlPayload>::allocation_layout_in<ControlSource>();
 static_assert(control_payload_layout.is_some());
@@ -110,7 +119,9 @@ TEST(AllocatorControl, ConstantArcLayoutMatchesAllocationAndLastWeakRelease) {
     Option<Weak<ControlPayload>> weak;
     {
         auto value = Arc<ControlPayload>::try_make_in(ControlSource(control), drops).unwrap();
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value.as_ptr().as_raw_ptr()) % 256, 0u);
+        [[unsafe]] {
+            EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value.as_ptr().as_raw_ptr()) % 256, 0u);
+        }
         weak        = Some(value.downgrade());
         auto actual = control.snapshot().last_layout;
         EXPECT_EQ(actual.size(), control_payload_layout->size());
@@ -190,7 +201,7 @@ TEST(AllocatorControl, SharedPoolCoLocatesOwnedUpstreamAndReturnsItsSlab) {
         EXPECT_EQ(data.snapshot().handles, usize(1));
         auto layout = Layout::array<u8>(usize(32)).unwrap();
         auto block  = pool.allocate(layout).unwrap();
-        pool.deallocate(block.pointer, layout);
+        [[unsafe]] { pool.deallocate(block.pointer, layout); }
         EXPECT_EQ(data.snapshot().allocations, usize(1));
         EXPECT_EQ(data.snapshot().deallocations, usize());
     }
@@ -258,7 +269,7 @@ TEST(AllocatorControl, TrackingObserverRetainsOnlyControlAllocation) {
     }
     EXPECT_FALSE(observer->expired());
     auto worker = rstd::thread::spawn([last = rstd::move(last), pointer, layout]() mutable {
-                      last->deallocate(pointer, layout);
+                      [[unsafe]] { last->deallocate(pointer, layout); }
                       last = None();
                   }).unwrap();
     rstd::move(worker).join().unwrap();
@@ -288,17 +299,19 @@ TEST(AllocatorControl, BudgetExcludesControlAndPreservesResizeOverlapAccounting)
         data.fail_next();
         EXPECT_TRUE(root.allocate(full).is_err());
         EXPECT_EQ(root.statistics().live_bytes, usize());
-        pointer                                 = root.allocate(full).unwrap().pointer;
-        static_cast<unsigned char*>(pointer)[0] = 71;
-        EXPECT_TRUE(as<Allocator>(root).shrink(pointer, full, half).is_err());
-        EXPECT_EQ(static_cast<unsigned char*>(pointer)[0], 71);
+        pointer = root.allocate(full).unwrap().pointer;
+        [[unsafe]] {
+            static_cast<unsigned char*>(pointer)[0] = 71;
+            EXPECT_TRUE(as<Allocator>(root).shrink(pointer, full, half).is_err());
+            EXPECT_EQ(static_cast<unsigned char*>(pointer)[0], 71);
+        }
         EXPECT_EQ(root.statistics().live_bytes, usize(32));
         EXPECT_EQ(root.statistics().failures, usize(2));
         EXPECT_EQ(data.snapshot().attempts, usize(2));
         last = Some(root.clone());
     }
     auto worker = rstd::thread::spawn([last = rstd::move(last), pointer, full]() mutable {
-                      last->deallocate(pointer, full);
+                      [[unsafe]] { last->deallocate(pointer, full); }
                       last = None();
                   }).unwrap();
     rstd::move(worker).join().unwrap();

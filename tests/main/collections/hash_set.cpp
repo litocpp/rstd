@@ -41,11 +41,12 @@ TEST(HashSet, CloneAndOwningIterationAreIndependent) {
     EXPECT_TRUE(source.remove(rstd::ref<rstd::str>("alpha"_str)));
     EXPECT_TRUE(cloned.contains(rstd::ref<rstd::str>("alpha"_str)));
 
-    auto  values = rstd::move(cloned).into_iter();
+    auto* original_cloned = &cloned;
+    auto  values          = rstd::move(cloned).into_iter();
     usize count {};
     for (auto value = values.next(); value.is_some(); value = values.next()) ++count;
     EXPECT_EQ(count, usize(2));
-    EXPECT_TRUE(cloned.is_empty());
+    [[unsafe]] { EXPECT_TRUE(original_cloned->is_empty()); }
 }
 
 TEST(HashSet, IntoIteratorSupportsOwnedAndBorrowedRangeFor) {
@@ -53,18 +54,21 @@ TEST(HashSet, IntoIteratorSupportsOwnedAndBorrowedRangeFor) {
     set.insert(1_i32);
     set.insert(2_i32);
 
-    auto borrowed =
-        rstd::iter::into_iter(rstd::ref<HashSet<i32>>::from_raw_parts(rstd::addressof(set)));
-    auto borrowed_total = i32();
-    for (auto value : borrowed) borrowed_total += *value;
-    EXPECT_EQ(borrowed_total, 3_i32);
+    [[unsafe]] {
+        auto borrowed =
+            rstd::iter::into_iter(rstd::ref<HashSet<i32>>::from_raw_parts(rstd::addressof(set)));
+        auto borrowed_total = i32();
+        for (auto value : borrowed) borrowed_total += *value;
+        EXPECT_EQ(borrowed_total, 3_i32);
 
-    auto mutable_borrowed =
-        rstd::iter::into_iter(rstd::mut_ref<HashSet<i32>>::from_raw_parts(rstd::addressof(set)));
-    static_assert(rstd::mtp::same_as<typename decltype(mutable_borrowed)::Item, rstd::ref<i32>>);
-    EXPECT_EQ(rstd::move(mutable_borrowed).count(), 2_usize);
+        auto mutable_borrowed = rstd::iter::into_iter(
+            rstd::mut_ref<HashSet<i32>>::from_raw_parts(rstd::addressof(set)));
+        static_assert(
+            rstd::mtp::same_as<typename decltype(mutable_borrowed)::Item, rstd::ref<i32>>);
+        EXPECT_EQ(rstd::move(mutable_borrowed).count(), 2_usize);
 
-    auto owned_total = i32();
-    for (auto value : rstd::iter::into_iter(rstd::move(set))) owned_total += value;
-    EXPECT_EQ(owned_total, 3_i32);
+        auto owned_total = i32();
+        for (auto value : rstd::iter::into_iter(rstd::move(set))) owned_total += value;
+        EXPECT_EQ(owned_total, 3_i32);
+    }
 }

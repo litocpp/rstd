@@ -84,9 +84,11 @@ TEST(Copy, ExplicitMarkerEnablesSliceCopy) {
     MarkedCopy source[] { { 3 }, { 7 } };
     MarkedCopy destination[] { {}, {} };
 
-    rstd::slice_::copy_from_slice(
-        rstd::mut_ref<MarkedCopy[]>::from_raw_parts(destination, usize(2)),
-        rstd::slice<MarkedCopy>::from_raw_parts(source, usize(2)));
+    [[unsafe]] {
+        rstd::slice_::copy_from_slice(
+            rstd::mut_ref<MarkedCopy[]>::from_raw_parts(destination, usize(2)),
+            rstd::slice<MarkedCopy>::from_raw_parts(source, usize(2)));
+    }
 
     EXPECT_EQ(destination[0].value, 3);
     EXPECT_EQ(destination[1].value, 7);

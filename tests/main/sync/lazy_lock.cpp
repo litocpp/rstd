@@ -45,7 +45,9 @@ struct InitializerDropProbe {
         other.drops = nullptr;
     }
     ~InitializerDropProbe() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 
     auto operator()() && -> int { return value; }
@@ -58,7 +60,9 @@ struct ValueDropProbe {
     ValueDropProbe(ValueDropProbe const&) = delete;
     ValueDropProbe(ValueDropProbe&& other) noexcept: drops(other.drops) { other.drops = nullptr; }
     ~ValueDropProbe() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 
@@ -74,7 +78,9 @@ struct ValueInitializerDropProbe {
         other.initializer_drops = nullptr;
     }
     ~ValueInitializerDropProbe() {
-        if (initializer_drops != nullptr) ++*initializer_drops;
+        [[unsafe]] {
+            if (initializer_drops != nullptr) ++*initializer_drops;
+        }
     }
 
     auto operator()() && -> ValueDropProbe { return ValueDropProbe(value_drops); }

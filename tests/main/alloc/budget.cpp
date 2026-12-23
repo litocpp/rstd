@@ -20,11 +20,13 @@ struct alignas(64) Tracked {
     Tracked(Counts& counts, int value): counts(&counts), value(value) { ++counts.constructed; }
     Tracked(const Tracked&) = delete;
     Tracked(Tracked&& other) noexcept: counts(other.counts), value(other.value) {
-        ++counts->moved;
+        [[unsafe]] { ++counts->moved; }
         other.counts = nullptr;
     }
     ~Tracked() {
-        if (counts) ++counts->dropped;
+        [[unsafe]] {
+            if (counts) ++counts->dropped;
+        }
     }
 };
 
@@ -39,14 +41,19 @@ void exercise(A budget) {
     auto large  = Layout::array<u8>(usize(128)).unwrap();
     auto api    = rstd::as<Allocator>(budget);
     auto memory = api.allocate_zeroed(small).unwrap();
-    for (int i = 0; i < 64; ++i) rstd_assert(static_cast<rstd::uint8_t*>(memory.pointer)[i] == 0);
-    static_cast<rstd::uint8_t*>(memory.pointer)[0] = 42;
-    rstd_assert(api.grow(memory.pointer, small, large).is_err());
+    [[unsafe]] {
+        for (int i = 0; i < 64; ++i)
+            rstd_assert(static_cast<rstd::uint8_t*>(memory.pointer)[i] == 0);
+        static_cast<rstd::uint8_t*>(memory.pointer)[0] = 42;
+        rstd_assert(api.grow(memory.pointer, small, large).is_err());
+    }
     rstd_assert(budget.statistics().live_bytes == usize(64));
-    rstd_assert(static_cast<rstd::uint8_t*>(memory.pointer)[0] == 42);
+    [[unsafe]] { rstd_assert(static_cast<rstd::uint8_t*>(memory.pointer)[0] == 42); }
     auto handle = rstd::thread::builder::Builder::make()
                       .spawn([owner = budget.clone(), memory, small] {
-                          rstd::as<Allocator>(owner).deallocate(memory.pointer, small);
+                          [[unsafe]] {
+                              rstd::as<Allocator>(owner).deallocate(memory.pointer, small);
+                          }
                       })
                       .unwrap();
     rstd::move(handle).join().unwrap();
@@ -63,39 +70,42 @@ void resize_and_clone() {
     auto second = Layout::array<u8>(usize(128)).unwrap();
     auto api    = rstd::as<Allocator>(budget);
     auto memory = api.allocate_zeroed(first).unwrap();
-    static_cast<rstd::uint8_t*>(memory.pointer)[0] = 42;
-    auto grown = api.grow_zeroed(memory.pointer, first, second).unwrap();
-    rstd_assert(budget.statistics().peak_bytes == usize(192));
-    rstd_assert(budget.statistics().live_bytes == usize(128));
-    rstd_assert(static_cast<rstd::uint8_t*>(grown.pointer)[0] == 42);
-    for (int i = 64; i < 128; ++i) rstd_assert(static_cast<rstd::uint8_t*>(grown.pointer)[i] == 0);
-    auto shrunk = api.shrink(grown.pointer, second, first).unwrap();
-    rstd_assert(static_cast<rstd::uint8_t*>(shrunk.pointer)[0] == 42);
-    rstd_assert(budget.statistics().live_bytes == usize(64));
-    auto clone    = as<Clone>(budget).clone();
-    auto replaced = BudgetAllocator<>::try_make(usize(1)).unwrap();
-    as<Clone>(replaced).clone_from(clone);
-    as<Allocator>(replaced).deallocate(shrunk.pointer, first);
-    rstd_assert(budget.statistics().live_bytes == usize());
-    rstd_assert(replaced.statistics().allocations == usize(3));
+    [[unsafe]] {
+        static_cast<rstd::uint8_t*>(memory.pointer)[0] = 42;
+        auto grown = api.grow_zeroed(memory.pointer, first, second).unwrap();
+        rstd_assert(budget.statistics().peak_bytes == usize(192));
+        rstd_assert(budget.statistics().live_bytes == usize(128));
+        rstd_assert(static_cast<rstd::uint8_t*>(grown.pointer)[0] == 42);
+        for (int i = 64; i < 128; ++i)
+            rstd_assert(static_cast<rstd::uint8_t*>(grown.pointer)[i] == 0);
+        auto shrunk = api.shrink(grown.pointer, second, first).unwrap();
+        rstd_assert(static_cast<rstd::uint8_t*>(shrunk.pointer)[0] == 42);
+        rstd_assert(budget.statistics().live_bytes == usize(64));
+        auto clone    = as<Clone>(budget).clone();
+        auto replaced = BudgetAllocator<>::try_make(usize(1)).unwrap();
+        as<Clone>(replaced).clone_from(clone);
+        as<Allocator>(replaced).deallocate(shrunk.pointer, first);
+        rstd_assert(budget.statistics().live_bytes == usize());
+        rstd_assert(replaced.statistics().allocations == usize(3));
 
-    auto tight                                   = BudgetAllocator<>::try_make(usize(128)).unwrap();
-    auto tight_api                               = as<Allocator>(tight);
-    auto full                                    = tight_api.allocate(second).unwrap();
-    static_cast<rstd::uint8_t*>(full.pointer)[0] = 42;
-    rstd_assert(tight_api.shrink(full.pointer, second, first).is_err());
-    rstd_assert(tight.statistics().live_bytes == usize(128));
-    rstd_assert(static_cast<rstd::uint8_t*>(full.pointer)[0] == 42);
-    tight_api.deallocate(full.pointer, second);
+        auto tight     = BudgetAllocator<>::try_make(usize(128)).unwrap();
+        auto tight_api = as<Allocator>(tight);
+        auto full      = tight_api.allocate(second).unwrap();
+        static_cast<rstd::uint8_t*>(full.pointer)[0] = 42;
+        rstd_assert(tight_api.shrink(full.pointer, second, first).is_err());
+        rstd_assert(tight.statistics().live_bytes == usize(128));
+        rstd_assert(static_cast<rstd::uint8_t*>(full.pointer)[0] == 42);
+        tight_api.deallocate(full.pointer, second);
 
-    auto empty      = BudgetAllocator<>::try_make(usize()).unwrap();
-    auto zero       = Layout::array<u8>(usize()).unwrap();
-    auto allocation = as<Allocator>(empty).allocate(zero).unwrap();
-    rstd_assert(as<Allocator>(empty).allocate(first).is_err());
-    as<Allocator>(empty).deallocate(allocation.pointer, zero);
-    rstd_assert(empty.statistics().live_bytes == usize());
-    rstd_assert(empty.statistics().allocations == usize(1));
-    rstd_assert(empty.statistics().failures == usize(1));
+        auto empty      = BudgetAllocator<>::try_make(usize()).unwrap();
+        auto zero       = Layout::array<u8>(usize()).unwrap();
+        auto allocation = as<Allocator>(empty).allocate(zero).unwrap();
+        rstd_assert(as<Allocator>(empty).allocate(first).is_err());
+        as<Allocator>(empty).deallocate(allocation.pointer, zero);
+        rstd_assert(empty.statistics().live_bytes == usize());
+        rstd_assert(empty.statistics().allocations == usize(1));
+        rstd_assert(empty.statistics().failures == usize(1));
+    }
 }
 
 void ownership() {
@@ -103,7 +113,9 @@ void ownership() {
     {
         auto boxed = Box<Tracked>::try_make(boxed_counts, 42).unwrap();
         rstd_assert(boxed->value == 42);
-        rstd_assert(reinterpret_cast<rstd::uintptr_t>(boxed.get()) % alignof(Tracked) == 0);
+        [[unsafe]] {
+            rstd_assert(reinterpret_cast<rstd::uintptr_t>(boxed.get()) % alignof(Tracked) == 0);
+        }
     }
     rstd_assert(boxed_counts.dropped == 1);
     {
@@ -132,7 +144,9 @@ void ownership() {
     rstd_assert(arc_counts.dropped == 0 && ! weak.expired());
     auto value = rstd::any::downcast_ref<Tracked>(other.deref()).unwrap();
     rstd_assert(value->value == 9);
-    rstd_assert(reinterpret_cast<rstd::uintptr_t>(value.as_raw_ptr()) % alignof(Tracked) == 0);
+    [[unsafe]] {
+        rstd_assert(reinterpret_cast<rstd::uintptr_t>(value.as_raw_ptr()) % alignof(Tracked) == 0);
+    }
     other.reset();
     rstd_assert(arc_counts.dropped == 1 && weak.expired());
     weak.reset();
@@ -202,26 +216,28 @@ void erased_allocator() {
     auto            small = Layout::array<u8>(usize(16)).unwrap();
     auto            large = Layout::array<u8>(usize(32)).unwrap();
     auto            value = global.allocate_zeroed(small).unwrap();
-    rstd_assert(static_cast<unsigned char*>(value.pointer)[0] == 0);
-    static_cast<unsigned char*>(value.pointer)[0] = 42;
-    auto grown = clone.grow_zeroed(value.pointer, small, large).unwrap();
-    rstd_assert(static_cast<unsigned char*>(grown.pointer)[0] == 42);
-    rstd_assert(static_cast<unsigned char*>(grown.pointer)[16] == 0);
-    auto shrunk = global.shrink(grown.pointer, large, small).unwrap();
-    clone.deallocate(shrunk.pointer, small);
-    auto budget   = BudgetAllocator<>::try_make(usize(64)).unwrap();
-    auto owner    = SharedAllocator::make(budget.clone());
-    auto retained = owner.clone();
-    owner         = SharedAllocator {};
-    auto memory   = retained.allocate(small).unwrap();
-    rstd_assert(budget.statistics().live_bytes == usize(16));
-    auto freed = rstd::thread::builder::Builder::make()
-                     .spawn([allocator = rstd::move(retained), memory, small] {
-                         allocator.deallocate(memory.pointer, small);
-                     })
-                     .unwrap();
-    rstd::move(freed).join().unwrap();
-    rstd_assert(budget.statistics().live_bytes == usize());
+    [[unsafe]] {
+        rstd_assert(static_cast<unsigned char*>(value.pointer)[0] == 0);
+        static_cast<unsigned char*>(value.pointer)[0] = 42;
+        auto grown = clone.grow_zeroed(value.pointer, small, large).unwrap();
+        rstd_assert(static_cast<unsigned char*>(grown.pointer)[0] == 42);
+        rstd_assert(static_cast<unsigned char*>(grown.pointer)[16] == 0);
+        auto shrunk = global.shrink(grown.pointer, large, small).unwrap();
+        clone.deallocate(shrunk.pointer, small);
+        auto budget   = BudgetAllocator<>::try_make(usize(64)).unwrap();
+        auto owner    = SharedAllocator::make(budget.clone());
+        auto retained = owner.clone();
+        owner         = SharedAllocator {};
+        auto memory   = retained.allocate(small).unwrap();
+        rstd_assert(budget.statistics().live_bytes == usize(16));
+        auto freed = rstd::thread::builder::Builder::make()
+                         .spawn([allocator = rstd::move(retained), memory, small] {
+                             [[unsafe]] { allocator.deallocate(memory.pointer, small); }
+                         })
+                         .unwrap();
+        rstd::move(freed).join().unwrap();
+        rstd_assert(budget.statistics().live_bytes == usize());
+    }
 }
 
 using namespace rstd::literals;
@@ -247,61 +263,68 @@ static void pool_lifetime() {
     rstd_assert(upstream->statistics().mapped_bytes == usize());
     auto zero  = Layout::from_size_align(usize(), usize(16)).unwrap();
     auto empty = pool.allocate(zero).unwrap();
-    pool.deallocate(empty.pointer, zero);
+    [[unsafe]] { pool.deallocate(empty.pointer, zero); }
     rstd_assert(pool.statistics().live_bytes == usize());
     const unsigned sizes[] { 1, 15, 16, 17, 31, 32, 33, 4095, 4096, 4097, 65535, 65536, 65537 };
     for (auto size : sizes) {
         auto boundary = Layout::from_size_align(usize(size), usize(16)).unwrap();
         auto block    = pool.allocate(boundary).unwrap();
-        rstd_assert(reinterpret_cast<rstd::uintptr_t>(block.pointer) % 16 == 0);
-        static_cast<unsigned char*>(block.pointer)[size - 1] = 42;
-        pool.deallocate(block.pointer, boundary);
+        [[unsafe]] {
+            rstd_assert(reinterpret_cast<rstd::uintptr_t>(block.pointer) % 16 == 0);
+            static_cast<unsigned char*>(block.pointer)[size - 1] = 42;
+            pool.deallocate(block.pointer, boundary);
+        }
     }
     auto layout = Layout::from_size_align(usize(33), usize(16)).unwrap();
     auto api    = rstd::as<Allocator>(pool);
     auto block  = api.allocate(layout).unwrap();
     rstd::mem::memset(block.pointer, u8(0xff), layout.size());
     auto address = block.pointer;
-    api.deallocate(block.pointer, layout);
+    [[unsafe]] { api.deallocate(block.pointer, layout); }
     block = api.allocate_zeroed(layout).unwrap();
     rstd_assert(block.pointer == address);
-    for (unsigned i = 0; i < 33; ++i)
-        rstd_assert(static_cast<unsigned char*>(block.pointer)[i] == 0);
-    api.deallocate(block.pointer, layout);
+    [[unsafe]] {
+        for (unsigned i = 0; i < 33; ++i)
+            rstd_assert(static_cast<unsigned char*>(block.pointer)[i] == 0);
+        api.deallocate(block.pointer, layout);
+    }
     pool.trim();
     auto small        = Layout::from_size_align(usize(64), usize(16)).unwrap();
     auto grown_layout = Layout::from_size_align(usize(128), usize(16)).unwrap();
     auto original     = api.allocate(small).unwrap();
     rstd::mem::memset(original.pointer, u8(42), small.size());
-    auto grown = api.grow_zeroed(original.pointer, small, grown_layout).unwrap();
-    for (unsigned i = 0; i < 128; ++i)
-        rstd_assert(static_cast<unsigned char*>(grown.pointer)[i] == (i < 64 ? 42 : 0));
-    api.deallocate(grown.pointer, grown_layout);
-    pool.trim();
-    auto large      = Layout::from_size_align(usize(70000), usize(64)).unwrap();
-    auto allocation = api.allocate(large).unwrap();
-    rstd_assert(reinterpret_cast<rstd::uintptr_t>(allocation.pointer) % 64 == 0);
-    api.deallocate(allocation.pointer, large);
-    rstd_assert(upstream->statistics().mapped_bytes == usize());
-    auto oversized =
-        Layout::from_size_align(usize(isize::MAX.to_primitive()) - usize(15), usize(16)).unwrap();
-    rstd_assert(api.allocate(oversized).is_err());
-    auto typed = ::alloc::vec::Vec<u64, SharedPoolAllocator>::make_in(pool.clone());
-    typed.reserve_exact(usize(4));
-    typed.push(u64(42));
-    auto aligned = rstd::bytes::BytesMut::from_vec(rstd::move(typed));
-    aligned.reserve(usize(128));
-    rstd_assert(reinterpret_cast<rstd::uintptr_t>(aligned.data()) % alignof(u64) == 0);
-    VirtualMemoryAllocator source;
-    auto page   = Layout::from_size_align(source.page_size() + usize(1), usize(16)).unwrap();
-    auto mapped = source.allocate_zeroed(page).unwrap();
-    rstd_assert(source.statistics().mapped_bytes == source.page_size() * usize(2));
-    VirtualMemoryAllocator moved(rstd::move(source));
-    rstd_assert(source.statistics().mapped_bytes == usize());
-    rstd_assert(moved.statistics().mappings == usize(1));
-    moved.deallocate(mapped.pointer, page);
-    rstd_assert(moved.statistics().mapped_bytes == usize());
-    rstd_assert(moved.statistics().released_bytes == moved.page_size() * usize(2));
+    [[unsafe]] {
+        auto grown = api.grow_zeroed(original.pointer, small, grown_layout).unwrap();
+        for (unsigned i = 0; i < 128; ++i)
+            rstd_assert(static_cast<unsigned char*>(grown.pointer)[i] == (i < 64 ? 42 : 0));
+        api.deallocate(grown.pointer, grown_layout);
+        pool.trim();
+        auto large      = Layout::from_size_align(usize(70000), usize(64)).unwrap();
+        auto allocation = api.allocate(large).unwrap();
+        rstd_assert(reinterpret_cast<rstd::uintptr_t>(allocation.pointer) % 64 == 0);
+        api.deallocate(allocation.pointer, large);
+        rstd_assert(upstream->statistics().mapped_bytes == usize());
+        auto oversized =
+            Layout::from_size_align(usize(isize::MAX.to_primitive()) - usize(15), usize(16))
+                .unwrap();
+        rstd_assert(api.allocate(oversized).is_err());
+        auto typed = ::alloc::vec::Vec<u64, SharedPoolAllocator>::make_in(pool.clone());
+        typed.reserve_exact(usize(4));
+        typed.push(u64(42));
+        auto aligned = rstd::bytes::BytesMut::from_vec(rstd::move(typed));
+        aligned.reserve(usize(128));
+        rstd_assert(reinterpret_cast<rstd::uintptr_t>(aligned.data()) % alignof(u64) == 0);
+        VirtualMemoryAllocator source;
+        auto page   = Layout::from_size_align(source.page_size() + usize(1), usize(16)).unwrap();
+        auto mapped = source.allocate_zeroed(page).unwrap();
+        rstd_assert(source.statistics().mapped_bytes == source.page_size() * usize(2));
+        VirtualMemoryAllocator moved(rstd::move(source));
+        rstd_assert(source.statistics().mapped_bytes == usize());
+        rstd_assert(moved.statistics().mappings == usize(1));
+        moved.deallocate(mapped.pointer, page);
+        rstd_assert(moved.statistics().mapped_bytes == usize());
+        rstd_assert(moved.statistics().released_bytes == moved.page_size() * usize(2));
+    }
 }
 
 static void pool_failures() {
@@ -333,11 +356,15 @@ static void pool_failures() {
     auto large      = Layout::from_size_align(usize(524288), usize(16)).unwrap();
     auto api        = rstd::as<Allocator>(pool);
     auto allocation = api.allocate(small).unwrap();
-    static_cast<unsigned char*>(allocation.pointer)[0] = 42;
-    rstd_assert(api.grow(allocation.pointer, small, large).is_err());
+    [[unsafe]] {
+        static_cast<unsigned char*>(allocation.pointer)[0] = 42;
+        rstd_assert(api.grow(allocation.pointer, small, large).is_err());
+    }
     rstd_assert(pool.statistics().grows == usize(1));
-    rstd_assert(static_cast<unsigned char*>(allocation.pointer)[0] == 42);
-    api.deallocate(allocation.pointer, small);
+    [[unsafe]] {
+        rstd_assert(static_cast<unsigned char*>(allocation.pointer)[0] == 42);
+        api.deallocate(allocation.pointer, small);
+    }
     pool.trim();
     rstd_assert(upstream.statistics().live_bytes == usize());
 }
@@ -352,16 +379,16 @@ static void pool_threads() {
     auto pointer  = pool.allocate(layout).unwrap().pointer;
     auto worker   = rstd::thread::builder::Builder::make()
                         .spawn([owner = pool.clone(), pointer, layout] {
-                          owner.deallocate(pointer, layout);
+                          [[unsafe]] { owner.deallocate(pointer, layout); }
                           for (int i = 0; i < 50; ++i) {
                               auto value = owner.allocate(layout).unwrap();
-                              owner.deallocate(value.pointer, layout);
+                              [[unsafe]] { owner.deallocate(value.pointer, layout); }
                           }
                         })
                         .unwrap();
     for (int i = 0; i < 50; ++i) {
         auto value = pool.allocate(layout).unwrap();
-        pool.deallocate(value.pointer, layout);
+        [[unsafe]] { pool.deallocate(value.pointer, layout); }
     }
     rstd::move(worker).join().unwrap();
     rstd_assert(pool.statistics().live_bytes == usize());
@@ -398,7 +425,9 @@ TEST(BudgetAllocator, SharedThreadBudget) {
                              auto layout = Layout::array<u8>(usize(64)).unwrap();
                              for (int i = 0; i < 1000; ++i) {
                                  auto memory = rstd::as<Allocator>(owner).allocate(layout).unwrap();
-                                 rstd::as<Allocator>(owner).deallocate(memory.pointer, layout);
+                                 [[unsafe]] {
+                                     rstd::as<Allocator>(owner).deallocate(memory.pointer, layout);
+                                 }
                              }
                          })
                          .unwrap());
@@ -429,7 +458,7 @@ TEST(BudgetAllocator, BorrowedDecoratorsSeparateBackingAndControl) {
         EXPECT_EQ(tracker.snapshot().allocations, u64());
 
         auto value = budget.allocate(layout).unwrap();
-        EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value.pointer) % 32, 0u);
+        [[unsafe]] { EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(value.pointer) % 32, 0u); }
         EXPECT_EQ(tracker.snapshot().live_bytes, u64(64));
         EXPECT_EQ(upstream.statistics().allocation_calls, usize(1));
         EXPECT_TRUE(clone.allocate(layout).is_err());

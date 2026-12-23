@@ -10,10 +10,12 @@ static_assert(rstd::mtp::triv_copyable<source_location>);
 
 TEST(SourceLocation, DefaultConstructionIsEmpty) {
     constexpr auto location = source_location {};
-    static_assert(location.file_name()[0] == '\0');
-    static_assert(location.function_name()[0] == '\0');
-    static_assert(location.line() == 0);
-    static_assert(location.column() == 0);
+    [[unsafe]] {
+        static_assert(location.file_name()[0] == '\0');
+        static_assert(location.function_name()[0] == '\0');
+        static_assert(location.line() == 0);
+        static_assert(location.column() == 0);
+    }
 }
 
 TEST(SourceLocation, CurrentCapturesCallSite) {

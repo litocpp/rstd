@@ -29,17 +29,21 @@ struct SmallVecAllocator {
 template<>
 struct rstd::Impl<rstd::alloc::Allocator, SmallVecAllocator> : rstd::ImplBase<SmallVecAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
-        auto& counts = *this->self().counts;
-        ++counts.attempts;
-        if (counts.fail) return Err(alloc::AllocError {});
-        auto result = rstd::as<rstd::alloc::Allocator>(::alloc::GLOBAL).allocate(layout);
-        if (result.is_ok()) ++counts.allocated;
-        return result;
+        [[unsafe]] {
+            auto& counts = *this->self().counts;
+            ++counts.attempts;
+            if (counts.fail) return Err(alloc::AllocError {});
+            auto result = rstd::as<rstd::alloc::Allocator>(::alloc::GLOBAL).allocate(layout);
+            if (result.is_ok()) ++counts.allocated;
+            return result;
+        }
     }
 
     void deallocate(void* pointer, alloc::Layout layout) const noexcept {
-        ++this->self().counts->released;
-        rstd::as<rstd::alloc::Allocator>(::alloc::GLOBAL).deallocate(pointer, layout);
+        [[unsafe]] {
+            ++this->self().counts->released;
+            rstd::as<rstd::alloc::Allocator>(::alloc::GLOBAL).deallocate(pointer, layout);
+        }
     }
 };
 
@@ -63,12 +67,14 @@ struct MoveOnlyValue {
     MoveOnlyValue& operator=(MoveOnlyValue&&)      = delete;
     MoveOnlyValue(MoveOnlyValue&& other) noexcept
         : value(other.value), address(&value), live(other.live), drops(other.drops) {
-        ++*live;
+        [[unsafe]] { ++*live; }
         other.drops = nullptr;
     }
     ~MoveOnlyValue() {
-        --*live;
-        if (drops) ++*drops;
+        [[unsafe]] {
+            --*live;
+            if (drops) ++*drops;
+        }
     }
 };
 
@@ -83,8 +89,10 @@ struct CloneValue : rstd::clone::Clone::Members<CloneValue> {
     CloneValue& operator=(CloneValue&&)      = default;
 
     auto clone() const -> CloneValue {
-        ++*clones;
-        return CloneValue { value, *clones };
+        [[unsafe]] {
+            ++*clones;
+            return CloneValue { value, *clones };
+        }
     }
 };
 
@@ -123,7 +131,7 @@ TEST(SmallVec, InlineSpillAndGrowUseTheSelectedAllocator) {
         usize       i {};
         for (auto item : readonly) {
             ASSERT_LT(i, 3_usize);
-            EXPECT_EQ(item, expected[i.to_primitive()]);
+            [[unsafe]] { EXPECT_EQ(item, expected[i.to_primitive()]); }
             ++i;
         }
         EXPECT_EQ(i, 3_usize);
@@ -235,7 +243,7 @@ TEST(SmallVec, MoveOnlyElementsKeepTheirLifetimeAcrossInlineMoveAndSpill) {
         ASSERT_EQ(values.len(), 3_usize);
         for (usize i {}; i < values.len(); ++i) {
             const auto& value = values[i];
-            EXPECT_EQ(value.value, expected[i.to_primitive()]);
+            [[unsafe]] { EXPECT_EQ(value.value, expected[i.to_primitive()]); }
             EXPECT_EQ(value.address, &value.value);
         }
 
@@ -310,24 +318,28 @@ TEST(SmallVec, FromSliceClonesInlineAndHeapValues) {
     AllocationCounts counts;
     int              clones = 0;
     CloneValue       source[] { { 3, clones }, { 5, clones }, { 8, clones } };
-    auto             prefix = rstd::slice<CloneValue>::from_raw_parts(source, 2_usize);
-    auto             values = SmallVec<CloneValue, 2>::from_slice(prefix);
-    EXPECT_FALSE(values.spilled());
-    EXPECT_EQ(clones, 2);
-    ASSERT_EQ(values.len(), 2_usize);
-    EXPECT_EQ(values[1_usize].value, 5);
-
-    {
-        auto all    = rstd::slice<CloneValue>::from_raw_parts(source, 3_usize);
-        auto copied = TestVec<CloneValue>::from_slice_in(all, SmallVecAllocator { counts });
-        EXPECT_TRUE(copied.spilled());
-        EXPECT_EQ(counts.allocated, 1);
-        EXPECT_EQ(clones, 5);
-        source[1].value = 13;
-        ASSERT_EQ(copied.len(), 3_usize);
-        EXPECT_EQ(copied.as_slice()[1_usize].value, 5);
-        EXPECT_EQ(copied[2_usize].value, 8);
+    [[unsafe]] {
+        auto prefix = rstd::slice<CloneValue>::from_raw_parts(source, 2_usize);
+        auto values = SmallVec<CloneValue, 2>::from_slice(prefix);
+        EXPECT_FALSE(values.spilled());
+        EXPECT_EQ(clones, 2);
+        ASSERT_EQ(values.len(), 2_usize);
         EXPECT_EQ(values[1_usize].value, 5);
+
+        {
+            [[unsafe]] {
+                auto all    = rstd::slice<CloneValue>::from_raw_parts(source, 3_usize);
+                auto copied = TestVec<CloneValue>::from_slice_in(all, SmallVecAllocator { counts });
+                EXPECT_TRUE(copied.spilled());
+                EXPECT_EQ(counts.allocated, 1);
+                EXPECT_EQ(clones, 5);
+                source[1].value = 13;
+                ASSERT_EQ(copied.len(), 3_usize);
+                EXPECT_EQ(copied.as_slice()[1_usize].value, 5);
+                EXPECT_EQ(copied[2_usize].value, 8);
+                EXPECT_EQ(values[1_usize].value, 5);
+            }
+        }
+        EXPECT_EQ(counts.released, 1);
     }
-    EXPECT_EQ(counts.released, 1);
 }

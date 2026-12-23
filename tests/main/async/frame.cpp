@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 import rstd;
@@ -19,7 +20,7 @@ struct FrameProbe {
 
     ~FrameProbe() {
         if (drops != nullptr) {
-            ++*drops;
+            [[unsafe]] { ++*drops; }
         }
     }
 };
@@ -31,7 +32,7 @@ struct PendingFrameFuture {
     std::atomic<bool>* polled;
 
     auto poll(mut_ref<PendingFrameFuture> self, task::Context&) -> task::Poll<void> {
-        self->polled->store(true, std::memory_order_release);
+        [[unsafe]] { self->polled->store(true, std::memory_order_release); }
         return task::Poll<void>::Pending();
     }
 };
@@ -66,7 +67,7 @@ auto return_unstarted_frame() -> async::coro<async::coro<int>> {
 }
 
 [[clang::noinline]]
-auto transfer_frame(async::RuntimeHandle target, FrameTracker& origin, FrameTracker& destination)
+auto transfer_frame(async::RuntimeHandle target, FrameTracker origin, FrameTracker destination)
     -> async::coro<bool> {
     auto before_origin       = origin.snapshot().allocations;
     auto before_destination  = destination.snapshot().allocations;
@@ -80,7 +81,7 @@ auto transfer_frame(async::RuntimeHandle target, FrameTracker& origin, FrameTrac
 }
 
 [[clang::noinline]]
-auto transfer_to_default(async::RuntimeHandle target, FrameTracker& origin) -> async::coro<bool> {
+auto transfer_to_default(async::RuntimeHandle target, FrameTracker origin) -> async::coro<bool> {
     auto child  = frame_with_child();
     auto count  = origin.snapshot().allocations;
     auto joined = target.spawn(rstd::move(child));
@@ -99,7 +100,9 @@ struct FactoryLifetime {
 struct FrameLifetime {
     FactoryLifetime* state;
 
-    ~FrameLifetime() { state->frame_drops.fetch_add(1, std::memory_order_relaxed); }
+    ~FrameLifetime() {
+        [[unsafe]] { state->frame_drops.fetch_add(1, std::memory_order_relaxed); }
+    }
 };
 
 struct CoroutineFactory {
@@ -112,17 +115,19 @@ struct CoroutineFactory {
 
     ~CoroutineFactory() {
         if (state != nullptr) {
-            if (state->frame_drops.load(std::memory_order_acquire) == 0)
-                state->dropped_early.store(true, std::memory_order_release);
-            state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            [[unsafe]] {
+                if (state->frame_drops.load(std::memory_order_acquire) == 0)
+                    state->dropped_early.store(true, std::memory_order_release);
+                state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
 
     auto operator()() -> async::coro<int> {
-        state->calls.fetch_add(1, std::memory_order_relaxed);
+        [[unsafe]] { state->calls.fetch_add(1, std::memory_order_relaxed); }
         FrameLifetime lifetime { state };
         co_await async::yield_now();
-        co_return state->calls.load(std::memory_order_relaxed) + 40;
+        [[unsafe]] { co_return state->calls.load(std::memory_order_relaxed) + 40; }
     }
 };
 
@@ -134,7 +139,9 @@ struct FactoryFrameToken {
     FactoryFrameToken(FactoryFrameToken&& other) noexcept
         : state(rstd::exchange(other.state, nullptr)) {}
     ~FactoryFrameToken() {
-        if (state != nullptr) state->frame_drops.fetch_add(1, std::memory_order_relaxed);
+        [[unsafe]] {
+            if (state != nullptr) state->frame_drops.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 };
 
@@ -153,14 +160,18 @@ struct UnstartedCoroutineFactory {
         : state(rstd::exchange(other.state, nullptr)) {}
     ~UnstartedCoroutineFactory() {
         if (state != nullptr) {
-            if (state->frame_drops.load(std::memory_order_acquire) == 0)
-                state->dropped_early.store(true, std::memory_order_release);
-            state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            [[unsafe]] {
+                if (state->frame_drops.load(std::memory_order_acquire) == 0)
+                    state->dropped_early.store(true, std::memory_order_release);
+                state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
     auto operator()() -> async::coro<void> {
-        state->calls.fetch_add(1, std::memory_order_relaxed);
-        return unstarted_factory_frame(FactoryFrameToken { *state });
+        [[unsafe]] {
+            state->calls.fetch_add(1, std::memory_order_relaxed);
+            return unstarted_factory_frame(FactoryFrameToken { *state });
+        }
     }
 };
 
@@ -180,16 +191,20 @@ struct DelayedCoroutineFactory {
           resume(other.resume) {}
     ~DelayedCoroutineFactory() {
         if (state != nullptr) {
-            if (state->frame_drops.load(std::memory_order_acquire) == 0)
-                state->dropped_early.store(true, std::memory_order_release);
-            state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            [[unsafe]] {
+                if (state->frame_drops.load(std::memory_order_acquire) == 0)
+                    state->dropped_early.store(true, std::memory_order_release);
+                state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
     auto operator()() -> async::coro<void> {
-        state->calls.fetch_add(1, std::memory_order_relaxed);
-        entered->store(true, std::memory_order_release);
-        while (! resume->load(std::memory_order_acquire)) hint::spin_loop();
-        return unstarted_factory_frame(FactoryFrameToken { *state });
+        [[unsafe]] {
+            state->calls.fetch_add(1, std::memory_order_relaxed);
+            entered->store(true, std::memory_order_release);
+            while (! resume->load(std::memory_order_acquire)) hint::spin_loop();
+            return unstarted_factory_frame(FactoryFrameToken { *state });
+        }
     }
 };
 
@@ -198,7 +213,7 @@ struct FactoryPendingFuture {
     std::atomic<bool>* polled;
 
     auto poll(mut_ref<FactoryPendingFuture> self, task::Context&) -> task::Poll<void> {
-        self->polled->store(true, std::memory_order_release);
+        [[unsafe]] { self->polled->store(true, std::memory_order_release); }
         return task::Poll<void>::Pending();
     }
 };
@@ -214,13 +229,15 @@ struct PendingCoroutineFactory {
         : state(rstd::exchange(other.state, nullptr)), polled(other.polled) {}
     ~PendingCoroutineFactory() {
         if (state != nullptr) {
-            if (state->frame_drops.load(std::memory_order_acquire) == 0)
-                state->dropped_early.store(true, std::memory_order_release);
-            state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            [[unsafe]] {
+                if (state->frame_drops.load(std::memory_order_acquire) == 0)
+                    state->dropped_early.store(true, std::memory_order_release);
+                state->factory_drops.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
     auto operator()() -> async::coro<void> {
-        state->calls.fetch_add(1, std::memory_order_relaxed);
+        [[unsafe]] { state->calls.fetch_add(1, std::memory_order_relaxed); }
         FrameLifetime lifetime { state };
         co_await FactoryPendingFuture { polled };
         co_return;
@@ -296,8 +313,10 @@ TEST(RstdAsyncFrame, AcrossRuntimesRootAndChildrenUseTheirOwners) {
     auto a = builder_a.build().unwrap();
     auto b = builder_b.build().unwrap();
 
-    auto joined = a.spawn_with([target = b.handle(), &tracker_a, &tracker_b]() mutable {
-        return transfer_frame(rstd::move(target), tracker_a, tracker_b);
+    auto joined = a.spawn_with([target      = b.handle(),
+                                origin      = tracker_a.clone(),
+                                destination = tracker_b.clone()]() mutable {
+        return transfer_frame(rstd::move(target), rstd::move(origin), rstd::move(destination));
     });
     auto result = a.block_on(rstd::move(joined));
     ASSERT_TRUE(result.is_ok());
@@ -314,8 +333,8 @@ TEST(RstdAsyncFrame, DefaultRuntimeDoesNotInheritAnotherRuntimeAllocator) {
     auto a = builder_a.build().unwrap();
     auto b = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
 
-    auto joined = a.spawn_with([target = b.handle(), &tracker]() mutable {
-        return transfer_to_default(rstd::move(target), tracker);
+    auto joined = a.spawn_with([target = b.handle(), origin = tracker.clone()]() mutable {
+        return transfer_to_default(rstd::move(target), rstd::move(origin));
     });
     for (int i = 0; i < 2000 && ! joined.is_finished(); ++i)
         thread::sleep(time::Duration::from_millis(u64(1)));
@@ -366,23 +385,23 @@ TEST(RstdAsyncFrame, ShutdownDestroysUnstartedFactoryFrameFirst) {
 }
 
 TEST(RstdAsyncFrame, ShutdownDuringFactoryRejectsAndDestroysFrameFirst) {
-    FactoryLifetime   state;
-    std::atomic<bool> entered { false };
-    std::atomic<bool> resume { false };
-    auto              tracker = FrameTracker::make();
-    auto              builder = async::RuntimeBuilder::multi_thread();
+    auto state   = std::make_shared<FactoryLifetime>();
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto resume  = std::make_shared<std::atomic<bool>>(false);
+    auto tracker = FrameTracker::make();
+    auto builder = async::RuntimeBuilder::multi_thread();
     builder.worker_threads(usize(1)).frame_allocator(
         rstd::alloc::SharedAllocator::make(tracker.clone()));
     auto runtime = Some(builder.build().unwrap());
     auto producer =
-        thread::spawn([handle = runtime->handle(), &state, &entered, &resume]() mutable {
-            return handle.spawn_with(DelayedCoroutineFactory { state, entered, resume });
+        thread::spawn([handle = runtime->handle(), state, entered, resume]() mutable {
+            return handle.spawn_with(DelayedCoroutineFactory { *state, *entered, *resume });
         }).unwrap();
-    for (int i = 0; i < 2000 && ! entered.load(std::memory_order_acquire); ++i)
+    for (int i = 0; i < 2000 && ! entered->load(std::memory_order_acquire); ++i)
         thread::sleep(time::Duration::from_millis(u64(1)));
-    auto factory_entered = entered.load(std::memory_order_acquire);
+    auto factory_entered = entered->load(std::memory_order_acquire);
     if (! factory_entered) {
-        resume.store(true, std::memory_order_release);
+        resume->store(true, std::memory_order_release);
         auto joined = rstd::move(producer).join().unwrap();
         runtime     = None();
         EXPECT_TRUE(factory_entered);
@@ -390,16 +409,16 @@ TEST(RstdAsyncFrame, ShutdownDuringFactoryRejectsAndDestroysFrameFirst) {
     }
 
     runtime = None();
-    resume.store(true, std::memory_order_release);
+    resume->store(true, std::memory_order_release);
     auto joined = rstd::move(producer).join().unwrap();
     EXPECT_TRUE(joined.is_finished());
     auto result = async::block_on(rstd::move(joined));
     ASSERT_TRUE(result.is_err());
     EXPECT_TRUE(rstd::move(result).unwrap_err().is_aborted());
-    EXPECT_EQ(state.calls.load(std::memory_order_acquire), 1);
-    EXPECT_EQ(state.frame_drops.load(std::memory_order_acquire), 1);
-    EXPECT_EQ(state.factory_drops.load(std::memory_order_acquire), 1);
-    EXPECT_FALSE(state.dropped_early.load(std::memory_order_acquire));
+    EXPECT_EQ(state->calls.load(std::memory_order_acquire), 1);
+    EXPECT_EQ(state->frame_drops.load(std::memory_order_acquire), 1);
+    EXPECT_EQ(state->factory_drops.load(std::memory_order_acquire), 1);
+    EXPECT_FALSE(state->dropped_early.load(std::memory_order_acquire));
     EXPECT_EQ(tracker.snapshot().live_bytes, u64());
 }
 

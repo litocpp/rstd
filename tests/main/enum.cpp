@@ -675,9 +675,9 @@ TEST(Choice, AssignsWithinAndAcrossActiveVariants) {
         EXPECT_EQ(TrackedPayload::move_assigns, 1);
 
         auto* source_alias = &source;
-        source             = *source_alias;
+        [[unsafe]] { source = *source_alias; }
         EXPECT_TRUE(source.is<Tag::Tracked>());
-        source = std::move(*source_alias);
+        [[unsafe]] { source = std::move(*source_alias); }
         EXPECT_TRUE(source.is<Tag::Tracked>());
     }
 

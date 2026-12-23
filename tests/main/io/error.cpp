@@ -16,7 +16,9 @@ struct OwnedCause {
     OwnedCause(OwnedCause&& other) noexcept
         : drops(rstd::exchange(other.drops, nullptr)), value(other.value) {}
     ~OwnedCause() {
-        if (drops) ++*drops;
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
     }
 };
 

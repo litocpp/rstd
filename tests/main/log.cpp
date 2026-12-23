@@ -148,9 +148,11 @@ TEST(LogGlobal, SetLoggerOnce) {
     // The global logger can only be set once per process.
     // Use static storage so the pointer remains valid for the process lifetime.
     static EnvLogger logger;
-    bool             ok = set_logger(logger);
-    // We don't assert ok because another test may have already set it.
-    (void)ok;
+    [[unsafe]] {
+        bool ok = set_logger(logger);
+        // We don't assert ok because another test may have already set it.
+        (void)ok;
+    }
 }
 
 // ── Macros compile ────────────────────────────────────────────────────────
@@ -260,7 +262,7 @@ TEST(LogMacroHelpers, FormatArgs) {
 
 TEST(LogMacroHelpers, LazyEvaluation) {
     static EnvLogger logger;
-    (void)set_logger(logger);
+    [[unsafe]] { (void)set_logger(logger); }
     auto max_level_guard = MaxLevelGuard(LevelFilter::Error);
 
     bool called      = false;
@@ -291,7 +293,7 @@ TEST(LogMacroHelpers, TargetMacrosCompile) {
 
 TEST(LogMacroHelpers, TargetMacrosFiltered) {
     static EnvLogger logger("error,my_mod=off"_str);
-    (void)set_logger(logger);
+    [[unsafe]] { (void)set_logger(logger); }
     auto max_level_guard = MaxLevelGuard(LevelFilter::Trace);
 
     // my_mod is off, these should be filtered

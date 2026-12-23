@@ -72,12 +72,16 @@ TEST(IterQuery, UniquePreservesFirstOccurrence) {
 struct QueryOwned {
     i32  key;
     int* alive;
-    QueryOwned(i32 value, int& count): key(value), alive(&count) { ++*alive; }
+    QueryOwned(i32 value, int& count): key(value), alive(&count) {
+        [[unsafe]] { ++*alive; }
+    }
     QueryOwned(QueryOwned&& other): key(other.key), alive(rstd::exchange(other.alive, nullptr)) {}
     QueryOwned(const QueryOwned&)               = delete;
     auto operator=(QueryOwned&&) -> QueryOwned& = delete;
     ~QueryOwned() {
-        if (alive) --*alive;
+        [[unsafe]] {
+            if (alive) --*alive;
+        }
     }
 };
 

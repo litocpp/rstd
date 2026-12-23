@@ -15,11 +15,14 @@ concept HasRawPointer = requires(T value) { value.as_raw_ptr(); };
 consteval bool mutable_str_ascii_lowercase_is_constexpr() {
     rstd::byte storage[] = { rstd::byte { '@' }, rstd::byte { 'A' }, rstd::byte { 'Z' },
                              rstd::byte { '[' }, rstd::byte { 'a' }, rstd::byte { 'z' } };
-    auto       bytes     = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(6));
-    auto       value     = rstd::str_::from_utf8_unchecked_mut(bytes);
-    value.make_ascii_lowercase();
-    return value[usize()] == u8('@') && value[usize(1)] == u8('a') && value[usize(2)] == u8('z') &&
-           value[usize(3)] == u8('[') && value[usize(4)] == u8('a') && value[usize(5)] == u8('z');
+    [[unsafe]] {
+        auto bytes = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(6));
+        auto value = rstd::str_::from_utf8_unchecked_mut(bytes);
+        value.make_ascii_lowercase();
+        return value[usize()] == u8('@') && value[usize(1)] == u8('a') &&
+               value[usize(2)] == u8('z') && value[usize(3)] == u8('[') &&
+               value[usize(4)] == u8('a') && value[usize(5)] == u8('z');
+    }
 }
 
 consteval bool str_view_methods_are_constexpr() {
@@ -63,7 +66,9 @@ TEST(Str, IsEmpty) {
 
 TEST(Str, RangeForYieldsUtf8CodeUnits) {
     auto total = rstd::u32();
-    for (auto value : "A右"_str) total += rstd::u32(value.to_primitive());
+    [[unsafe]] {
+        for (auto value : "A右"_str) total += rstd::u32(value.to_primitive());
+    }
     EXPECT_EQ(total, rstd::u32('A' + 0xe5 + 0x8f + 0xb3));
 }
 
@@ -93,31 +98,35 @@ TEST(Str, MutableViewMakesOnlyAsciiLowercase) {
     rstd::byte storage[] = { rstd::byte { 'G' },  rstd::byte { 'R' },  rstd::byte { 0xc3 },
                              rstd::byte { 0x9c }, rstd::byte { 0xc3 }, rstd::byte { 0x9f },
                              rstd::byte { 'E' },  rstd::byte {},       rstd::byte { 'Z' } };
-    auto       bytes     = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(9));
-    auto       value     = rstd::str_::from_utf8_unchecked_mut(bytes);
+    [[unsafe]] {
+        auto bytes = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(9));
+        auto value = rstd::str_::from_utf8_unchecked_mut(bytes);
 
-    value->make_ascii_lowercase();
+        value->make_ascii_lowercase();
 
-    EXPECT_EQ(value.as_ref(), "grÜße\0z"_str);
-    EXPECT_EQ(value.size(), usize(9));
-    EXPECT_EQ(value.data(), storage);
-    EXPECT_EQ(storage[2], rstd::byte { 0xc3 });
-    EXPECT_EQ(storage[3], rstd::byte { 0x9c });
-    EXPECT_EQ(storage[4], rstd::byte { 0xc3 });
-    EXPECT_EQ(storage[5], rstd::byte { 0x9f });
+        EXPECT_EQ(value.as_ref(), "grÜße\0z"_str);
+        EXPECT_EQ(value.size(), usize(9));
+        EXPECT_EQ(value.data(), storage);
+        EXPECT_EQ(storage[2], rstd::byte { 0xc3 });
+        EXPECT_EQ(storage[3], rstd::byte { 0x9c });
+        EXPECT_EQ(storage[4], rstd::byte { 0xc3 });
+        EXPECT_EQ(storage[5], rstd::byte { 0x9f });
+    }
 }
 
 TEST(Str, MutableViewDelegatesSharedMethods) {
     rstd::byte storage[] = { rstd::byte { ' ' },  rstd::byte { 'A' },  rstd::byte { 0xe5 },
                              rstd::byte { 0x8f }, rstd::byte { 0xb3 }, rstd::byte { ' ' } };
-    auto       bytes     = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(6));
-    auto       value     = rstd::str_::from_utf8_unchecked_mut(bytes);
+    [[unsafe]] {
+        auto bytes = rstd::mut_ref<rstd::u8[]>::from_raw_parts(storage, usize(6));
+        auto value = rstd::str_::from_utf8_unchecked_mut(bytes);
 
-    EXPECT_TRUE(value.contains("A右"_str));
-    EXPECT_EQ(*value.find("右"_str), usize(2));
-    EXPECT_EQ(value.trim_ascii(), "A右"_str);
-    EXPECT_EQ(*value.get(usize(1), usize(5)), "A右"_str);
-    EXPECT_EQ(value.as_bytes()[usize(2)], u8(0xe5));
+        EXPECT_TRUE(value.contains("A右"_str));
+        EXPECT_EQ(*value.find("右"_str), usize(2));
+        EXPECT_EQ(value.trim_ascii(), "A右"_str);
+        EXPECT_EQ(*value.get(usize(1), usize(5)), "A右"_str);
+        EXPECT_EQ(value.as_bytes()[usize(2)], u8(0xe5));
+    }
 }
 
 TEST(Str, Contains) {
@@ -196,20 +205,22 @@ TEST(Str, MutableRangeIndexingPreservesUtf8) {
         rstd::byte { 'A' }, rstd::byte { 0xc3 }, rstd::byte { 0xa9 }, rstd::byte { 'Z' }
     };
     auto bytes = mut_ref<u8[]>::from_array(storage);
-    auto value = rstd::str_::from_utf8_unchecked_mut(bytes);
-
-    value[RangeToInclusive { 0_usize }].make_ascii_lowercase();
-    EXPECT_TRUE(value.get_mut(RangeFrom { 2_usize }).is_none());
-    EXPECT_EQ(value.get(range(1_usize, 3_usize)).unwrap(), "é"_str);
-    EXPECT_EQ(value.get_mut(RangeFull {}).unwrap().data(), storage);
-
     [[unsafe]] {
-        EXPECT_EQ(value.get_unchecked(RangeInclusive { 1_usize, 2_usize }), "é"_str);
-        EXPECT_TRUE(value.as_ref().get_unchecked(RangeFrom { 4_usize }).is_empty());
-        auto tail = value.get_unchecked_mut(RangeFrom { 3_usize });
-        tail.make_ascii_lowercase();
+        auto value = rstd::str_::from_utf8_unchecked_mut(bytes);
+
+        value[RangeToInclusive { 0_usize }].make_ascii_lowercase();
+        EXPECT_TRUE(value.get_mut(RangeFrom { 2_usize }).is_none());
+        EXPECT_EQ(value.get(range(1_usize, 3_usize)).unwrap(), "é"_str);
+        EXPECT_EQ(value.get_mut(RangeFull {}).unwrap().data(), storage);
+
+        [[unsafe]] {
+            EXPECT_EQ(value.get_unchecked(RangeInclusive { 1_usize, 2_usize }), "é"_str);
+            EXPECT_TRUE(value.as_ref().get_unchecked(RangeFrom { 4_usize }).is_empty());
+            auto tail = value.get_unchecked_mut(RangeFrom { 3_usize });
+            tail.make_ascii_lowercase();
+        }
+        EXPECT_EQ(value.as_ref(), "aéz"_str);
     }
-    EXPECT_EQ(value.as_ref(), "aéz"_str);
 }
 
 TEST(Str, SplitOnceAndReverseFindPreserveEmptySides) {
@@ -384,10 +395,12 @@ TEST(Str, Utf8LossyIndicesGroupsInvalidBytesLikeRust) {
         for (unsigned i {}; i < count; ++i) {
             auto item = it.next();
             ASSERT_TRUE(item.is_some());
-            EXPECT_EQ(item->value.to_primitive(), char32_t(values[i]));
+            [[unsafe]] { EXPECT_EQ(item->value.to_primitive(), char32_t(values[i])); }
             EXPECT_EQ(item->begin, start);
-            EXPECT_EQ(item->end, usize(ends[i]));
-            EXPECT_EQ(item->replacement, replaced[i]);
+            [[unsafe]] {
+                EXPECT_EQ(item->end, usize(ends[i]));
+                EXPECT_EQ(item->replacement, replaced[i]);
+            }
             start = item->end;
         }
         EXPECT_EQ(start, bytes.len());

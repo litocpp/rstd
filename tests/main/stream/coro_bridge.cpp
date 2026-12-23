@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 import rstd;
 import rstd.test;
@@ -30,7 +31,9 @@ struct BridgeDrop {
     BridgeDrop(const BridgeDrop&) = delete;
     BridgeDrop(BridgeDrop&& other): count(rstd::exchange(other.count, nullptr)) {}
     ~BridgeDrop() {
-        if (count) ++*count;
+        [[unsafe]] {
+            if (count) ++*count;
+        }
     }
 };
 auto delayed_value(int value, int& started, BridgeDrop drop) -> coro<int> {
@@ -143,14 +146,16 @@ TEST(CoroFuture, NativeIoAndSourceReleaseUseExistingPollOwner) {
     runtime.block_on(io_roundtrip(runtime.handle(), listener, address));
 }
 
-auto executor_segment(async::LocalExecutor executor, int& runs, BridgeDrop drop) -> coro<bool> {
+auto executor_segment(async::LocalExecutor executor, std::shared_ptr<int> runs, BridgeDrop drop)
+    -> coro<bool> {
     auto accepted = co_await executor;
-    if (accepted) ++runs;
+    if (accepted) ++*runs;
     co_return accepted;
 }
 TEST(CoroFuture, ExecutorHandoffUsesExistingJobWithoutTask) {
     auto executor = async::LocalExecutorContext::make();
-    int  runs = 0, drops = 0;
+    auto runs     = std::make_shared<int>(0);
+    int  drops    = 0;
     auto adapted =
         async::into_future(executor_segment(executor.executor(), runs, BridgeDrop(drops)));
     auto cx = Context(rstd::task::Waker::noop());
@@ -159,12 +164,13 @@ TEST(CoroFuture, ExecutorHandoffUsesExistingJobWithoutTask) {
     auto result = future::poll(adapted, cx);
     ASSERT_TRUE(result.is_ready());
     EXPECT_TRUE(rstd::move(result).take());
-    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(*runs, 1);
     EXPECT_EQ(drops, 1);
 }
 TEST(CoroFuture, DroppedQueuedHandoffCannotAccessReleasedFrame) {
     auto executor = async::LocalExecutorContext::make();
-    int  runs = 0, drops = 0;
+    auto runs     = std::make_shared<int>(0);
+    int  drops    = 0;
     {
         auto adapted =
             async::into_future(executor_segment(executor.executor(), runs, BridgeDrop(drops)));
@@ -173,10 +179,11 @@ TEST(CoroFuture, DroppedQueuedHandoffCannotAccessReleasedFrame) {
     }
     EXPECT_EQ(drops, 1);
     EXPECT_EQ(executor.run_ready().to_primitive(), 1);
-    EXPECT_EQ(runs, 0);
+    EXPECT_EQ(*runs, 0);
 }
 TEST(CoroFuture, CanceledExecutorJobReturnsFalseOnOwner) {
-    int                             runs = 0, drops = 0;
+    auto                            runs  = std::make_shared<int>(0);
+    int                             drops = 0;
     Option<async::CoroFuture<bool>> adapted;
     {
         auto executor = async::LocalExecutorContext::make();
@@ -189,7 +196,7 @@ TEST(CoroFuture, CanceledExecutorJobReturnsFalseOnOwner) {
     auto result = future::poll(*adapted, cx);
     ASSERT_TRUE(result.is_ready());
     EXPECT_FALSE(rstd::move(result).take());
-    EXPECT_EQ(runs, 0);
+    EXPECT_EQ(*runs, 0);
     EXPECT_EQ(drops, 1);
 }
 
@@ -200,8 +207,9 @@ TEST(CoroFuture, NativeExecutorAwaitRetainsTaskHandoffBehavior) {
                          .enable_all()
                          .build()
                          .unwrap();
-    int   runs = 0, drops = 0;
-    auto  joined = runtime.spawn(executor_segment(executor.executor(), runs, BridgeDrop(drops)));
+    auto  runs     = std::make_shared<int>(0);
+    int   drops    = 0;
+    auto  joined   = runtime.spawn(executor_segment(executor.executor(), runs, BridgeDrop(drops)));
     usize jobs {};
     for (int attempts = 0; attempts != 1000 && ! joined.is_finished(); ++attempts) {
         jobs += executor.run_ready();
@@ -213,7 +221,7 @@ TEST(CoroFuture, NativeExecutorAwaitRetainsTaskHandoffBehavior) {
     EXPECT_TRUE(result.is_ok());
     if (result.is_ok()) EXPECT_TRUE(*result);
     EXPECT_TRUE(jobs == usize(1));
-    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(*runs, 1);
     EXPECT_EQ(drops, 1);
 }
 
@@ -243,23 +251,23 @@ TEST(CoroFuture, PollDoesNotBlockExecutingSegmentAndDropProtectsBorrowedInputs) 
     auto pool = rstd::thread::ThreadPoolBuilder::make().worker_count(usize(1)).build().unwrap();
     auto executor =
         async::AnyExecutor::from_executor(async::ThreadPoolExecutor::from_handle(pool.handle()));
-    ExternalGate                            gate;
+    auto                                    gate  = std::make_shared<ExternalGate>();
     int                                     drops = 0;
     Option<rstd::thread::JoinHandle<empty>> releaser;
     {
         auto adapted =
-            async::into_future(external_wait(rstd::move(executor), gate, BridgeDrop(drops)));
+            async::into_future(external_wait(rstd::move(executor), *gate, BridgeDrop(drops)));
         auto cx = Context(rstd::task::Waker::noop());
         EXPECT_TRUE(future::poll(adapted, cx).is_pending());
-        while (! gate.entered.load()) rstd::hint::spin_loop();
+        while (! gate->entered.load()) rstd::hint::spin_loop();
         EXPECT_TRUE(future::poll(adapted, cx).is_pending());
-        EXPECT_FALSE(gate.finished.load());
-        releaser.insert(rstd::thread::spawn([&gate] {
-                            gate.release();
+        EXPECT_FALSE(gate->finished.load());
+        releaser.insert(rstd::thread::spawn([gate] {
+                            gate->release();
                             return empty {};
                         }).unwrap());
     }
-    EXPECT_TRUE(gate.finished.load());
+    EXPECT_TRUE(gate->finished.load());
     EXPECT_EQ(drops, 1);
     (void)releaser.take().unwrap().join().unwrap();
 }

@@ -17,7 +17,7 @@ namespace
 
 template<rstd::size_t N>
 constexpr auto chars(const char (&value)[N]) -> rstd::slice<char> {
-    return rstd::slice<char>::from_raw_parts(value, rstd::usize(N));
+    [[unsafe]] { return rstd::slice<char>::from_raw_parts(value, rstd::usize(N)); }
 }
 
 auto bytes(rstd::slice<rstd::u8> value) -> rstd::vec::Vec<rstd::u8> {
@@ -31,22 +31,26 @@ TEST(CStr, UntilNulRejectsEmptyAndUnterminatedInput) {
     const char missing[] { 'a', 'b' };
     EXPECT_TRUE(CStr::from_chars_until_nul(chars(missing)).is_err());
     const char bounded[] { 'a', 'b', '\0' };
-    EXPECT_TRUE(
-        CStr::from_chars_until_nul(rstd::slice<char>::from_raw_parts(bounded, rstd::usize(2)))
-            .is_err());
+    [[unsafe]] {
+        EXPECT_TRUE(
+            CStr::from_chars_until_nul(rstd::slice<char>::from_raw_parts(bounded, rstd::usize(2)))
+                .is_err());
+    }
 }
 
 TEST(CStr, UntilNulBorrowsEmptyString) {
     const char*       inputs[] { "", "\0tail" };
     const rstd::usize lengths[] { rstd::usize(1), rstd::usize(6) };
     for (int index = 0; index < 2; ++index) {
-        auto result = CStr::from_chars_until_nul(
-            rstd::slice<char>::from_raw_parts(inputs[index], lengths[index]));
-        ASSERT_TRUE(result.is_ok());
-        auto value = result.unwrap();
-        EXPECT_TRUE(value.is_empty());
-        EXPECT_EQ(value.as_ptr(), inputs[index]);
-        EXPECT_EQ(value.to_bytes_with_nul(), "\0"_bytes);
+        [[unsafe]] {
+            auto result = CStr::from_chars_until_nul(
+                rstd::slice<char>::from_raw_parts(inputs[index], lengths[index]));
+            ASSERT_TRUE(result.is_ok());
+            auto value = result.unwrap();
+            EXPECT_TRUE(value.is_empty());
+            EXPECT_EQ(value.as_ptr(), inputs[index]);
+            EXPECT_EQ(value.to_bytes_with_nul(), "\0"_bytes);
+        }
     }
 }
 
@@ -102,25 +106,27 @@ TEST(CStr, CheckedBorrowRequiresOneTrailingNul) {
     EXPECT_EQ(borrowed.count_bytes(), rstd::usize(5));
     EXPECT_EQ(borrowed.to_bytes(), "hello"_bytes);
     EXPECT_EQ(borrowed.to_bytes_with_nul(), "hello\0"_bytes);
-    EXPECT_EQ(borrowed.as_ptr()[5], '\0');
+    [[unsafe]] { EXPECT_EQ(borrowed.as_ptr()[5], '\0'); }
     EXPECT_EQ(borrowed.to_str().unwrap(), "hello"_str);
 }
 
 TEST(CStr, CheckedBorrowReportsInteriorAndMissingNul) {
     char interior[] { 'a', '\0', 'b', '\0' };
-    auto interior_result =
-        CStr::from_chars_with_nul(rstd::slice<char>::from_raw_parts(interior, rstd::usize(4)));
-    ASSERT_TRUE(interior_result.is_err());
-    auto interior_error = interior_result.unwrap_err_unchecked();
-    EXPECT_EQ(interior_error.kind(), FromBytesWithNulError::Kind::InteriorNul);
-    EXPECT_EQ(interior_error.nul_position(), rstd::Some(rstd::usize(1)));
+    [[unsafe]] {
+        auto interior_result =
+            CStr::from_chars_with_nul(rstd::slice<char>::from_raw_parts(interior, rstd::usize(4)));
+        ASSERT_TRUE(interior_result.is_err());
+        auto interior_error = interior_result.unwrap_err_unchecked();
+        EXPECT_EQ(interior_error.kind(), FromBytesWithNulError::Kind::InteriorNul);
+        EXPECT_EQ(interior_error.nul_position(), rstd::Some(rstd::usize(1)));
 
-    char missing[] { 'a', 'b' };
-    auto missing_result =
-        CStr::from_chars_with_nul(rstd::slice<char>::from_raw_parts(missing, rstd::usize(2)));
-    ASSERT_TRUE(missing_result.is_err());
-    EXPECT_EQ(missing_result.unwrap_err_unchecked().kind(),
-              FromBytesWithNulError::Kind::NotNulTerminated);
+        char missing[] { 'a', 'b' };
+        auto missing_result =
+            CStr::from_chars_with_nul(rstd::slice<char>::from_raw_parts(missing, rstd::usize(2)));
+        ASSERT_TRUE(missing_result.is_err());
+        EXPECT_EQ(missing_result.unwrap_err_unchecked().kind(),
+                  FromBytesWithNulError::Kind::NotNulTerminated);
+    }
 }
 
 TEST(CString, OwnsCharStorageAndRoundTripsBytes) {
@@ -128,7 +134,7 @@ TEST(CString, OwnsCharStorageAndRoundTripsBytes) {
 
     EXPECT_EQ(value.to_bytes(), "\x61\xff\x62"_bytes);
     EXPECT_EQ(value.to_bytes_with_nul(), "\x61\xff\x62\0"_bytes);
-    EXPECT_EQ(value.as_ptr()[3], '\0');
+    [[unsafe]] { EXPECT_EQ(value.as_ptr()[3], '\0'); }
 
     auto recovered = rstd::move(value).into_bytes();
     EXPECT_EQ(recovered.as_slice(), "\x61\xff\x62"_bytes);

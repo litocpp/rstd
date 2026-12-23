@@ -170,11 +170,13 @@ TEST(Parse, ReplayingGrowingSlicesRepeatsPredicateWork) {
                                 return byte == u8('a');
                             }));
     for (usize size(1); size <= input.len(); ++size) {
-        auto prefix = Input<u8>(slice<u8>::from_raw_parts(input.as_bytes().as_raw_ptr(), size));
-        auto result = parse(prefix, rule);
-        ASSERT_TRUE(result.is_ok());
-        ASSERT_TRUE(result->is_some());
-        EXPECT_EQ(result->unwrap().len(), size);
+        [[unsafe]] {
+            auto prefix = Input<u8>(slice<u8>::from_raw_parts(input.as_bytes().as_raw_ptr(), size));
+            auto result = parse(prefix, rule);
+            ASSERT_TRUE(result.is_ok());
+            ASSERT_TRUE(result->is_some());
+            EXPECT_EQ(result->unwrap().len(), size);
+        }
     }
     EXPECT_EQ(visits, 36);
     visits      = 0;
@@ -302,7 +304,7 @@ TEST(Parse, TextViewsValidateBytesAndCodepointBoundaries) {
     auto       valid = text_cursor.text({ usize(1), usize(4) });
     ASSERT_TRUE(valid.is_ok());
     EXPECT_EQ(*valid, "中"_str);
-    EXPECT_EQ(valid->as_bytes().as_raw_ptr(), text_cursor.input().as_raw_ptr() + 1);
+    [[unsafe]] { EXPECT_EQ(valid->as_bytes().as_raw_ptr(), text_cursor.input().as_raw_ptr() + 1); }
     EXPECT_TRUE(text_cursor.text({ usize(1), usize(3) }).is_err());
     EXPECT_TRUE(text_cursor.text({ usize(2), usize(4) }).is_err());
     EXPECT_TRUE(text_cursor.text({ usize(2), usize(2) }).is_err());
@@ -427,13 +429,15 @@ TEST(Parse, TokenInputUsesTheSameDriver) {
     });
     auto rule  = seq(RuleId("tokens"_str), rstd::move(any), rstd::move(token));
 
-    auto input  = Input<int>(rstd::slice<int>::from_raw_parts(tokens, rstd::usize(3)));
-    auto result = parse(input, SourceId("tokens"_str), rule);
+    [[unsafe]] {
+        auto input  = Input<int>(rstd::slice<int>::from_raw_parts(tokens, rstd::usize(3)));
+        auto result = parse(input, SourceId("tokens"_str), rule);
 
-    ASSERT_TRUE(result.is_ok());
-    ASSERT_TRUE(result->is_some());
-    EXPECT_EQ(rstd::get<1>(result->unwrap()).begin, rstd::usize(1));
-    EXPECT_EQ(rstd::get<1>(result->unwrap()).end, rstd::usize(2));
+        ASSERT_TRUE(result.is_ok());
+        ASSERT_TRUE(result->is_some());
+        EXPECT_EQ(rstd::get<1>(result->unwrap()).begin, rstd::usize(1));
+        EXPECT_EQ(rstd::get<1>(result->unwrap()).end, rstd::usize(2));
+    }
 }
 
 TEST(Parse, SourcePositionUsesUtf8ByteOffsets) {

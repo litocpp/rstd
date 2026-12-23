@@ -28,10 +28,12 @@ struct ObservedOutput {
 void observe_output(void*                       raw_context,
                     rstd::process::OutputStream stream,
                     rstd::slice<rstd::u8>       bytes) noexcept {
-    auto& output = *static_cast<ObservedOutput*>(raw_context);
-    auto& target = stream == rstd::process::OutputStream::Stdout ? output.standard_output
-                                                                 : output.standard_error;
-    target.extend_from_slice(bytes);
+    [[unsafe]] {
+        auto& output = *static_cast<ObservedOutput*>(raw_context);
+        auto& target = stream == rstd::process::OutputStream::Stdout ? output.standard_output
+                                                                     : output.standard_error;
+        target.extend_from_slice(bytes);
+    }
 }
 
 } // namespace
@@ -148,20 +150,23 @@ TEST(Process, CommandOutputStderr) {
 }
 
 TEST(Process, CommandOutputObserverForwardsAndCollectsBothStreams) {
-    auto observed = ObservedOutput {};
-    auto result   = rstd::process::Command::make("sh"_str)
-                        .arg("-c"_str)
-                        .arg("printf out; printf err >&2"_str)
-                        .output(rstd::process::OutputObserver {
-                            .context = &observed,
-                            .notify  = observe_output,
-                        });
-    ASSERT_TRUE(result.is_ok());
-    EXPECT_TRUE(result->status.success());
-    EXPECT_EQ(to_std_string(result->stdout_buf), "out");
-    EXPECT_EQ(to_std_string(result->stderr_buf), "err");
-    EXPECT_EQ(to_std_string(observed.standard_output), "out");
-    EXPECT_EQ(to_std_string(observed.standard_error), "err");
+    static thread_local ObservedOutput observed;
+    observed = ObservedOutput {};
+    [[unsafe]] {
+        auto result = rstd::process::Command::make("sh"_str)
+                          .arg("-c"_str)
+                          .arg("printf out; printf err >&2"_str)
+                          .output(rstd::process::OutputObserver {
+                              .context = &observed,
+                              .notify  = observe_output,
+                          });
+        ASSERT_TRUE(result.is_ok());
+        EXPECT_TRUE(result->status.success());
+        EXPECT_EQ(to_std_string(result->stdout_buf), "out");
+        EXPECT_EQ(to_std_string(result->stderr_buf), "err");
+        EXPECT_EQ(to_std_string(observed.standard_output), "out");
+        EXPECT_EQ(to_std_string(observed.standard_error), "err");
+    }
 }
 
 TEST(Process, CommandEnvironmentInheritsByDefault) {
@@ -231,11 +236,13 @@ TEST(Process, CommandEnvironmentRejectsNul) {
     bytes.push(rstd::u8('x'));
     bytes.push(rstd::u8());
     bytes.push(rstd::u8('y'));
-    auto value  = rstd::ffi::OsString::from_encoded_bytes_unchecked(rstd::move(bytes));
-    auto result = rstd::process::Command::make("/bin/true"_str)
-                      .env("RSTD_PROCESS_ENV_NUL"_str, value.as_os_str())
-                      .status();
-    EXPECT_TRUE(result.is_err());
+    [[unsafe]] {
+        auto value  = rstd::ffi::OsString::from_encoded_bytes_unchecked(rstd::move(bytes));
+        auto result = rstd::process::Command::make("/bin/true"_str)
+                          .env("RSTD_PROCESS_ENV_NUL"_str, value.as_os_str())
+                          .status();
+        EXPECT_TRUE(result.is_err());
+    }
 }
 
 TEST(Process, CommandCurrentDirectory) {

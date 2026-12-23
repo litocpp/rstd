@@ -18,7 +18,9 @@ struct MoveOnlyValue {
         other.drops = nullptr;
     }
     ~MoveOnlyValue() {
-        if (drops != nullptr) ++*drops;
+        [[unsafe]] {
+            if (drops != nullptr) ++*drops;
+        }
     }
 };
 

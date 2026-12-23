@@ -223,7 +223,7 @@ struct ConsumptionClone : rstd::clone::Clone::Members<ConsumptionClone> {
     ConsumptionClone(ConsumptionClone&&)                    = default;
     auto operator=(ConsumptionClone&&) -> ConsumptionClone& = default;
     auto clone() const -> ConsumptionClone {
-        ++*clones;
+        [[unsafe]] { ++*clones; }
         return ConsumptionClone(value, clones);
     }
 };

@@ -10,7 +10,7 @@ struct LinearFailure {
     int remaining { -1 }, calls {}, live {};
 };
 struct LinearMetadata {
-    LinearFailure* state;
+    LinearFailure& state;
 };
 } // namespace
 
@@ -19,7 +19,7 @@ namespace rstd
 template<>
 struct Impl<alloc::Allocator, ::LinearMetadata> : ImplBase<::LinearMetadata> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
-        auto& state = *this->self().state;
+        auto& state = this->self().state;
         ++state.calls;
         if (state.remaining == 0) return Err(alloc::AllocError {});
         if (state.remaining > 0) --state.remaining;
@@ -28,8 +28,8 @@ struct Impl<alloc::Allocator, ::LinearMetadata> : ImplBase<::LinearMetadata> {
         return result;
     }
     void deallocate(void* pointer, alloc::Layout layout) const noexcept {
-        --this->self().state->live;
-        as<alloc::Allocator>(::alloc::GLOBAL).deallocate(pointer, layout);
+        --this->self().state.live;
+        [[unsafe]] { as<alloc::Allocator>(::alloc::GLOBAL).deallocate(pointer, layout); }
     }
 };
 } // namespace rstd
@@ -66,9 +66,10 @@ TEST(StackRange, OrderIdentityAndPadding) {
 TEST(StackRange, ModelAndCpuStorage) {
     constexpr unsigned capacity = 4096;
     alloc::BumpArena   storage;
-    auto  layout  = rstd::alloc::Layout::from_size_align(usize(capacity), usize(256)).unwrap();
-    auto  backing = storage.allocate(layout).unwrap();
-    auto* bytes   = static_cast<unsigned char*>(backing.pointer);
+    auto layout  = rstd::alloc::Layout::from_size_align(usize(capacity), usize(256)).unwrap();
+    auto backing = storage.allocate(layout).unwrap();
+    unsigned char* bytes;
+    [[unsafe]] { bytes = static_cast<unsigned char*>(backing.pointer); }
     alloc::StackRangeAllocator ranges(capacity);
     struct Live {
         alloc::StackRangeAllocation range;
@@ -84,8 +85,10 @@ TEST(StackRange, ModelAndCpuStorage) {
         random ^= random << 5;
         if (! live.is_empty() && random % 2 == 0) {
             auto value = live.pop().unwrap_unchecked();
-            for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
-                EXPECT_EQ(bytes[i], value.pattern);
+            [[unsafe]] {
+                for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
+                    EXPECT_EQ(bytes[i], value.pattern);
+            }
             ASSERT_TRUE(ranges.pop(value.range.id).is_ok());
             cursor = value.before;
             requested -= unsigned(value.range.size);
@@ -97,9 +100,13 @@ TEST(StackRange, ModelAndCpuStorage) {
             if (result.is_ok()) {
                 auto range = result.unwrap_unchecked();
                 EXPECT_EQ(range.offset, offset);
-                EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes + offset) % alignment, 0u);
+                [[unsafe]] {
+                    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes + offset) % alignment, 0u);
+                }
                 auto pattern = static_cast<unsigned char>(iteration);
-                for (unsigned i = offset; i < offset + size; ++i) bytes[i] = pattern;
+                [[unsafe]] {
+                    for (unsigned i = offset; i < offset + size; ++i) bytes[i] = pattern;
+                }
                 live.push(Live { range, cursor, pattern });
                 cursor = offset + size;
                 requested += size;
@@ -111,8 +118,10 @@ TEST(StackRange, ModelAndCpuStorage) {
     }
     while (! live.is_empty()) {
         auto value = live.pop().unwrap_unchecked();
-        for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
-            EXPECT_EQ(bytes[i], value.pattern);
+        [[unsafe]] {
+            for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
+                EXPECT_EQ(bytes[i], value.pattern);
+        }
         ASSERT_TRUE(ranges.pop(value.range.id).is_ok());
     }
     EXPECT_EQ(ranges.statistics().free_bytes, capacity);
@@ -159,7 +168,8 @@ TEST(RingRange, ModelAndCpuStorage) {
     auto               backing =
         storage.allocate(rstd::alloc::Layout::from_size_align(usize(capacity), usize(64)).unwrap())
             .unwrap();
-    auto*                     bytes = static_cast<unsigned char*>(backing.pointer);
+    unsigned char* bytes;
+    [[unsafe]] { bytes = static_cast<unsigned char*>(backing.pointer); }
     alloc::RingRangeAllocator ranges(capacity);
     struct Live {
         alloc::RingRangeAllocation range;
@@ -175,8 +185,10 @@ TEST(RingRange, ModelAndCpuStorage) {
         random ^= random << 5;
         if (! live.is_empty() && random % 3 == 0) {
             auto value = live.remove(usize(0));
-            for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
-                EXPECT_EQ(bytes[i], value.pattern);
+            [[unsafe]] {
+                for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
+                    EXPECT_EQ(bytes[i], value.pattern);
+            }
             ASSERT_TRUE(ranges.release(value.range.id).is_ok());
             read = value.end;
             requested -= value.range.size;
@@ -195,12 +207,16 @@ TEST(RingRange, ModelAndCpuStorage) {
             if (result.is_ok()) {
                 auto value = result.unwrap_unchecked();
                 EXPECT_EQ(value.offset, offset);
-                EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes + offset) % alignment, 0u);
+                [[unsafe]] {
+                    EXPECT_EQ(reinterpret_cast<rstd::uintptr_t>(bytes + offset) % alignment, 0u);
+                }
                 for (const auto& old : live)
                     EXPECT_TRUE(offset + size <= old.range.offset ||
                                 old.range.offset + old.range.size <= offset);
                 auto pattern = static_cast<unsigned char>(iteration);
-                for (auto i = offset; i < offset + size; ++i) bytes[i] = pattern;
+                [[unsafe]] {
+                    for (auto i = offset; i < offset + size; ++i) bytes[i] = pattern;
+                }
                 live.push(Live { value, end, pattern });
                 write = end;
                 requested += size;
@@ -213,8 +229,10 @@ TEST(RingRange, ModelAndCpuStorage) {
         if (! live.is_empty()) EXPECT_EQ(ranges.front()->id, live[usize(0)].range.id);
     }
     for (const auto& value : live) {
-        for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
-            EXPECT_EQ(bytes[i], value.pattern);
+        [[unsafe]] {
+            for (auto i = value.range.offset; i < value.range.offset + value.range.size; ++i)
+                EXPECT_EQ(bytes[i], value.pattern);
+        }
         ASSERT_TRUE(ranges.release(value.range.id).is_ok());
     }
     EXPECT_EQ(ranges.statistics().free_bytes, capacity);
@@ -254,7 +272,7 @@ TEST(LinearRange, InvalidLayoutsAndLargeBoundaries) {
 TEST(LinearRange, MetadataFailureAndReleaseWithoutAllocation) {
     LinearFailure state { 0 };
     {
-        alloc::StackRangeAllocator stack(4096, LinearMetadata { &state });
+        alloc::StackRangeAllocator stack(4096, LinearMetadata { state });
         EXPECT_EQ(stack.allocate(1, 1).unwrap_err_unchecked(),
                   alloc::RangeError::MetadataAllocation);
         EXPECT_EQ(stack.statistics().allocation_count, 0u);
@@ -281,7 +299,7 @@ TEST(LinearRange, MetadataFailureAndReleaseWithoutAllocation) {
     EXPECT_EQ(state.live, 0);
     state.remaining = 0;
     {
-        alloc::RingRangeAllocator ring(4096, LinearMetadata { &state });
+        alloc::RingRangeAllocator ring(4096, LinearMetadata { state });
         EXPECT_EQ(ring.allocate(1, 1).unwrap_err_unchecked(),
                   alloc::RangeError::MetadataAllocation);
         EXPECT_EQ(ring.statistics().allocation_count, 0u);

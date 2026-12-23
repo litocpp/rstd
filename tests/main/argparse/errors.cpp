@@ -23,12 +23,14 @@ TEST(ArgparseErrors, FormatsOsValuesWithoutTruncatingMessages) {
     auto positional = ParseError::UnexpectedPositional(OsString::from("extra"_str), usize(1));
     EXPECT_EQ(rstd::format("{}", positional), "unexpected positional argument 'extra'"_str);
     array<u8, 1> bytes { u8(255) };
-    auto         utf8 = ParseError::InvalidUtf8Value(
-        "text"_Str,
-        OsString::from(ref<OsStr>::from_encoded_bytes_unchecked(bytes.as_slice())),
-        usize(1));
-    EXPECT_EQ(rstd::format("{}", utf8),
-              "value '\xef\xbf\xbd' for argument 'text' is not valid UTF-8"_str);
+    [[unsafe]] {
+        auto utf8 = ParseError::InvalidUtf8Value(
+            "text"_Str,
+            OsString::from(ref<OsStr>::from_encoded_bytes_unchecked(bytes.as_slice())),
+            usize(1));
+        EXPECT_EQ(rstd::format("{}", utf8),
+                  "value '\xef\xbf\xbd' for argument 'text' is not valid UTF-8"_str);
+    }
 }
 
 TEST(ArgparseErrors, RenderedUnknownArgumentIncludesUsageAndExitCode) {
@@ -85,14 +87,17 @@ TEST(ArgparseErrors, ReportsNonUtf8SeparatelyWithValueIndex) {
 
     rstd::byte bytes[] = { rstd::byte { 0xFF } };
     auto       args    = error_argv("tool"_str);
-    auto       encoded = slice<u8>::from_raw_parts(bytes, usize(1));
-    args.push(OsString::from(ref<OsStr>::from_encoded_bytes_unchecked(encoded)));
-    auto result = parser.parse_from(rstd::move(args));
-    ASSERT_TRUE(result.is_err());
-    auto error = rstd::move(result).unwrap_err();
-    ASSERT_TRUE(error.is_InvalidUtf8Value());
-    EXPECT_EQ(error.as_InvalidUtf8Value().index, usize(1));
-    EXPECT_EQ(error.as_InvalidUtf8Value().value.as_os_str().as_encoded_bytes()[usize()], u8(0xFF));
+    [[unsafe]] {
+        auto encoded = slice<u8>::from_raw_parts(bytes, usize(1));
+        args.push(OsString::from(ref<OsStr>::from_encoded_bytes_unchecked(encoded)));
+        auto result = parser.parse_from(rstd::move(args));
+        ASSERT_TRUE(result.is_err());
+        auto error = rstd::move(result).unwrap_err();
+        ASSERT_TRUE(error.is_InvalidUtf8Value());
+        EXPECT_EQ(error.as_InvalidUtf8Value().index, usize(1));
+        EXPECT_EQ(error.as_InvalidUtf8Value().value.as_os_str().as_encoded_bytes()[usize()],
+                  u8(0xFF));
+    }
 }
 
 TEST(ArgparseErrors, KeepsGlobalIndicesAcrossSubcommands) {

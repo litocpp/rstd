@@ -37,9 +37,11 @@ TEST(SharedHeap, MixedPoolTracePreservesPayloadsAndAccounting) {
         LiveBlock live[1024] {};
         auto      release = [&](LiveBlock& block) {
             if (! block.data) return;
-            EXPECT_EQ(block.data[0], block.tag);
-            EXPECT_EQ(block.data[block.layout.size().to_primitive() - 1], block.tag);
-            pools[block.pool].deallocate(block.data, block.layout);
+            [[unsafe]] {
+                EXPECT_EQ(block.data[0], block.tag);
+                EXPECT_EQ(block.data[block.layout.size().to_primitive() - 1], block.tag);
+                pools[block.pool].deallocate(block.data, block.layout);
+            }
             block.data = nullptr;
         };
         constexpr unsigned sizes[] { 96,   128,  256,  512,  768,  1024, 1536, 1792,
@@ -55,12 +57,16 @@ TEST(SharedHeap, MixedPoolTracePreservesPayloadsAndAccounting) {
                 const unsigned size = (random & 4) ? 1792 : sizes[(random >> 3) % 16];
                 block.layout        = Layout::from_size_align(usize(size), usize(16)).unwrap();
                 block.tag           = static_cast<unsigned char>(random >> 8);
-                block.data          = static_cast<unsigned char*>(
-                    pools[block.pool].allocate(block.layout).unwrap().pointer);
-                block.data[0] = block.data[size - 1] = block.tag;
+                [[unsafe]] {
+                    block.data = static_cast<unsigned char*>(
+                        pools[block.pool].allocate(block.layout).unwrap().pointer);
+                    block.data[0] = block.data[size - 1] = block.tag;
+                }
             }
-            for (unsigned i = 0; i < 1024; ++i)
-                if ((i + wave) % 4 != 0) release(live[i]);
+            [[unsafe]] {
+                for (unsigned i = 0; i < 1024; ++i)
+                    if ((i + wave) % 4 != 0) release(live[i]);
+            }
         }
 
         usize requested, reserved, pool_free;

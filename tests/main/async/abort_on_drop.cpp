@@ -1,3 +1,4 @@
+#include <memory>
 #include <rstd/test/gtest.hpp>
 #include <atomic>
 import rstd;
@@ -17,14 +18,15 @@ struct Pending {
 };
 
 struct DropFlag {
-    std::atomic<bool>* dropped;
+    std::shared_ptr<std::atomic<bool>> dropped;
 
     ~DropFlag() { dropped->store(true, std::memory_order_release); }
 };
 
-auto pending_task(std::atomic<bool>& started, std::atomic<bool>& dropped) -> async::coro<void> {
-    auto flag = DropFlag { &dropped };
-    started.store(true, std::memory_order_release);
+auto pending_task(std::shared_ptr<std::atomic<bool>> started,
+                  std::shared_ptr<std::atomic<bool>> dropped) -> async::coro<void> {
+    auto flag = DropFlag { dropped };
+    started->store(true, std::memory_order_release);
     co_await Pending {};
 }
 
@@ -37,29 +39,30 @@ struct RetainWaker {
     Option<task::Waker>* retained;
 
     auto poll(mut_ref<RetainWaker> self, task::Context& cx) -> task::Poll<void> {
-        self->retained->insert(cx.waker().clone());
+        [[unsafe]] { self->retained->insert(cx.waker().clone()); }
         return task::Poll<void>::Pending();
     }
 };
 
-auto retained_task(Option<task::Waker>& retained, std::atomic<bool>& dropped) -> async::coro<void> {
-    auto flag = DropFlag { &dropped };
-    co_await RetainWaker { &retained };
+auto retained_task(std::shared_ptr<Option<task::Waker>> retained,
+                   std::shared_ptr<std::atomic<bool>>   dropped) -> async::coro<void> {
+    auto flag = DropFlag { dropped };
+    co_await RetainWaker { retained.get() };
 }
 
 TEST(RstdAsyncAbortOnDrop, AbortReleasesFrameBeforeJoinWithRetainedWaker) {
     auto runtime  = async::RuntimeBuilder::current_thread().build().unwrap();
-    auto retained = Option<task::Waker> {};
-    auto dropped  = std::atomic<bool> { false };
+    auto retained = std::make_shared<Option<task::Waker>>();
+    auto dropped  = std::make_shared<std::atomic<bool>>(false);
     auto handle   = runtime.spawn(retained_task(retained, dropped));
-    for (int i = 0; i < 10 && retained.is_none(); ++i) runtime.block_on(async::yield_now());
-    ASSERT_TRUE(retained.is_some());
+    for (int i = 0; i < 10 && retained->is_none(); ++i) runtime.block_on(async::yield_now());
+    ASSERT_TRUE(retained->is_some());
     handle.abort();
     auto joined = runtime.block_on(rstd::move(handle));
     ASSERT_TRUE(joined.is_err());
     EXPECT_TRUE(joined.unwrap_err().is_aborted());
-    EXPECT_TRUE(dropped.load(std::memory_order_acquire));
-    retained->wake_by_ref();
+    EXPECT_TRUE(dropped->load(std::memory_order_acquire));
+    (*retained)->wake_by_ref();
     runtime.block_on(async::yield_now());
 }
 
@@ -82,26 +85,26 @@ TEST(RstdAsyncAbortOnDrop, AwaitsCompletedTask) {
 
 TEST(RstdAsyncAbortOnDrop, DropAbortsPendingTaskAfterMoves) {
     auto runtime = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
-    auto started = std::atomic<bool> { false };
-    auto dropped = std::atomic<bool> { false };
+    auto started = std::make_shared<std::atomic<bool>>(false);
+    auto dropped = std::make_shared<std::atomic<bool>>(false);
 
     {
         auto first = async::AbortOnDropHandle { runtime.spawn(pending_task(started, dropped)) };
-        ASSERT_TRUE(wait_for(started));
+        ASSERT_TRUE(wait_for(*started));
         auto second = rstd::move(first);
         auto third  = rstd::move(second);
         EXPECT_FALSE(third.is_finished());
     }
 
-    EXPECT_TRUE(wait_for(dropped));
+    EXPECT_TRUE(wait_for(*dropped));
 }
 
 TEST(RstdAsyncAbortOnDrop, MoveAssignmentAbortsPreviousTask) {
     auto runtime = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
-    auto first_started = std::atomic<bool> { false };
-    auto first_dropped = std::atomic<bool> { false };
-    auto next_started  = std::atomic<bool> { false };
-    auto next_dropped  = std::atomic<bool> { false };
+    auto first_started = std::make_shared<std::atomic<bool>>(false);
+    auto first_dropped = std::make_shared<std::atomic<bool>>(false);
+    auto next_started  = std::make_shared<std::atomic<bool>>(false);
+    auto next_dropped  = std::make_shared<std::atomic<bool>>(false);
 
     {
         auto first =
@@ -109,30 +112,30 @@ TEST(RstdAsyncAbortOnDrop, MoveAssignmentAbortsPreviousTask) {
         auto next =
             async::AbortOnDropHandle { runtime.spawn(pending_task(next_started, next_dropped)) };
 
-        ASSERT_TRUE(wait_for(first_started));
-        ASSERT_TRUE(wait_for(next_started));
+        ASSERT_TRUE(wait_for(*first_started));
+        ASSERT_TRUE(wait_for(*next_started));
         first = rstd::move(next);
 
-        EXPECT_TRUE(wait_for(first_dropped));
+        EXPECT_TRUE(wait_for(*first_dropped));
         EXPECT_FALSE(first.is_finished());
     }
 
-    EXPECT_TRUE(wait_for(next_dropped));
+    EXPECT_TRUE(wait_for(*next_dropped));
 }
 
 TEST(RstdAsyncAbortOnDrop, DetachKeepsTaskRunning) {
     auto runtime = async::RuntimeBuilder::multi_thread().worker_threads(usize(1)).build().unwrap();
-    auto started = std::atomic<bool> { false };
-    auto dropped = std::atomic<bool> { false };
+    auto started = std::make_shared<std::atomic<bool>>(false);
+    auto dropped = std::make_shared<std::atomic<bool>>(false);
     auto guarded = async::AbortOnDropHandle { runtime.spawn(pending_task(started, dropped)) };
 
-    ASSERT_TRUE(wait_for(started));
+    ASSERT_TRUE(wait_for(*started));
     auto detached = rstd::move(guarded).detach();
 
     EXPECT_FALSE(detached.is_finished());
-    EXPECT_FALSE(dropped.load(std::memory_order_acquire));
+    EXPECT_FALSE(dropped->load(std::memory_order_acquire));
     detached.abort();
-    EXPECT_TRUE(wait_for(dropped));
+    EXPECT_TRUE(wait_for(*dropped));
 }
 
 } // namespace
