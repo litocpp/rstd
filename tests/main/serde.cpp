@@ -16,7 +16,214 @@ namespace
 struct Person {
     String    name;
     rstd::u64 age;
+    auto      json() const -> rstd::Result<rstd::json::Value, rstd::serde::Error> {
+        return rstd::json::to_value(*this);
+    }
+    static auto parse(const rstd::json::Value& value) -> rstd::Result<Person, rstd::serde::Error> {
+        return rstd::json::decode_value<Person>(value);
+    }
 };
+
+using PersonFields = rstd::serde::RecordDefinition<Person,
+                                                   "Person",
+                                                   rstd::serde::Direction::Both,
+                                                   rstd::serde::UnknownFieldPolicy::Reject,
+                                                   rstd::serde::Member<&Person::name, "name">,
+                                                   rstd::serde::Member<&Person::age, "age">>;
+template<bool CanThrow>
+struct RecordSink {
+    using error_type  = int;
+    using value_type  = int;
+    using result_type = rstd::Result<int, int>;
+    struct map_type {
+        using error_type = int;
+        auto key(rstd::ref<rstd::str>) noexcept -> rstd::Result<rstd::empty, int>;
+        template<typename T>
+        auto value(const T&) noexcept(! CanThrow) -> rstd::Result<rstd::empty, int>;
+        auto end() noexcept -> result_type;
+    };
+    auto begin_map(rstd::usize) noexcept -> rstd::Result<map_type, int>;
+};
+static_assert(noexcept(PersonFields::serialize(rstd::mtp::declval<RecordSink<false>&>(),
+                                               rstd::mtp::declval<const Person&>())));
+static_assert(! noexcept(PersonFields::serialize(rstd::mtp::declval<RecordSink<true>&>(),
+                                                 rstd::mtp::declval<const Person&>())));
+
+template<bool Throws>
+struct RecordSource {
+    using error_type = int;
+    using Name       = rstd::ref<rstd::str>;
+    struct map_type {
+        template<class T>
+        auto next_value() noexcept(! Throws) -> rstd::Result<T, int>;
+        template<class T>
+        auto next_key() noexcept -> rstd::Result<rstd::Option<T>, int>;
+        auto ignore_value() noexcept -> rstd::Result<rstd::empty, int>;
+        auto end() noexcept -> rstd::Result<rstd::empty, int>;
+    };
+    auto begin_map() noexcept -> rstd::Result<map_type, int>;
+    auto duplicate_field(Name) noexcept -> int;
+    auto missing_field(Name) noexcept -> int;
+    auto unknown_field(Name) noexcept -> int;
+    auto invariant(Name) noexcept -> int;
+};
+static_assert(noexcept(PersonFields::deserialize(rstd::mtp::declval<RecordSource<false>&>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(! noexcept(PersonFields::deserialize(rstd::mtp::declval<RecordSource<true>&>())));
+static_assert(noexcept(PersonFields::deserialize_declared(
+                  rstd::mtp::declval<RecordSource<false>&>())) == ! rstd::panic_::can_unwind);
+static_assert(
+    ! noexcept(PersonFields::deserialize_declared(rstd::mtp::declval<RecordSource<true>&>())));
+
+struct ThrowingInvariant : RecordSource<false> {
+    auto invariant(Name) -> int;
+};
+static_assert(! noexcept(PersonFields::deserialize(rstd::mtp::declval<ThrowingInvariant&>())));
+template<bool ReadThrows, bool ErrorThrows>
+struct NumberSource {
+    using error_type = int;
+    auto deserialize_i64() noexcept(! ReadThrows) -> rstd::Result<rstd::i64, int>;
+    auto deserialize_u64() noexcept(! ReadThrows) -> rstd::Result<rstd::u64, int>;
+    auto deserialize_f64() noexcept(! ReadThrows) -> rstd::Result<rstd::f64, int>;
+    auto invalid_value(rstd::ref<rstd::str>) noexcept(! ErrorThrows) -> int;
+};
+template<class T, bool ReadThrows, bool ErrorThrows>
+constexpr bool number_nothrow = noexcept(
+    rstd::serde::deserialize<T>(rstd::mtp::declval<NumberSource<ReadThrows, ErrorThrows>&>()));
+static_assert(number_nothrow<rstd::i8, false, false> && ! number_nothrow<rstd::i8, true, false>);
+static_assert(number_nothrow<rstd::u16, false, false> && ! number_nothrow<rstd::u16, false, true>);
+static_assert(number_nothrow<rstd::f32, false, false> && ! number_nothrow<rstd::f32, false, true>);
+static_assert(number_nothrow<rstd::f64, false, true> && ! number_nothrow<rstd::f64, true, false>);
+
+template<bool Throws>
+struct SeqSource {
+    using error_type = int;
+    struct sequence_type {
+        template<typename T>
+        auto next() noexcept(! Throws) -> rstd::Result<rstd::Option<T>, int>;
+        auto end() noexcept -> rstd::Result<rstd::empty, int>;
+    };
+    auto begin_sequence() noexcept -> rstd::Result<sequence_type, int>;
+    template<typename T>
+    auto deserialize_option() noexcept(! Throws) -> rstd::Result<rstd::Option<T>, int>;
+    auto deserialize_json_value() noexcept(! Throws) -> rstd::Result<rstd::json::Value, int>;
+};
+template<typename T, bool Throws>
+constexpr bool decodes_nothrow =
+    noexcept(rstd::serde::deserialize<T>(rstd::mtp::declval<SeqSource<Throws>&>()));
+static_assert(decodes_nothrow<rstd::Option<String>, false> &&
+              ! decodes_nothrow<rstd::Option<String>, true>);
+static_assert(decodes_nothrow<rstd::json::Value, false> &&
+              ! decodes_nothrow<rstd::json::Value, true>);
+static_assert(! decodes_nothrow<Vec<String>, true>);
+static_assert(decodes_nothrow<Vec<rstd::Option<String>>, false> == ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::json::to_string(rstd::mtp::declval<const rstd::json::Value&>())) ==
+              ! rstd::panic_::can_unwind);
+
+template<bool Throws, typename E = int>
+struct SeqSink {
+    using error_type  = E;
+    using value_type  = int;
+    using result_type = rstd::Result<int, E>;
+    struct sequence_type {
+        template<typename T>
+        auto element(const T&) noexcept(! Throws) -> rstd::Result<rstd::empty, E>;
+        auto end() noexcept -> result_type;
+    };
+    auto begin_sequence(rstd::usize) noexcept -> rstd::Result<sequence_type, E>;
+    auto serialize_none() noexcept -> result_type;
+    template<typename T>
+    auto serialize_some(const T&) noexcept(! Throws) -> result_type;
+    auto deserialize_string() noexcept(! Throws) -> rstd::Result<String, E>;
+};
+struct ExplicitErrorMove {
+    explicit ExplicitErrorMove(ExplicitErrorMove&&) noexcept;
+    ExplicitErrorMove(const ExplicitErrorMove&) noexcept(false);
+};
+static_assert(
+    ! noexcept(rstd::serde::serialize(rstd::mtp::declval<SeqSink<false, ExplicitErrorMove>&>(),
+                                      rstd::mtp::declval<const Vec<String>&>())));
+template<class T, bool Throws>
+constexpr bool encodes_nothrow = noexcept(
+    rstd::serde::serialize(rstd::mtp::declval<SeqSink<Throws>&>(), rstd::mtp::declval<const T&>()));
+static_assert(encodes_nothrow<Vec<String>, false> && ! encodes_nothrow<Vec<String>, true>);
+static_assert(encodes_nothrow<rstd::Option<String>, false> &&
+              ! encodes_nothrow<rstd::Option<String>, true>);
+static_assert(noexcept(rstd::serde::deserialize<String>(rstd::mtp::declval<SeqSink<false>&>())));
+static_assert(! noexcept(rstd::serde::deserialize<String>(rstd::mtp::declval<SeqSink<true>&>())));
+
+struct OpaqueField {};
+struct DirectedField {
+    using serde_serialize_as   = rstd::Option<String>;
+    using serde_deserialize_as = DirectedField;
+};
+struct ReadField {
+    using serde_deserialize_as = String;
+};
+template<class T>
+struct SequenceRecord {
+    T field;
+};
+template<class T>
+constexpr auto rstd_serde_definition(SequenceRecord<T>*) {
+    using namespace rstd::serde;
+    return RecordDefinition<SequenceRecord<T>,
+                            "SequenceRecord",
+                            Direction::Both,
+                            UnknownFieldPolicy::Reject,
+                            Member<&SequenceRecord<T>::field, "field">> {};
+}
+static_assert(encodes_nothrow<Vec<SequenceRecord<rstd::ref<rstd::str>>>, false>);
+static_assert(encodes_nothrow<Vec<SequenceRecord<DirectedField>>, false>);
+static_assert(! encodes_nothrow<Vec<SequenceRecord<DirectedField>>, true>);
+static_assert(! decodes_nothrow<Vec<SequenceRecord<DirectedField>>, false>);
+static_assert(! encodes_nothrow<Vec<SequenceRecord<ReadField>>, false>);
+static_assert(decodes_nothrow<Vec<SequenceRecord<ReadField>>, false> == ! rstd::panic_::can_unwind);
+static_assert(! encodes_nothrow<Vec<SequenceRecord<OpaqueField>>, false>);
+static_assert(! decodes_nothrow<Vec<SequenceRecord<OpaqueField>>, false>);
+static_assert(! encodes_nothrow<Vec<SequenceRecord<rstd::json::Value>>, false>);
+
+struct SequenceItem {
+    Vec<rstd::Option<String>> tags;
+};
+constexpr auto rstd_serde_definition(SequenceItem*) {
+    using namespace rstd::serde;
+    return RecordDefinition<SequenceItem,
+                            "SequenceItem",
+                            Direction::Both,
+                            UnknownFieldPolicy::Reject,
+                            Member<&SequenceItem::tags, "tags">> {};
+}
+struct SequenceTree {
+    Vec<SequenceTree> nodes;
+};
+constexpr auto rstd_serde_definition(SequenceTree*) {
+    using namespace rstd::serde;
+    return RecordDefinition<SequenceTree,
+                            "SequenceTree",
+                            Direction::Both,
+                            UnknownFieldPolicy::Reject,
+                            Member<&SequenceTree::nodes, "nodes">> {};
+}
+static_assert(encodes_nothrow<Vec<SequenceItem>, false> &&
+              ! encodes_nothrow<Vec<SequenceItem>, true>);
+static_assert(decodes_nothrow<Vec<SequenceItem>, false> == ! rstd::panic_::can_unwind);
+static_assert(! decodes_nothrow<Vec<SequenceItem>, true>);
+static_assert(! encodes_nothrow<Vec<SequenceTree>, false> &&
+              ! decodes_nothrow<Vec<SequenceTree>, false>);
+static_assert(noexcept(rstd::mtp::declval<const rstd::serde::PathTrace&>().snapshot()) ==
+              ! rstd::panic_::can_unwind);
+
+struct FieldResult {
+    auto operator,(FieldResult) -> FieldResult;
+};
+static_assert(noexcept(PersonFields::fields([]<class>() noexcept {
+})));
+static_assert(! noexcept(PersonFields::fields([]<class>() {
+})));
+static_assert(! noexcept(PersonFields::fields([]<class>() noexcept {
+    return FieldResult {};
+})));
 
 struct ImplicitSerde {
     template<typename Serializer>
@@ -631,6 +838,16 @@ static_assert(rstd::serde::Serializable<EncodeOnly>);
 static_assert(! rstd::serde::Deserializable<EncodeOnly>);
 static_assert(! rstd::serde::Serializable<DomainValue>);
 static_assert(rstd::serde::Deserializable<DomainValue>);
+
+TEST(Serde, JsonMethodsCanPrecedeTraitSpecializations) {
+    auto person = Person { String::make("Ada"_str), rstd::u64(37) };
+    auto value  = person.json();
+    ASSERT_TRUE(value.is_ok());
+    auto decoded = Person::parse(*value);
+    ASSERT_TRUE(decoded.is_ok());
+    EXPECT_EQ(decoded->name.as_str(), "Ada"_str);
+    EXPECT_EQ(decoded->age, rstd::u64(37));
+}
 
 TEST(Serde, ExplicitRecordTokenRoundtrip) {
     auto person = Person { String::make("Ada"_str), rstd::u64(37) };

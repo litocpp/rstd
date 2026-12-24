@@ -3,6 +3,15 @@ import rstd.core;
 
 using namespace rstd;
 
+auto register_terminal_waker(Option<task::Waker>& slot, const task::Waker& incoming)
+    -> Option<task::Waker> {
+    if (slot && slot->will_wake(incoming)) return None();
+    auto next     = incoming.clone();
+    auto previous = slot.take();
+    slot          = Some(rstd::move(next));
+    return previous;
+}
+
 enum class TerminalCellState
 {
     Pending,
@@ -23,7 +32,7 @@ public:
     auto is_closed() const noexcept -> bool { return m_state == TerminalCellState::Closed; }
     auto is_terminal() const noexcept -> bool { return ! is_pending(); }
 
-    auto publish(T value) -> bool {
+    auto publish(T value) noexcept(noexcept(m_value.insert(rstd::move(value)))) -> bool {
         if (! is_pending()) {
             return false;
         }
@@ -32,7 +41,8 @@ public:
         return true;
     }
 
-    auto take() -> T {
+    auto take() noexcept(! panic_::can_unwind && noexcept(rstd::move(m_value).unwrap_unchecked()))
+        -> T {
         if (! is_ready() || m_value.is_none()) {
             rstd::panic { "TerminalCell::take called without a ready value" };
         }
@@ -40,7 +50,7 @@ public:
         return rstd::move(m_value).unwrap_unchecked();
     }
 
-    void close() {
+    void close() noexcept(noexcept(m_value = None())) {
         if (is_consumed()) {
             return;
         }

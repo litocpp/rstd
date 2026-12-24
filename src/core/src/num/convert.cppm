@@ -329,7 +329,7 @@ template<num::detail::IntegerLike From, num::detail::IntegerLike To>
 struct Impl<convert::TryFrom<From>, To> {
     using Error = convert::Infallible;
 
-    static constexpr auto try_from(From value) -> Result<To, Error> {
+    static constexpr auto try_from(From value) noexcept -> Result<To, Error> {
         return Ok(num::detail::integer_from<To>(value));
     }
 };
@@ -340,7 +340,7 @@ template<num::detail::IntegerLike From, num::detail::IntegerLike To>
 struct Impl<convert::TryFrom<From>, To> {
     using Error = num::TryFromIntError;
 
-    static constexpr auto try_from(From value) -> Result<To, Error> {
+    static constexpr auto try_from(From value) noexcept -> Result<To, Error> {
         if (! num::detail::integer_in_range<To>(value)) return Err(Error {});
         return Ok(num::detail::integer_from<To>(value));
     }

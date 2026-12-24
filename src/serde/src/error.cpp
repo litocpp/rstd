@@ -5,44 +5,45 @@ using namespace rstd::literals;
 namespace rstd::serde
 {
 
-PathSegment::PathSegment(PathSegmentKind kind, Option<String> name, usize index)
+PathSegment::PathSegment(PathSegmentKind kind, Option<String> name, usize index) noexcept
     : kind_(kind), name_(rstd::move(name)), index_(index) {
 }
 
-auto PathSegment::field(ref<str> name) -> PathSegment {
+auto PathSegment::field(ref<str> name) noexcept(! rstd::panic_::can_unwind) -> PathSegment {
     return PathSegment(PathSegmentKind::Field, Some(String::make(name)), usize());
 }
 
-auto PathSegment::index(usize value) -> PathSegment {
+auto PathSegment::index(usize value) noexcept(! rstd::panic_::can_unwind) -> PathSegment {
     return PathSegment(PathSegmentKind::Index, None(), value);
 }
 
-auto PathSegment::map_key(ref<str> name) -> PathSegment {
+auto PathSegment::map_key(ref<str> name) noexcept(! rstd::panic_::can_unwind) -> PathSegment {
     return PathSegment(PathSegmentKind::MapKey, Some(String::make(name)), usize());
 }
 
-auto PathSegment::variant(ref<str> name) -> PathSegment {
+auto PathSegment::variant(ref<str> name) noexcept(! rstd::panic_::can_unwind) -> PathSegment {
     return PathSegment(PathSegmentKind::Variant, Some(String::make(name)), usize());
 }
 
-auto PathSegment::clone() const -> PathSegment {
+auto PathSegment::clone() const noexcept(! rstd::panic_::can_unwind) -> PathSegment {
     return PathSegment(
         kind_, name_.is_some() ? Some(name_->clone()) : Option<String>(None()), index_);
 }
 
-DataPath::DataPath() = default;
+DataPath::DataPath() noexcept = default;
 
-DataPath::DataPath(Vec<PathSegment> segments) {
+DataPath::DataPath(Vec<PathSegment> segments) noexcept(! rstd::panic_::can_unwind) {
     if (! segments.is_empty()) segments_ = Some(Arc<Vec<PathSegment>>::make(rstd::move(segments)));
 }
 
-auto DataPath::clone() const -> DataPath {
+auto DataPath::clone() const noexcept(! rstd::panic_::can_unwind) -> DataPath {
     auto path = DataPath();
     if (segments_.is_some()) path.segments_ = Some(segments_->clone());
     return path;
 }
 
-auto DataPath::with_segment(PathSegment segment) const -> DataPath {
+auto DataPath::with_segment(PathSegment segment) const noexcept(! rstd::panic_::can_unwind)
+    -> DataPath {
     auto current = segments();
     auto values  = Vec<PathSegment>::with_capacity(current.len() + usize(1));
     for (const auto& value : current) values.push(value.clone());
@@ -50,23 +51,23 @@ auto DataPath::with_segment(PathSegment segment) const -> DataPath {
     return DataPath(rstd::move(values));
 }
 
-auto DataPath::with_field(ref<str> name) const -> DataPath {
+auto DataPath::with_field(ref<str> name) const noexcept(! rstd::panic_::can_unwind) -> DataPath {
     return with_segment(PathSegment::field(name));
 }
 
-auto DataPath::with_index(usize index) const -> DataPath {
+auto DataPath::with_index(usize index) const noexcept(! rstd::panic_::can_unwind) -> DataPath {
     return with_segment(PathSegment::index(index));
 }
 
-auto DataPath::with_map_key(ref<str> name) const -> DataPath {
+auto DataPath::with_map_key(ref<str> name) const noexcept(! rstd::panic_::can_unwind) -> DataPath {
     return with_segment(PathSegment::map_key(name));
 }
 
-auto DataPath::with_variant(ref<str> name) const -> DataPath {
+auto DataPath::with_variant(ref<str> name) const noexcept(! rstd::panic_::can_unwind) -> DataPath {
     return with_segment(PathSegment::variant(name));
 }
 
-auto PathTrace::snapshot() const -> DataPath {
+auto PathTrace::snapshot() const noexcept(! rstd::panic_::can_unwind) -> DataPath {
     auto root  = ref<PathTrace>::from_ref(*this);
     auto depth = usize();
     while (root.get().parent_ != nullptr) {
@@ -103,7 +104,7 @@ Error::Error(ErrorKind                      kind,
              Option<ValueKind>              expected,
              Option<ValueKind>              actual,
              Option<String>                 message,
-             Option<Box<dyn<error::Error>>> source)
+             Option<Box<dyn<error::Error>>> source) noexcept
     : kind_(kind),
       path_(rstd::move(path)),
       expected_(rstd::move(expected)),
@@ -112,12 +113,15 @@ Error::Error(ErrorKind                      kind,
       source_(rstd::move(source)) {
 }
 
-auto Error::type_mismatch(DataPath path, ValueKind expected, ValueKind actual) -> Error {
+auto Error::type_mismatch(DataPath  path,
+                          ValueKind expected,
+                          ValueKind actual) noexcept(! rstd::panic_::can_unwind) -> Error {
     return Error(
         ErrorKind::TypeMismatch, rstd::move(path), Some(expected), Some(actual), None(), None());
 }
 
-auto Error::missing_field(DataPath path, ref<str> field) -> Error {
+auto Error::missing_field(DataPath path, ref<str> field) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::MissingField,
                  path.with_field(field),
                  None(),
@@ -126,7 +130,8 @@ auto Error::missing_field(DataPath path, ref<str> field) -> Error {
                  None());
 }
 
-auto Error::unknown_field(DataPath path, ref<str> field) -> Error {
+auto Error::unknown_field(DataPath path, ref<str> field) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::UnknownField,
                  path.with_field(field),
                  None(),
@@ -135,7 +140,8 @@ auto Error::unknown_field(DataPath path, ref<str> field) -> Error {
                  None());
 }
 
-auto Error::unknown_variant(DataPath path, ref<str> variant) -> Error {
+auto Error::unknown_variant(DataPath path, ref<str> variant) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::UnknownVariant,
                  path.with_variant(variant),
                  None(),
@@ -144,7 +150,8 @@ auto Error::unknown_variant(DataPath path, ref<str> variant) -> Error {
                  None());
 }
 
-auto Error::duplicate_field(DataPath path, ref<str> field) -> Error {
+auto Error::duplicate_field(DataPath path, ref<str> field) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::DuplicateField,
                  path.with_field(field),
                  None(),
@@ -153,7 +160,8 @@ auto Error::duplicate_field(DataPath path, ref<str> field) -> Error {
                  None());
 }
 
-auto Error::invalid_value(DataPath path, ref<str> message) -> Error {
+auto Error::invalid_value(DataPath path, ref<str> message) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::InvalidValue,
                  rstd::move(path),
                  None(),
@@ -162,7 +170,8 @@ auto Error::invalid_value(DataPath path, ref<str> message) -> Error {
                  None());
 }
 
-auto Error::invariant(DataPath path, ref<str> message) -> Error {
+auto Error::invariant(DataPath path, ref<str> message) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::Invariant,
                  rstd::move(path),
                  None(),
@@ -171,7 +180,8 @@ auto Error::invariant(DataPath path, ref<str> message) -> Error {
                  None());
 }
 
-auto Error::unsupported(DataPath path, ref<str> message) -> Error {
+auto Error::unsupported(DataPath path, ref<str> message) noexcept(! rstd::panic_::can_unwind)
+    -> Error {
     return Error(ErrorKind::Unsupported,
                  rstd::move(path),
                  None(),
@@ -180,7 +190,7 @@ auto Error::unsupported(DataPath path, ref<str> message) -> Error {
                  None());
 }
 
-auto Error::unexpected_end(DataPath path) -> Error {
+auto Error::unexpected_end(DataPath path) noexcept(! rstd::panic_::can_unwind) -> Error {
     return Error(ErrorKind::UnexpectedEnd, rstd::move(path), None(), None(), None(), None());
 }
 

@@ -18,9 +18,10 @@ struct FormatOptions {
 };
 
 /// Serializes a JSON value to compact text.
-auto to_string(const Value& value) -> ::alloc::string::String;
+auto to_string(const Value& value) noexcept(! rstd::panic_::can_unwind) -> ::alloc::string::String;
 /// Serializes a JSON value using explicit formatting options.
-auto to_string(const Value& value, FormatOptions options) -> ::alloc::string::String;
+auto to_string(const Value& value, FormatOptions options) noexcept(! rstd::panic_::can_unwind)
+    -> ::alloc::string::String;
 
 } // namespace rstd::json
 
@@ -414,11 +415,12 @@ static_assert(rstd::serde::Serializer<DirectSerializer>);
 namespace rstd::json
 {
 
-auto to_string(const Value& value) -> ::alloc::string::String {
+auto to_string(const Value& value) noexcept(! rstd::panic_::can_unwind) -> ::alloc::string::String {
     return to_string(value, FormatOptions {});
 }
 
-auto to_string(const Value& value, FormatOptions options) -> ::alloc::string::String {
+auto to_string(const Value& value, FormatOptions options) noexcept(! rstd::panic_::can_unwind)
+    -> ::alloc::string::String {
     auto           output = ::alloc::string::String::make();
     fmt::Formatter formatter(output);
     Emitter        emitter(formatter, options);

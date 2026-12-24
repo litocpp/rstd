@@ -41,6 +41,15 @@ template<typename T, typename P>
 using ChunkByMut = ChunkBy<T, P, true>;
 } // namespace rstd::slice_
 
+namespace rstd
+{
+// Return statements copy-initialize, so an explicit move constructor may be skipped.
+template<typename T>
+inline constexpr bool noex_return_v = requires {
+    { mtp::declval<void (*)(T) noexcept>()(mtp::declval<T>()) } noexcept;
+};
+} // namespace rstd
+
 namespace rstd::result
 {
 export struct UnknownOk;
@@ -50,10 +59,10 @@ export template<typename T, typename E>
 class Result;
 
 export template<typename T, typename TErr = UnknownErr>
-constexpr auto Ok(T&& val) -> Result<T, TErr>;
+constexpr auto Ok(T&& val) noexcept(mtp::noex_init_v<T, T>) -> Result<T, TErr>;
 
 export template<typename TErr, typename T = UnknownOk>
-constexpr auto Err(TErr&& val) -> Result<T, TErr>;
+constexpr auto Err(TErr&& val) noexcept(mtp::noex_init_v<TErr, TErr>) -> Result<T, TErr>;
 } // namespace rstd::result
 
 namespace rstd::option

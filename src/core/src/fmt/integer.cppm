@@ -117,7 +117,8 @@ namespace rstd
 template<typename T>
     requires(num::Integer<T> || rstd::is_raw_int<T>)
 struct Impl<fmt::Display, T> : ImplBase<T> {
-    auto fmt(fmt::Formatter& formatter) const -> bool {
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool {
         auto raw = [&] {
             if constexpr (num::Integer<T>)
                 return this->self().to_primitive();
@@ -139,7 +140,8 @@ struct Impl<fmt::Display, T> : ImplBase<T> {
 template<typename T>
     requires(num::Integer<T> || rstd::is_raw_int<T>)
 struct Impl<fmt::Debug, T> : ImplBase<T> {
-    auto fmt(fmt::Formatter& formatter) const -> bool {
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool {
         return as<fmt::Display>(this->self()).fmt(formatter);
     }
 };
@@ -147,7 +149,8 @@ struct Impl<fmt::Debug, T> : ImplBase<T> {
 template<typename T>
     requires(num::Integer<T> || rstd::is_raw_int<T>)
 struct Impl<fmt::LowerHex, T> : ImplBase<T> {
-    auto fmt(fmt::Formatter& formatter) const -> bool {
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool {
         return write_integer_radix(
             formatter, integer_bits(this->self()), fmt::Presentation::LowerHex);
     }
@@ -156,7 +159,8 @@ struct Impl<fmt::LowerHex, T> : ImplBase<T> {
 template<typename T>
     requires(num::Integer<T> || rstd::is_raw_int<T>)
 struct Impl<fmt::UpperHex, T> : ImplBase<T> {
-    auto fmt(fmt::Formatter& formatter) const -> bool {
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool {
         return write_integer_radix(
             formatter, integer_bits(this->self()), fmt::Presentation::UpperHex);
     }
@@ -165,7 +169,8 @@ struct Impl<fmt::UpperHex, T> : ImplBase<T> {
 template<typename T>
     requires(num::Integer<T> || rstd::is_raw_int<T>)
 struct Impl<fmt::Octal, T> : ImplBase<T> {
-    auto fmt(fmt::Formatter& formatter) const -> bool {
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool {
         return write_integer_radix(formatter, integer_bits(this->self()), fmt::Presentation::Octal);
     }
 };

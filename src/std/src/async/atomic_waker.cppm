@@ -68,7 +68,7 @@ public:
     void register_context(task::Context& cx) { register_waker(cx.waker()); }
 
 private:
-    auto take_waker() -> Option<task::Waker> {
+    auto take_waker() noexcept -> Option<task::Waker> {
         auto previous = m_state.fetch_or(WAKING, sync::atomic::Ordering::AcqRel);
         if (previous == WAITING) {
             auto waker = m_waker.take();
@@ -80,7 +80,7 @@ private:
     }
 
 public:
-    void clear() { (void)take_waker(); }
+    void clear() noexcept { (void)take_waker(); }
 
     /// Wakes and removes the currently registered waker, if any.
     void wake() {

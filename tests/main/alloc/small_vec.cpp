@@ -52,6 +52,20 @@ namespace
 template<typename T>
 using TestVec = SmallVec<T, 2, SmallVecAllocator>;
 
+struct ThrowingMove {
+    ThrowingMove(ThrowingMove&&) noexcept(false) {}
+    auto operator=(ThrowingMove&&) noexcept(false) -> ThrowingMove& { return *this; }
+};
+
+using ScopedText = rstd::string::SmallString<16, rstd::alloc::ArcAllocator>;
+static_assert(noexcept(ScopedText::make_in(rstd::alloc::ArcAllocator {})));
+static_assert(rstd::mtp::noex_move_v<ScopedText>);
+static_assert(rstd::mtp::noex_assign_move_v<ScopedText>);
+static_assert(! rstd::mtp::noex_move_v<TestVec<ThrowingMove>>);
+static_assert(! rstd::mtp::noex_assign_move_v<TestVec<ThrowingMove>>);
+static_assert(! rstd::mtp::noex_move_v<SmallVec<u8, 2, ThrowingMove>>);
+static_assert(! rstd::mtp::noex_assign_move_v<SmallVec<u8, 2, ThrowingMove>>);
+
 struct MoveOnlyValue {
     int        value;
     const int* address;

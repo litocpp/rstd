@@ -6,6 +6,7 @@ import :async.runtime_core;
 import :async.facility;
 import :async.frame_allocator;
 import :async.runtime_driver;
+import :async.coro_driver;
 import :async.task;
 import :async.terminal;
 import rstd.alloc;
@@ -28,18 +29,20 @@ class JoinCancellation {
 
     Storage m_storage;
 
-    explicit JoinCancellation(Storage storage): m_storage(rstd::move(storage)) {}
+    explicit JoinCancellation(Storage storage) noexcept: m_storage(rstd::move(storage)) {}
 
 public:
-    static auto task(TaskRef task) -> JoinCancellation {
+    static auto task(TaskRef task) noexcept -> JoinCancellation {
         return JoinCancellation { Storage::with<Tag::Task>(rstd::move(task)) };
     }
 
-    static auto blocking(rstd::async::BlockingJobCancellation cancellation) -> JoinCancellation {
+    static auto blocking(rstd::async::BlockingJobCancellation cancellation) noexcept
+        -> JoinCancellation {
         return JoinCancellation { Storage::with<Tag::Blocking>(rstd::move(cancellation)) };
     }
 
-    auto clone() const -> JoinCancellation {
+    auto clone() const noexcept(noexcept(m_storage.as<Tag::Blocking>().clone()))
+        -> JoinCancellation {
         if (m_storage.is<Tag::Task>()) {
             return task(m_storage.as<Tag::Task>().clone());
         }
@@ -72,24 +75,41 @@ struct JoinState {
     sync::Mutex<Fields> fields;
     sync::Condvar       ready_cvar;
 
-    JoinState(): fields(Fields {}), ready_cvar(sync::Condvar::make()) {}
+#if LITO_FEAT_ASYNC_DEBUG
+    static constexpr bool publish_nothrow = false;
+#else
+    static constexpr bool publish_nothrow =
+        noexcept(mtp::declval<const sync::Mutex<Fields>&>().lock()) &&
+        noexcept(mtp::declval<TerminalCell<Output>&>().publish(mtp::declval<Output>()));
+#endif
 
-    void set_task(TaskRef task) const {
+    JoinState() noexcept(
+#if LITO_FEAT_ASYNC_DEBUG
+        noexcept(rstd::async::debug::Recorder {}) &&
+#endif
+        noexcept(sync::Mutex<Fields>(Fields {})) && noexcept(sync::Condvar::make()))
+        : fields(Fields {}), ready_cvar(sync::Condvar::make()) {
+    }
+
+    void set_task(TaskRef task) const noexcept(noexcept(fields.lock())) {
         set_cancellation(JoinCancellation::task(rstd::move(task)));
     }
 
-    void set_blocking(rstd::async::BlockingJobCancellation cancellation) const {
+    void set_blocking(rstd::async::BlockingJobCancellation cancellation) const
+        noexcept(noexcept(fields.lock())) {
         set_cancellation(JoinCancellation::blocking(rstd::move(cancellation)));
     }
 
-    void set_cancellation(JoinCancellation cancellation) const {
+    void set_cancellation(JoinCancellation cancellation) const noexcept(noexcept(fields.lock())) {
         auto f = fields.lock().unwrap_unchecked();
         if (f->terminal.is_pending()) {
             f->cancellation = Some(rstd::move(cancellation));
         }
     }
 
-    auto complete_value(Stored in) const -> Option<task::Waker> {
+    auto complete_value(Stored in) const
+        noexcept(publish_nothrow && noexcept(Output { Ok(rstd::move(in)) }))
+            -> Option<task::Waker> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -107,7 +127,7 @@ struct JoinState {
         return waker;
     }
 
-    auto complete_abort() const -> Option<task::Waker> {
+    auto complete_abort() const noexcept(publish_nothrow) -> Option<task::Waker> {
         auto waker = Option<task::Waker> {};
         {
             auto f = fields.lock().unwrap_unchecked();
@@ -137,14 +157,11 @@ struct JoinState {
         if (f->terminal.is_closed()) {
             rstd::panic { "JoinHandle polled after close" };
         }
-        if (f->waker.is_none() || ! f->waker->will_wake(cx.waker())) {
-            discarded = f->waker.take();
-            f->waker  = Some(cx.waker().clone());
-        }
+        discarded = register_terminal_waker(f->waker, cx.waker());
         return task::Poll<Output>::Pending();
     }
 
-    auto is_ready() const -> bool {
+    auto is_ready() const noexcept(noexcept(fields.lock())) -> bool {
         auto f = fields.lock().unwrap_unchecked();
         return f->terminal.is_terminal();
     }
@@ -191,7 +208,7 @@ class JoinStateOwner {
     Option<sync::Arc<JoinState<T>>> m_owned;
     JoinState<T>*                   m_state { nullptr };
 
-    JoinStateOwner(Option<sync::Arc<JoinState<T>>> owned, JoinState<T>* state)
+    JoinStateOwner(Option<sync::Arc<JoinState<T>>> owned, JoinState<T>* state) noexcept
         : m_owned(rstd::move(owned)), m_state(state) {}
 
 public:
@@ -200,12 +217,12 @@ public:
     JoinStateOwner(JoinStateOwner&&) noexcept                    = default;
     auto operator=(JoinStateOwner&&) noexcept -> JoinStateOwner& = default;
 
-    static auto owned(sync::Arc<JoinState<T>> state) -> JoinStateOwner {
+    static auto owned(sync::Arc<JoinState<T>> state) noexcept -> JoinStateOwner {
         auto* ptr = state.as_ptr().as_raw_ptr();
         return JoinStateOwner { Some(rstd::move(state)), ptr };
     }
 
-    static auto borrowed(JoinState<T>& state) -> JoinStateOwner {
+    static auto borrowed(JoinState<T>& state) noexcept -> JoinStateOwner {
         return JoinStateOwner { None(), rstd::addressof(state) };
     }
 
@@ -218,7 +235,13 @@ auto spawn_driver_on(const RuntimeInner&               runtime,
                      TaskCreationInfo                  creation) -> rstd::async::JoinHandle<T>;
 
 template<typename F>
-auto invoke_blocking_function(F function) -> mtp::void_empty_t<mtp::invoke_result_t<F>> {
+inline constexpr bool blocking_function_nothrow =
+    noexcept(mtp::declval<F&>()()) &&
+    mtp::same_as<decltype(mtp::declval<F&>()()), mtp::invoke_result_t<F>>;
+
+template<typename F>
+auto invoke_blocking_function(F& function) noexcept(blocking_function_nothrow<F>)
+    -> mtp::void_empty_t<mtp::invoke_result_t<F>> {
     if constexpr (mtp::is_void<mtp::invoke_result_t<F>>) {
         function();
         return empty {};
@@ -245,7 +268,14 @@ class JoinHandle {
     debug::WaitGuard debug_wait_;
 #endif
 
-    explicit JoinHandle(sync::Arc<JoinState<T>> state): state(rstd::move(state)) {}
+    explicit JoinHandle(sync::Arc<JoinState<T>> state)
+#if LITO_FEAT_ASYNC_DEBUG
+        noexcept(noexcept(debug::WaitGuard {}))
+#else
+        noexcept
+#endif
+        : state(rstd::move(state)) {
+    }
 
     friend struct ::JoinHandleFactory;
     friend class Runtime;
@@ -327,7 +357,8 @@ public:
 
 struct JoinHandleFactory {
     template<typename T>
-    static auto make(sync::Arc<JoinState<T>> state) -> rstd::async::JoinHandle<T> {
+    static auto make(sync::Arc<JoinState<T>> state) noexcept(noexcept(rstd::async::JoinHandle<T> {
+        rstd::move(state) })) -> rstd::async::JoinHandle<T> {
         return rstd::async::JoinHandle<T> { rstd::move(state) };
     }
 };
@@ -341,13 +372,64 @@ class TaskFactory {
     Option<F> m_function;
 
 public:
-    explicit TaskFactory(F function): m_function(Some(rstd::move(function))) {}
-    auto make() -> decltype(auto) { return (*m_function)(); }
+    explicit TaskFactory(F function) noexcept(noexcept(Option<F>(Some(rstd::move(function)))))
+        : m_function(Some(rstd::move(function))) {}
+    auto make() noexcept(noexcept((*m_function)())) -> decltype(auto) { return (*m_function)(); }
     void release() { m_function = None(); }
 };
 
+struct DriverTaskBase : TaskStateBase {
+    using TaskStateBase::TaskStateBase;
+
+    auto submit_facility(FacilityTicket ticket, FacilityRequest request)
+        -> FacilitySubmitResult override {
+        auto token = ticket.into_execution_token();
+        if (request.progress() != FacilityProgress::ExternallyDriven ||
+            request.effect() != FacilityEffect::ExecuteTaskSegment) {
+            auto task = token.access_task();
+            if (task.is_some()) {
+                (*task)->cancel_facility_handoff(rstd::move(token));
+            }
+            return FacilitySubmitResult::Unsupported;
+        }
+
+        auto endpoint = request.take_endpoint();
+        auto job      = rstd::async::FacilityJob { rstd::move(token) };
+        switch (endpoint.submit(rstd::move(job))) {
+        case rstd::async::FacilityEndpointSubmitResult::Accepted:
+            return FacilitySubmitResult::Accepted;
+        case rstd::async::FacilityEndpointSubmitResult::Rejected:
+            return FacilitySubmitResult::Rejected;
+        case rstd::async::FacilityEndpointSubmitResult::Unsupported:
+            return FacilitySubmitResult::Unsupported;
+        }
+        rstd::unreachable();
+    }
+
+    void execute_segment(const RuntimeInner&      rt,
+                         FacilityExecutionLease&& lease,
+                         async::BorrowedCoroFrame frame) {
+        auto& self = lease.task();
+
+        auto scope  = RuntimeScope { rt };
+        auto domain = ExecutionDomainScope { rstd::async::ExecutionDomainKind::ExternalExecutor };
+        auto waker  = make_task_waker(self);
+        auto cx     = task::Context { waker };
+#if LITO_FEAT_ASYNC_DEBUG
+        auto debug_scope = rstd::async::debug::Scope { diagnostic };
+#endif
+        auto out = frame.resume(
+            cx, async::AwaitMode::Native, async::ExecutionDomainKind::ExternalExecutor);
+        auto outcome = out.is_submit_facility()
+                           ? TaskPollAction::submit_facility(out.take_endpoint())
+                           : TaskPollAction::none();
+        auto action  = end_facility_execution(rstd::move(lease), rstd::move(outcome));
+        apply(rstd::move(action));
+    }
+};
+
 template<typename T, typename Factory = EmptyTaskFactory>
-struct DriverTaskState : TaskStateBase {
+struct DriverTaskState : DriverTaskBase {
     using Stored = mtp::void_empty_t<T>;
 
     [[no_unique_address]]
@@ -360,8 +442,10 @@ struct DriverTaskState : TaskStateBase {
                     sync::Weak<RuntimeInner>          runtime,
                     rstd::async::RuntimeCoroDriver<T> driver,
                     JoinStateOwner<T>                 join,
-                    TaskCreationInfo                  creation = {})
-        : TaskStateBase(ref_control, rstd::move(runtime), creation),
+                    TaskCreationInfo creation = {}) noexcept(nothrow_task_init &&
+                                                             noexcept(Factory()) &&
+                                                             noexcept(Option<Stored> {}))
+        : DriverTaskBase(ref_control, rstd::move(runtime), creation),
           factory(),
           driver(rstd::move(driver)),
           join(rstd::move(join)) {
@@ -370,12 +454,18 @@ struct DriverTaskState : TaskStateBase {
 #endif
     }
 
-    DriverTaskState(TaskRefControl&          ref_control,
-                    sync::Weak<RuntimeInner> runtime,
-                    Factory                  task_factory,
-                    JoinStateOwner<T>        join,
-                    TaskCreationInfo         creation = {})
-        : TaskStateBase(ref_control, rstd::move(runtime), creation),
+    DriverTaskState(
+        TaskRefControl&          ref_control,
+        sync::Weak<RuntimeInner> runtime,
+        Factory                  task_factory,
+        JoinStateOwner<T>        join,
+        TaskCreationInfo creation = {}) noexcept(nothrow_task_init &&
+                                                 noexcept(Factory(rstd::move(task_factory))) &&
+                                                 noexcept(Option<Stored> {}) &&
+                                                 noexcept(rstd::async::make_runtime_driver(
+                                                     rstd::async::into_coro(
+                                                         mtp::declval<Factory&>().make()))))
+        : DriverTaskBase(ref_control, rstd::move(runtime), creation),
           factory(rstd::move(task_factory)),
           driver(rstd::async::make_runtime_driver(rstd::async::into_coro(this->factory.make()))),
           join(rstd::move(join)) {
@@ -449,31 +539,6 @@ struct DriverTaskState : TaskStateBase {
         return driver.submit_completion(rstd::move(token));
     }
 
-    auto submit_facility(FacilityTicket ticket, FacilityRequest request)
-        -> FacilitySubmitResult override {
-        auto token = ticket.into_execution_token();
-        if (request.progress() != FacilityProgress::ExternallyDriven ||
-            request.effect() != FacilityEffect::ExecuteTaskSegment) {
-            auto task = token.access_task();
-            if (task.is_some()) {
-                (*task)->cancel_facility_handoff(rstd::move(token));
-            }
-            return FacilitySubmitResult::Unsupported;
-        }
-
-        auto endpoint = request.take_endpoint();
-        auto job      = rstd::async::FacilityJob { rstd::move(token) };
-        switch (endpoint.submit(rstd::move(job))) {
-        case rstd::async::FacilityEndpointSubmitResult::Accepted:
-            return FacilitySubmitResult::Accepted;
-        case rstd::async::FacilityEndpointSubmitResult::Rejected:
-            return FacilitySubmitResult::Rejected;
-        case rstd::async::FacilityEndpointSubmitResult::Unsupported:
-            return FacilitySubmitResult::Unsupported;
-        }
-        rstd::unreachable();
-    }
-
     void run_facility_execution(FacilityExecutionToken token, TaskAccess access) override {
         auto rt = runtime.upgrade();
         if (! rt) {
@@ -483,25 +548,8 @@ struct DriverTaskState : TaskStateBase {
         if (acquired.is_none()) {
             return;
         }
-        auto  lease = rstd::move(acquired).unwrap_unchecked();
-        auto& self  = lease.task();
-
-        auto scope  = RuntimeScope { *rt.as_ptr() };
-        auto domain = ExecutionDomainScope { rstd::async::ExecutionDomainKind::ExternalExecutor };
-        auto waker  = make_task_waker(self);
-        auto cx     = task::Context { waker };
-#if LITO_FEAT_ASYNC_DEBUG
-        auto debug_scope = rstd::async::debug::Scope { diagnostic };
-#endif
-        auto out = driver.resume_external_segment(cx);
-        if (out.is_submit_facility()) {
-            auto outcome = TaskPollAction::submit_facility(out.take_endpoint());
-            auto action  = end_facility_execution(rstd::move(lease), rstd::move(outcome));
-            apply(rstd::move(action));
-            return;
-        }
-        auto action = end_facility_execution(rstd::move(lease), TaskPollAction::none());
-        apply(rstd::move(action));
+        auto lease = rstd::move(acquired).unwrap_unchecked();
+        execute_segment(*rt.as_ptr(), rstd::move(lease), driver.borrow_frame());
     }
 };
 
@@ -516,10 +564,11 @@ class HeapTaskStorage {
 
 public:
     template<typename... Args>
-    explicit HeapTaskStorage(Args&&... args)
+    explicit HeapTaskStorage(Args&&... args) noexcept(noexcept(State(control,
+                                                                     rstd::forward<Args>(args)...)))
         : control(this, &destroy), state(control, rstd::forward<Args>(args)...) {}
 
-    auto into_task() -> TaskRef { return TaskRef::adopt(rstd::addressof(control)); }
+    auto into_task() noexcept -> TaskRef { return TaskRef::adopt(rstd::addressof(control)); }
 };
 
 template<typename State>
@@ -583,47 +632,22 @@ auto spawn_factory_on(const RuntimeInner& runtime, F&& function, TaskCreationInf
     return JoinHandleFactory::make<Output>(rstd::move(join));
 }
 
-template<typename F>
-auto spawn_blocking_on(const RuntimeInner&               runtime,
-                       F&&                               function,
-                       [[maybe_unused]] TaskCreationInfo creation)
-    -> io::Result<rstd::async::JoinHandle<mtp::invoke_result_t<F>>> {
-    using Output = mtp::invoke_result_t<F>;
+template<typename Output>
+auto abort_blocking_job(const sync::Arc<JoinState<Output>>& join) -> Option<task::Waker> {
+#if LITO_FEAT_ASYNC_DEBUG
+    join->diagnostic.cancel();
+    join->diagnostic.state(rstd::async::debug::State::Terminal);
+    join->diagnostic.state(rstd::async::debug::State::Cleaned);
+#endif
+    return join->complete_abort();
+}
 
-    auto join = sync::Arc<JoinState<Output>>::make();
-#if LITO_FEAT_ASYNC_DEBUG
-    auto parent = rstd::async::debug::current();
-    join.get_mut().unwrap()->diagnostic =
-        (parent.same_store(runtime.diagnostic) ? parent : runtime.diagnostic.without_parent())
-            .child(rstd::async::debug::Kind::BlockingJob, creation.diagnostic);
-    join->diagnostic.state(rstd::async::debug::State::Queued);
-#endif
-    auto job = rstd::async::BlockingJob::make(
-        [join     = join.clone(),
-         function = Some(mtp::rm_cvf<F>(rstd::forward<F>(function)))]() mutable {
-#if LITO_FEAT_ASYNC_DEBUG
-            auto debug_scope = rstd::async::debug::Scope { join->diagnostic };
-            join->diagnostic.state(rstd::async::debug::State::Running);
-#endif
-            // Join completion must follow destruction of the job's captured inputs.
-            auto result = invoke_blocking_function(function.take().unwrap_unchecked());
-#if LITO_FEAT_ASYNC_DEBUG
-            join->diagnostic.state(rstd::async::debug::State::Terminal);
-            join->diagnostic.state(rstd::async::debug::State::Cleaned);
-#endif
-            auto waker = join->complete_value(rstd::move(result));
-            if (waker.is_some()) rstd::move(*waker).wake();
-        },
-        [join = join.clone()]() mutable {
-#if LITO_FEAT_ASYNC_DEBUG
-            join->diagnostic.cancel();
-            join->diagnostic.state(rstd::async::debug::State::Terminal);
-            join->diagnostic.state(rstd::async::debug::State::Cleaned);
-#endif
-            auto waker = join->complete_abort();
-            if (waker.is_some()) rstd::move(*waker).wake();
-        });
-    auto submitted = runtime.submit_blocking(rstd::move(job));
+template<typename Output>
+auto submit_blocking_dispatch(const RuntimeInner&               runtime,
+                              sync::Arc<JoinState<Output>>      join,
+                              rstd::async::blocking_pool::JobFn dispatch)
+    -> io::Result<rstd::async::JoinHandle<Output>> {
+    auto submitted = runtime.submit_blocking(rstd::move(dispatch));
     if (submitted.is_err()) {
 #if LITO_FEAT_ASYNC_DEBUG
         join->diagnostic.state(rstd::async::debug::State::Cancelled, true);
@@ -632,6 +656,55 @@ auto spawn_blocking_on(const RuntimeInner&               runtime,
     }
     join->set_blocking(rstd::move(submitted).unwrap_unchecked());
     return Ok(JoinHandleFactory::make<Output>(rstd::move(join)));
+}
+template<typename F>
+auto blocking_dispatch(const sync::Arc<JoinState<mtp::invoke_result_t<F>>>& join, F&& function)
+    -> rstd::async::blocking_pool::JobFn {
+    return rstd::async::blocking_pool::JobFn::make(
+        [join = join.clone(), function = Some(mtp::rm_cvf<F>(rstd::forward<F>(function)))](
+            rstd::async::blocking_pool::JobAction action) mutable {
+            if (action == rstd::async::blocking_pool::JobAction::Cancel) {
+                function = None<mtp::rm_cvf<F>>();
+                return abort_blocking_job(join);
+            }
+#if LITO_FEAT_ASYNC_DEBUG
+            auto debug_scope = rstd::async::debug::Scope { join->diagnostic };
+            join->diagnostic.state(rstd::async::debug::State::Running);
+#endif
+            // Join completion must follow destruction of the job's captured inputs.
+            auto result = invoke_blocking_function(*function);
+            function    = None<mtp::rm_cvf<F>>();
+#if LITO_FEAT_ASYNC_DEBUG
+            join->diagnostic.state(rstd::async::debug::State::Terminal);
+            join->diagnostic.state(rstd::async::debug::State::Cleaned);
+#endif
+            auto waker = join->complete_value(rstd::move(result));
+#if LITO_FEAT_ASYNC_DEBUG
+            // Keep the diagnostic scope active while running the wake callback.
+            rstd::async::blocking_pool::wake_joiner(rstd::move(waker));
+            return None<task::Waker>();
+#else
+            return waker;
+#endif
+        });
+}
+
+template<typename F>
+auto spawn_blocking_on(const RuntimeInner&               runtime,
+                       F&&                               function,
+                       [[maybe_unused]] TaskCreationInfo creation)
+    -> io::Result<rstd::async::JoinHandle<mtp::invoke_result_t<F>>> {
+    using Output = mtp::invoke_result_t<F>;
+    auto join    = sync::Arc<JoinState<Output>>::make();
+#if LITO_FEAT_ASYNC_DEBUG
+    auto parent = rstd::async::debug::current();
+    join.get_mut().unwrap()->diagnostic =
+        (parent.same_store(runtime.diagnostic) ? parent : runtime.diagnostic.without_parent())
+            .child(rstd::async::debug::Kind::BlockingJob, creation.diagnostic);
+    join->diagnostic.state(rstd::async::debug::State::Queued);
+#endif
+    auto dispatch = blocking_dispatch(join, rstd::forward<F>(function));
+    return submit_blocking_dispatch(runtime, rstd::move(join), rstd::move(dispatch));
 }
 
 namespace rstd::async

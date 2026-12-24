@@ -33,7 +33,7 @@ template<typename T, typename U>
 struct VTableStaticStorage;
 
 template<typename U>
-void dyn_drop(voidp p) {
+void dyn_drop(voidp p) noexcept {
     static_cast<U*>(p)->~U();
 }
 
@@ -68,7 +68,7 @@ struct VTable {
         decltype(mtp::to_dyn(mtp::TraitApiHelper<T, trait_api_t>::template make<Tuple>()));
 
     using apis_t          = api_tuple_t<rstd::tuple>;
-    using drop_t          = void (*)(voidp);
+    using drop_t          = void (*)(voidp) noexcept;
     using super_vtables_t = SuperVTables<mtp::trait_super_traits_t<T>>;
 
     drop_t            drop;

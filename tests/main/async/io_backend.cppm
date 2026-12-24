@@ -865,6 +865,7 @@ TEST(RstdAsyncBlockingPool, FirstWorkerSpawnFailureRejectsSubmission) {
     EXPECT_EQ(rstd::move(submitted).unwrap_err_unchecked().kind(),
               io::ErrorKind { io::ErrorKind::Other });
     EXPECT_FALSE(ran->load());
+    EXPECT_EQ(ran.use_count(), 1);
     EXPECT_EQ(async::RuntimeBuilderConfigAccess::blocking_thread_count(runtime), usize());
 
     auto rejected = runtime.spawn_blocking([] {

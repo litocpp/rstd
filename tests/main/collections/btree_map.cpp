@@ -106,6 +106,33 @@ static_assert(CanInsertTreeKey<TraitTreeKey>);
 static_assert(! CanInsertTreeKey<f64>);
 static_assert(! CanInsertTreeKey<double>);
 static_assert(! CanInsertTreeKey<NativePartialTreeKey>);
+using rstd::mtp::declval;
+using StringTree = BTreeMap<String, i32>;
+static_assert(noexcept(declval<StringTree&>().insert(declval<String>(), declval<i32>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(declval<StringTree&>().remove(declval<ref<str>>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(declval<const StringTree&>().get(declval<ref<str>>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(
+    ! noexcept(declval<BTreeMap<MoveOnlyKey, i32>&>().get(declval<const MoveOnlyKey&>())));
+static_assert(
+    ! noexcept(declval<BTreeMap<int, int, rstd::alloc::SharedAllocator>&>().try_insert(1, 2)));
+
+struct ExplicitMoveValue {
+    explicit ExplicitMoveValue(ExplicitMoveValue&&) noexcept;
+    ExplicitMoveValue(const ExplicitMoveValue&) noexcept(false);
+};
+static_assert(! noexcept(declval<BTreeMap<int, ExplicitMoveValue>&>().remove(1)));
+
+struct ComparisonResult {
+    operator bool() const noexcept(false);
+};
+struct ProxyKey {
+    friend auto operator<(const ProxyKey&, const ProxyKey&) noexcept -> ComparisonResult;
+};
+static_assert(! noexcept(declval<BTreeMap<ProxyKey, int>&>().get(declval<const ProxyKey&>())));
+
 using ThrowingTree = BTreeMap<i32, ThrowingValue>;
 static_assert(rstd::cmp::EqualityComparable<ThrowingTree>);
 static_assert(! rstd::cmp::NothrowEqualityComparable<ThrowingTree>);

@@ -4,6 +4,32 @@ import rstd;
 
 using namespace rstd::prelude;
 
+namespace
+{
+using rstd::mtp::declval;
+struct ThrowingMove {
+    ThrowingMove(ThrowingMove&&) noexcept(false);
+};
+
+static_assert(noexcept(rstd::panic_fmt_nounwind(declval<rstd::fmt::Arguments>(),
+                                                declval<rstd::source_location>())));
+static_assert(noexcept(rstd::panic_fmt(declval<rstd::fmt::Arguments>(),
+                                       declval<rstd::source_location>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(Vec<u8> {}));
+static_assert(noexcept(Vec<u8>::with_capacity(declval<usize>())) == ! rstd::panic_::can_unwind);
+static_assert(noexcept(declval<Vec<u8>&>().push(declval<u8>())) == ! rstd::panic_::can_unwind);
+static_assert(! noexcept(declval<Vec<ThrowingMove>&>().push(declval<ThrowingMove>())));
+static_assert(! noexcept(declval<Vec<ThrowingMove>&>().reserve(declval<usize>())));
+static_assert(noexcept(declval<const String&>().clone()) == ! rstd::panic_::can_unwind);
+#ifdef NDEBUG
+static_assert(noexcept(declval<const rstd::sync::Arc<u8>&>().clone()));
+#else
+static_assert(noexcept(declval<const rstd::sync::Arc<u8>&>().clone()) ==
+              ! rstd::panic_::can_unwind);
+#endif
+} // namespace
+
 struct Counts {
     int constructed = 0;
     int moved       = 0;
@@ -82,10 +108,12 @@ static auto layout(unsigned size, unsigned alignment) -> rstd::alloc::Layout {
 }
 
 static void global_resize_dispatch() {
-    auto  allocator = as<rstd::alloc::Allocator>(::alloc::GLOBAL);
-    auto  small     = layout(16, 1);
-    auto  large     = layout(64, 1);
-    auto* raw       = ::alloc::alloc(small);
+    auto allocator = as<rstd::alloc::Allocator>(::alloc::GLOBAL);
+    static_assert(noexcept(allocator.allocate(declval<rstd::alloc::Layout>())));
+    static_assert(noexcept(allocator.allocate_zeroed(declval<rstd::alloc::Layout>())));
+    auto  small = layout(16, 1);
+    auto  large = layout(64, 1);
+    auto* raw   = ::alloc::alloc(small);
     rstd_assert(last_allocation.align == 1 && last_allocation.size == 16);
     raw = ::alloc::realloc(raw, small, large.size());
     rstd_assert(raw && last_resize.align == 1 && last_resize.new_size == 64);

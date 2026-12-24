@@ -107,7 +107,7 @@ public:
         return control;
     }
 
-    void attach(TaskStateBase* task) {
+    void attach(TaskStateBase* task) noexcept(! panic_::can_unwind) {
         if (m_task != nullptr) {
             rstd::panic { "TaskRefControl attached more than once" };
         }
@@ -331,7 +331,7 @@ public:
 
     auto clone() const noexcept -> TaskRef;
     void reset() noexcept;
-    void schedule() const;
+    void schedule() &&;
     auto access() const -> Option<TaskAccess>;
 
     auto     identity() const noexcept -> TaskRefControl* { return control; }
@@ -477,20 +477,20 @@ class FacilityRequest {
     FacilityId              m_id;
     async::FacilityEndpoint m_endpoint;
 
-    explicit FacilityRequest(async::FacilityEndpoint endpoint)
+    explicit FacilityRequest(async::FacilityEndpoint endpoint) noexcept
         : m_id(FacilityId { endpoint.id() }), m_endpoint(rstd::move(endpoint)) {}
 
 public:
     FacilityRequest() = default;
 
-    static auto execution(async::FacilityEndpoint endpoint) -> FacilityRequest {
+    static auto execution(async::FacilityEndpoint endpoint) noexcept -> FacilityRequest {
         return FacilityRequest { rstd::move(endpoint) };
     }
 
     auto progress() const noexcept -> FacilityProgress { return m_progress; }
     auto effect() const noexcept -> FacilityEffect { return m_effect; }
     auto id() const noexcept -> FacilityId { return m_id; }
-    auto take_endpoint() -> async::FacilityEndpoint { return rstd::move(m_endpoint); }
+    auto take_endpoint() noexcept -> async::FacilityEndpoint { return rstd::move(m_endpoint); }
 };
 
 enum class FacilitySubmitResult
@@ -574,13 +574,14 @@ class FacilityJob {
     Option<::FacilityExecutionToken> m_token;
     RawFacilityJob                   m_raw {};
 
-    explicit FacilityJob(RawFacilityJob job): m_raw(job) {}
+    explicit FacilityJob(RawFacilityJob job) noexcept: m_raw(job) {}
 
 public:
-    explicit FacilityJob(::FacilityExecutionToken token): m_token(Some(rstd::move(token))) {}
+    explicit FacilityJob(::FacilityExecutionToken token) noexcept
+        : m_token(Some(rstd::move(token))) {}
     /// Adopts a handle whose run or cancel callback is followed by one drop.
     [[unsafe]]
-    static auto from_raw(RawFacilityJob job) -> FacilityJob {
+    static auto from_raw(RawFacilityJob job) noexcept -> FacilityJob {
         return FacilityJob(job);
     }
 
@@ -594,19 +595,6 @@ public:
     void run();
     void cancel();
 };
-
-inline auto FacilityEndpoint::submit(FacilityJob job) -> FacilityEndpointSubmitResult {
-    auto raw = rstd::exchange(m_raw, {});
-    if (raw.vtable == nullptr) {
-        job.cancel();
-        return FacilityEndpointSubmitResult::Unsupported;
-    }
-    [[unsafe]] {
-        auto result = raw.vtable->submit(raw.data, rstd::move(job));
-        raw.vtable->drop(raw.data);
-        return result;
-    }
-}
 
 } // namespace rstd::async
 
@@ -627,7 +615,7 @@ class FacilityCompletionToken {
 public:
     FacilityCompletionToken() = default;
 
-    FacilityCompletionToken(TaskRef task, FacilityToken token)
+    FacilityCompletionToken(TaskRef task, FacilityToken token) noexcept
         : m_task(rstd::move(task)), m_token(token) {}
 
     FacilityCompletionToken(const FacilityCompletionToken&)                        = delete;
@@ -650,23 +638,25 @@ class FacilityCompletionSubmitResult {
 
     FacilityCompletionSubmitResult(FacilitySubmitResult            status,
                                    Option<FacilityCompletionToken> token,
-                                   Option<FacilityCancellation>    cancellation)
+                                   Option<FacilityCancellation>    cancellation) noexcept
         : m_status(status), m_token(rstd::move(token)), m_cancellation(rstd::move(cancellation)) {}
 
 public:
-    static auto accepted(FacilityCancellation cancellation) -> FacilityCompletionSubmitResult {
+    static auto accepted(FacilityCancellation cancellation) noexcept
+        -> FacilityCompletionSubmitResult {
         return FacilityCompletionSubmitResult { FacilitySubmitResult::Accepted,
                                                 None(),
                                                 Some(rstd::move(cancellation)) };
     }
 
-    static auto rejected(FacilityCompletionToken token) -> FacilityCompletionSubmitResult {
+    static auto rejected(FacilityCompletionToken token) noexcept -> FacilityCompletionSubmitResult {
         return FacilityCompletionSubmitResult { FacilitySubmitResult::Rejected,
                                                 Some(rstd::move(token)),
                                                 None() };
     }
 
-    static auto unsupported(FacilityCompletionToken token) -> FacilityCompletionSubmitResult {
+    static auto unsupported(FacilityCompletionToken token) noexcept
+        -> FacilityCompletionSubmitResult {
         return FacilityCompletionSubmitResult { FacilitySubmitResult::Unsupported,
                                                 Some(rstd::move(token)),
                                                 None() };
@@ -859,27 +849,31 @@ class TaskPollAction {
     FacilityRequest    m_request;
     FacilityId         m_completion_id;
 
-    explicit TaskPollAction(TaskPollActionKind kind)
+    explicit TaskPollAction(TaskPollActionKind kind) noexcept
         : m_kind(kind), m_request(), m_completion_id() {}
 
-    explicit TaskPollAction(FacilityRequest request)
+    explicit TaskPollAction(FacilityRequest request) noexcept
         : m_kind(TaskPollActionKind::SubmitFacility),
           m_request(rstd::move(request)),
           m_completion_id() {}
 
-    explicit TaskPollAction(FacilityId id)
+    explicit TaskPollAction(FacilityId id) noexcept
         : m_kind(TaskPollActionKind::SubmitCompletion), m_request(), m_completion_id(id) {}
 
 public:
-    static auto none() -> TaskPollAction { return TaskPollAction { TaskPollActionKind::None }; }
+    static auto none() noexcept -> TaskPollAction {
+        return TaskPollAction { TaskPollActionKind::None };
+    }
 
-    static auto submit_facility(async::FacilityEndpoint endpoint) -> TaskPollAction {
+    static auto submit_facility(async::FacilityEndpoint endpoint) noexcept -> TaskPollAction {
         return TaskPollAction { FacilityRequest::execution(rstd::move(endpoint)) };
     }
 
-    static auto submit_completion(FacilityId id) -> TaskPollAction { return TaskPollAction { id }; }
+    static auto submit_completion(FacilityId id) noexcept -> TaskPollAction {
+        return TaskPollAction { id };
+    }
 
-    static auto complete() -> TaskPollAction {
+    static auto complete() noexcept -> TaskPollAction {
         return TaskPollAction { TaskPollActionKind::Complete };
     }
 
@@ -893,7 +887,7 @@ public:
 
     auto is_complete() const noexcept -> bool { return m_kind == TaskPollActionKind::Complete; }
 
-    auto take_request() -> FacilityRequest { return rstd::move(m_request); }
+    auto take_request() noexcept -> FacilityRequest { return rstd::move(m_request); }
     auto completion_id() const noexcept -> FacilityId { return m_completion_id; }
 };
 
@@ -1534,13 +1528,15 @@ struct RuntimeInner {
 
     auto time_enabled() const -> bool { return m_config.enable_time; }
 
-    auto blocking_spawner() const -> async::BlockingSpawner { return m_blocking_pool.spawner(); }
+    auto blocking_spawner() const noexcept -> async::BlockingSpawner {
+        return m_blocking_pool.spawner();
+    }
     auto blocking_thread_count() const -> usize { return m_blocking_pool.thread_count(); }
     void set_blocking_keep_alive(time::Duration keep_alive) const {
         m_blocking_pool.set_keep_alive(keep_alive);
     }
     void fail_next_blocking_spawn() const { m_blocking_pool.fail_next_spawn(); }
-    auto submit_blocking(async::BlockingJob job) const
+    auto submit_blocking(async::blocking_pool::JobFn dispatch) const
         -> io::Result<async::BlockingJobCancellation>;
     void begin_blocking_shutdown() const { m_blocking_pool.begin_shutdown(); }
     void join_blocking_pool() const { m_blocking_pool.join(); }
@@ -1614,10 +1610,21 @@ struct TaskStateBase {
     sync::Mutex<Option<FacilityEvent>>        completion_event;
     sync::Mutex<Option<FacilityCancellation>> completion_cancellation;
 
+#if LITO_FEAT_ASYNC_DEBUG
+    static constexpr bool nothrow_task_init = false;
+#else
+    static constexpr bool nothrow_task_init =
+        noexcept(decltype(runtime)(mtp::declval<decltype(runtime)>())) &&
+        noexcept(decltype(control)(TaskControl {})) &&
+        noexcept(decltype(completion_event)(Option<FacilityEvent> {})) &&
+        noexcept(decltype(completion_cancellation)(Option<FacilityCancellation> {})) &&
+        noexcept(mtp::declval<TaskRefControl&>().attach(nullptr));
+#endif
+
     TaskStateBase(TaskRefControl&          ref_control,
                   sync::Weak<RuntimeInner> runtime,
                   [[maybe_unused]]
-                  TaskCreationInfo creation = {})
+                  TaskCreationInfo creation = {}) noexcept(nothrow_task_init)
         : ref_control(rstd::addressof(ref_control)),
           runtime(rstd::move(runtime)),
           control(TaskControl {}),
@@ -1664,13 +1671,13 @@ struct TaskStateBase {
     void        apply(TaskAction action);
 };
 
-auto make_task_waker(const TaskRef& task) -> task::Waker;
+auto make_task_waker(const TaskRef& task) noexcept -> task::Waker;
 
 struct RuntimeScope {
     const RuntimeInner*        previous;
     async::FrameAllocatorScope frame_scope;
 
-    explicit RuntimeScope(const RuntimeInner& runtime)
+    explicit RuntimeScope(const RuntimeInner& runtime) noexcept
         : previous(CURRENT_RUNTIME), frame_scope(runtime.frame_allocator()) {
         CURRENT_RUNTIME = rstd::addressof(runtime);
     }
@@ -1702,7 +1709,7 @@ struct RuntimeWorkerScope {
 struct ExecutionDomainScope {
     async::ExecutionDomainKind previous;
 
-    explicit ExecutionDomainScope(async::ExecutionDomainKind domain)
+    explicit ExecutionDomainScope(async::ExecutionDomainKind domain) noexcept
         : previous(CURRENT_EXECUTION_DOMAIN) {
         CURRENT_EXECUTION_DOMAIN = domain;
     }

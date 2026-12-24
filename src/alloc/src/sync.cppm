@@ -30,17 +30,22 @@ template<typename T, typename A>
 struct ArcAllocatorAccess;
 
 struct ArcHeader {
+#ifdef NDEBUG
+    static constexpr bool count_nothrow = true;
+#else
+    static constexpr bool count_nothrow = ! rstd::panic_::can_unwind;
+#endif
     Atomic<usize>           strong { usize(1) };
     Atomic<usize>           weak { usize(1) };
     const ArcAllocationOps* allocation;
 
-    void inc_strong() {
+    void inc_strong() noexcept(count_nothrow) {
         [[maybe_unused]]
         auto old = strong.fetch_add(usize(1), rstd::sync::atomic::Ordering::Relaxed);
         debug_assert(old < ARC_MAX_REFCOUNT);
     }
 
-    void inc_weak() {
+    void inc_weak() noexcept(count_nothrow) {
         auto count = weak.load(Ordering::Relaxed);
         for (;;) {
             if (count == ARC_WEAK_LOCK) {
@@ -66,7 +71,7 @@ struct ArcHeader {
         return unique;
     }
 
-    bool try_inc_strong() {
+    bool try_inc_strong() noexcept(count_nothrow) {
         usize current = strong.load(rstd::sync::atomic::Ordering::Acquire);
         while (current != usize()) {
             debug_assert(current < ARC_MAX_REFCOUNT);
@@ -458,6 +463,10 @@ class [[safety::owner]] Arc : public Clone::Members<Arc<T>> {
     template<typename>
     friend class Arc;
 
+    template<typename A>
+    static constexpr bool allocation_nothrow =
+        mtp::same_as<A, ::alloc::Global> && ! rstd::panic_::can_unwind;
+
     constexpr explicit Arc(ArcData<T> data) noexcept: self(data) {}
 
     auto read_view() const noexcept [[clang::lifetimebound]] -> ref<T> {
@@ -488,7 +497,7 @@ public:
 
     ~Arc() { reset(); }
 
-    auto clone() const -> Arc {
+    auto clone() const noexcept(ArcHeader::count_nothrow) -> Arc {
         if (self.pointer != nullptr) {
             [[unsafe]] { arc_header(self.pointer)->inc_strong(); }
         }
@@ -516,7 +525,10 @@ public:
 
     /// The allocator must support concurrent operations and final release on another thread.
     template<typename A, typename... Args>
-    static auto try_make_in(A allocator, Args&&... args) -> Result<Arc, AllocError>
+    static auto try_make_in(A allocator, Args&&... args) noexcept(
+        allocation_nothrow<A> &&
+        noexcept(rstd::construct_at(mtp::declval<T*>(), rstd::forward<Args>(args)...)))
+        -> Result<Arc, AllocError>
         requires Impled<T, Sized> && Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator>
     {
         auto result =
@@ -574,7 +586,10 @@ public:
 
     /// Constructs the concrete value at its final address before erasing its type.
     template<typename Concrete, typename A, typename... Args>
-    static auto try_emplace_in(A&& allocator, Args&&... args) -> Result<Arc, AllocError>
+    static auto try_emplace_in(A&& allocator, Args&&... args) noexcept(
+        allocation_nothrow<A> &&
+        noexcept(rstd::construct_at(mtp::declval<Concrete*>(), rstd::forward<Args>(args)...)))
+        -> Result<Arc, AllocError>
         requires(! Impled<T, Sized>) && Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator> &&
                 Impled<Concrete, Sized> && mtp::dyn_traits<T>::template
     Impled<Concrete>&& __is_constructible(Concrete, Args&&...) {
@@ -587,7 +602,9 @@ public:
 
     /// Allocation failure leaves the input untouched.
     template<typename A, typename U>
-    static auto try_make_in(A allocator, U&& value) -> Result<Arc, AllocError>
+    static auto try_make_in(A allocator, U&& value) noexcept(
+        noexcept(try_emplace_in<mtp::rm_cvf<U>>(rstd::move(allocator), rstd::forward<U>(value))))
+        -> Result<Arc, AllocError>
         requires Impled<A, Allocator, rstd::alloc::ThreadSafeAllocator> && (! Impled<T, Sized>) &&
                  Impled<mtp::rm_cvf<U>, Sized> && mtp::dyn_traits<T>::template
     Impled<mtp::rm_cvf<U>> {
@@ -595,7 +612,9 @@ public:
     }
 
     template<typename A, typename... Args>
-    static auto make_in(A allocator, Args&&... args) -> Arc
+    static auto make_in(A allocator, Args&&... args) noexcept(
+        ! rstd::panic_::can_unwind &&
+        noexcept(try_make_in(rstd::move(allocator), rstd::forward<Args>(args)...))) -> Arc
         requires requires { try_make_in(rstd::move(allocator), rstd::forward<Args>(args)...); }
     {
         auto result = try_make_in(rstd::move(allocator), rstd::forward<Args>(args)...);
@@ -637,14 +656,17 @@ public:
     }
 
     template<typename... Args>
-    static auto try_make(Args&&... args) -> Result<Arc, AllocError>
+    static auto try_make(Args&&... args) noexcept(noexcept(
+        try_make_in(::alloc::Global {}, rstd::forward<Args>(args)...))) -> Result<Arc, AllocError>
         requires requires { try_make_in(::alloc::Global {}, rstd::forward<Args>(args)...); }
     {
         return try_make_in(::alloc::Global {}, rstd::forward<Args>(args)...);
     }
 
     template<typename... Args>
-    static auto make(Args&&... args) -> Arc
+    static auto make(Args&&... args) noexcept(noexcept(make_in(::alloc::Global {},
+                                                               rstd::forward<Args>(args)...)))
+        -> Arc
         requires requires { try_make_in(::alloc::Global {}, rstd::forward<Args>(args)...); }
     {
         return make_in(::alloc::Global {}, rstd::forward<Args>(args)...);
@@ -826,7 +848,7 @@ public:
 
     ~Weak() { reset(); }
 
-    auto clone() const -> Weak {
+    auto clone() const noexcept(ArcHeader::count_nothrow) -> Weak {
         if (self.pointer != nullptr) arc_header(self.pointer)->inc_weak();
         return Weak { self };
     }

@@ -153,7 +153,7 @@ auto Reader::parse_unicode_escape(Output& output) -> Result<empty, Error> {
     }
 }
 
-auto Reader::value_kind() -> Result<ValueKind, Error> {
+auto Reader::value_kind() noexcept(! rstd::panic_::can_unwind) -> Result<ValueKind, Error> {
     if (auto failure = consume_whitespace(); failure.is_some()) return Err(*failure);
     if (eof()) return Err(error(ErrorCode::EofWhileParsingValue));
     switch (peek().to_primitive()) {
@@ -170,7 +170,7 @@ auto Reader::value_kind() -> Result<ValueKind, Error> {
     }
 }
 
-auto Reader::parse_null() -> Result<empty, Error> {
+auto Reader::parse_null() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error> {
     auto kind = value_kind();
     if (kind.is_err()) return Err(rstd::move(kind).unwrap_err_unchecked());
     if (*kind != ValueKind::Null) return Err(error(ErrorCode::ExpectedSomeValue));
@@ -179,7 +179,7 @@ auto Reader::parse_null() -> Result<empty, Error> {
     return Ok(empty {});
 }
 
-auto Reader::parse_bool() -> Result<bool, Error> {
+auto Reader::parse_bool() noexcept(! rstd::panic_::can_unwind) -> Result<bool, Error> {
     auto kind = value_kind();
     if (kind.is_err()) return Err(rstd::move(kind).unwrap_err_unchecked());
     if (*kind != ValueKind::Boolean) return Err(error(ErrorCode::ExpectedSomeValue));
@@ -301,7 +301,7 @@ auto Reader::read_string() -> Result<Output, Error> {
     return Err(error(ErrorCode::EofWhileParsingString));
 }
 
-auto Reader::parse_string() -> Result<String, Error> {
+auto Reader::parse_string() noexcept(! rstd::panic_::can_unwind) -> Result<String, Error> {
     if (! utf16_) return read_string<String>();
     auto units = parse_string_units();
     if (units.is_err()) return Err(rstd::move(units).unwrap_err_unchecked());
@@ -404,7 +404,7 @@ auto Reader::parse_f64(FloatOverflow overflow) -> Result<f64, Error> {
     return parse_float(*token, overflow);
 }
 
-auto Reader::parse_number() -> Result<Number, Error> {
+auto Reader::parse_number() noexcept(! rstd::panic_::can_unwind) -> Result<Number, Error> {
     auto scanned = scan_number();
     if (scanned.is_err()) return Err(rstd::move(scanned).unwrap_err_unchecked());
     const auto token    = *scanned;
@@ -494,7 +494,7 @@ auto Reader::parse_unsigned_number() -> Result<UnsignedNumber, Error> {
     return Ok(UnsignedNumber(value));
 }
 
-auto Reader::begin_array() -> Result<empty, Error> {
+auto Reader::begin_array() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error> {
     auto kind = value_kind();
     if (kind.is_err()) return Err(rstd::move(kind).unwrap_err_unchecked());
     if (*kind != ValueKind::Array) return Err(error(ErrorCode::ExpectedSomeValue));
@@ -510,7 +510,7 @@ auto Reader::leave_container() noexcept -> void {
     ++remaining_depth_;
 }
 
-auto Reader::next_array(bool& first) -> Result<bool, Error> {
+auto Reader::next_array(bool& first) noexcept(! rstd::panic_::can_unwind) -> Result<bool, Error> {
     if (auto failure = consume_whitespace(); failure.is_some()) return Err(*failure);
     if (eof()) return Err(error(ErrorCode::EofWhileParsingList));
     if (peek() == u16(']')) {
@@ -528,7 +528,7 @@ auto Reader::next_array(bool& first) -> Result<bool, Error> {
     return Ok(true);
 }
 
-auto Reader::begin_object() -> Result<empty, Error> {
+auto Reader::begin_object() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error> {
     auto kind = value_kind();
     if (kind.is_err()) return Err(rstd::move(kind).unwrap_err_unchecked());
     if (*kind != ValueKind::Object) return Err(error(ErrorCode::ExpectedSomeValue));
@@ -571,7 +571,8 @@ auto Reader::read_object_key(bool& first) -> Result<Option<Output>, Error> {
     return Ok(Some(rstd::move(key).unwrap_unchecked()));
 }
 
-auto Reader::next_object_key(bool& first) -> Result<Option<String>, Error> {
+auto Reader::next_object_key(bool& first) noexcept(! rstd::panic_::can_unwind)
+    -> Result<Option<String>, Error> {
     return read_object_key<String>(first);
 }
 
@@ -632,7 +633,7 @@ auto Reader::skip_value(NumberValidation numbers) -> Result<empty, Error> {
     rstd::unreachable();
 }
 
-auto Reader::finish() -> Result<empty, Error> {
+auto Reader::finish() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error> {
     if (auto failure = consume_whitespace(); failure.is_some()) return Err(*failure);
     if (! eof()) return Err(error(ErrorCode::TrailingCharacters));
     return Ok(empty {});

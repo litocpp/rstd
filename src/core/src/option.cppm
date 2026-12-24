@@ -19,10 +19,20 @@ namespace rstd::option
 /// A sentinel type representing an untyped `None` value, implicitly convertible to any `Option<T>`.
 export struct Unknown {
     template<typename T>
-    constexpr operator Option<T>() {
+    constexpr operator Option<T>() noexcept {
         return {};
     }
 };
+
+template<typename U, typename T>
+inline constexpr bool some_nothrow = [] {
+    if constexpr (! mtp::same_as<U, void>)
+        return mtp::noex_init_v<U, T>;
+    else if constexpr (mtp::triv_copy<mtp::rm_ref<T>>)
+        return mtp::noex_move_v<mtp::rm_ref<T>>;
+    else
+        return mtp::noex_init_v<T, T>;
+}();
 
 /// Creates an `Option` containing the given value.
 /// \tparam U Optional explicit type for the contained value; deduced if omitted.
@@ -30,7 +40,7 @@ export struct Unknown {
 /// \return An `Option<T>` in the `Some` state.
 export template<typename U = void, typename T>
 [[gnu::always_inline, clang::annotate("safety::borrow_transfer", 0, "", "Some.value")]]
-inline constexpr auto Some(T&& val) {
+inline constexpr auto Some(T&& val) noexcept(some_nothrow<U, T>) {
     if constexpr (mtp::same_as<U, void>) {
         using val_t = mtp::rm_ref<T>;
         if constexpr (mtp::triv_copy<val_t> && (! mtp::is_ref<val_t>)) {
@@ -50,7 +60,7 @@ inline constexpr auto Some(T&& val) {
 /// \return An `Option<T>` in the `None` state, or an `Unknown` sentinel.
 export template<typename U = void, typename T = Unknown>
 [[gnu::always_inline]]
-inline constexpr auto None(T&& = {}) {
+inline constexpr auto None(T&& = {}) noexcept {
     if constexpr (mtp::same_as<U, void>) {
         if constexpr (mtp::same_as<Unknown, T>) {
             return Unknown();
@@ -226,7 +236,9 @@ struct zero_niche_option_storage {
     }
 
     template<typename V>
-    constexpr void replace(option_in_place_t<1>, V&& val) {
+    constexpr void replace(option_in_place_t<1>,
+                           V&& val) noexcept(mtp::noex_init_v<SomePayload, V> &&
+                                             mtp::noex_drop_v<SomePayload>) {
         if (is(option_in_place<1>)) {
             rstd::destroy_at(_some_ptr());
         }
@@ -364,11 +376,12 @@ class [[clang::annotate("safety::borrow_carrier", 0)]] Option {
     }
 
     template<typename V>
-    constexpr void _assign_val(V&& val) {
+    constexpr void _assign_val(V&& val) noexcept(noexcept(
+        rstd_enum_storage_.replace(option_in_place<1>, _storage_arg(rstd::forward<V>(val))))) {
         rstd_enum_storage_.replace(option_in_place<1>, _storage_arg(rstd::forward<V>(val)));
     }
 
-    constexpr void _assign_none() { rstd_enum_storage_.replace(option_in_place<0>); }
+    constexpr void _assign_none() noexcept { rstd_enum_storage_.replace(option_in_place<0>); }
 
     template<typename U>
     [[gnu::always_inline]]
@@ -539,7 +552,9 @@ public:
     /// \param loc The automatically captured caller location.
     /// \return The contained value.
     [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
-    auto expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) -> T {
+    auto
+    expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) noexcept(
+        ! rstd::panic_::can_unwind && rstd::noex_return_v<T>) -> T {
         if (this->is_none()) [[unlikely]] {
             rstd::panic_message(msg, loc);
         }
@@ -550,7 +565,8 @@ public:
     /// \param loc The automatically captured caller location.
     /// \return The contained value.
     [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
-    constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) -> T {
+    constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) noexcept(
+        ! rstd::panic_::can_unwind && rstd::noex_return_v<T>) -> T {
         if (this->is_none()) [[unlikely]] {
             rstd::panic_message("called `Option::unwrap()` on a `None` value", loc);
         }
@@ -585,7 +601,7 @@ public:
     /// Returns the contained value without checking. Undefined behavior if `None`.
     /// \return The contained value.
     [[clang::annotate("safety::borrow_transfer", -1, "Some.value", "")]]
-    constexpr auto unwrap_unchecked() -> T {
+    constexpr auto unwrap_unchecked() noexcept(rstd::noex_return_v<T>) -> T {
         if (this->is_some()) {
             return _get_move(*this);
         } else {
@@ -620,7 +636,7 @@ public:
 
     /// Takes the value out of the option, leaving `None` in its place.
     /// \return The previously contained `Option`.
-    constexpr auto take() -> Option<T> {
+    constexpr auto take() noexcept(mtp::noex_move_v<union_value_t>) -> Option<T> {
         Option result(rstd::move(*this));
         this->_assign_none();
         return result;
@@ -629,7 +645,8 @@ public:
     /// Inserts a value into the option, replacing any previous value.
     template<typename U>
         requires mtp::init<T, U>
-    constexpr auto insert(U&& value) -> T& {
+    constexpr auto insert(U&& value) noexcept(noexcept(this->_assign_val(rstd::forward<U>(value))))
+        -> T& {
         this->_assign_val(rstd::forward<U>(value));
         return **this;
     }

@@ -323,6 +323,11 @@ outcome = "failure"
 diagnostic-contains = ["rstd regex syntax error", "RegexErrorKind::UnsupportedConstruct, 4"]
 
 [[compile-test.cases]]
+name = "Try.ConditionalNoexcept"
+source = "try/conditional_noexcept.cpp"
+outcome = "success"
+
+[[compile-test.cases]]
 name = "Try.OrdinaryErrDoesNotUseInto"
 source = "result/err_does_not_use_into.cpp"
 outcome = "failure"

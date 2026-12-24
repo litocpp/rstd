@@ -160,20 +160,21 @@ struct CompletionState {
     }
 
     auto wait(const task::Waker& waker) const -> Option<Output> {
-        auto f = fields.lock().unwrap_unchecked();
+        Option<task::Waker> discarded;
+        auto                f = fields.lock().unwrap_unchecked();
         if (f->terminal.is_consumed()) {
             rstd::panic { "async::Completion awaited after completion" };
         }
 
         if (f->terminal.is_ready()) {
-            f->waker = None();
+            discarded = f->waker.take();
             return Some(f->terminal.take());
         }
         if (f->terminal.is_closed()) {
             rstd::panic { "async::Completion awaited after close" };
         }
 
-        f->waker = Some(waker.clone());
+        discarded = register_terminal_waker(f->waker, waker);
         return None();
     }
 };

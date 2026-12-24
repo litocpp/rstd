@@ -21,13 +21,15 @@ struct ParseOptions {
 };
 
 /// Parses one JSON value from UTF-8 text.
-auto from_str(ref<str> input) -> ParseResult;
+auto from_str(ref<str> input) noexcept(! rstd::panic_::can_unwind) -> ParseResult;
 /// Parses one JSON value from UTF-8 text using explicit options.
-auto from_str(ref<str> input, ParseOptions options) -> ParseResult;
+auto from_str(ref<str> input, ParseOptions options) noexcept(! rstd::panic_::can_unwind)
+    -> ParseResult;
 /// Validates UTF-8 bytes and parses one JSON value.
-auto from_slice(slice<u8> input) -> ParseResult;
+auto from_slice(slice<u8> input) noexcept(! rstd::panic_::can_unwind) -> ParseResult;
 /// Validates UTF-8 bytes and parses one JSON value using explicit options.
-auto from_slice(slice<u8> input, ParseOptions options) -> ParseResult;
+auto from_slice(slice<u8> input, ParseOptions options) noexcept(! rstd::panic_::can_unwind)
+    -> ParseResult;
 
 } // namespace rstd::json
 
@@ -37,7 +39,9 @@ namespace rstd
 template<>
 struct Impl<str_::FromStr, json::Value> : ImplBase<json::Value> {
     using Err = json::Error;
-    static auto from_str(ref<str> input) -> json::ParseResult { return json::from_str(input); }
+    static auto from_str(ref<str> input) noexcept(! rstd::panic_::can_unwind) -> json::ParseResult {
+        return json::from_str(input);
+    }
 };
 
 } // namespace rstd

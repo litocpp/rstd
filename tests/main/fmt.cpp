@@ -6,6 +6,48 @@ using namespace rstd;
 using namespace rstd::literals;
 using rstd::prelude::String;
 
+static_assert(noexcept(rstd::format("{}", 1)) == ! panic_::can_unwind);
+static_assert(noexcept(rstd::format("{:x} {:?}",
+                                    mtp::declval<u64>(),
+                                    mtp::declval<const String&>())) == ! panic_::can_unwind);
+static_assert(noexcept(rstd::format("{}", mtp::declval<ref<str>>())) == ! panic_::can_unwind);
+static_assert(! noexcept(mtp::declval<fmt::Formatter&>().write_fmt({})));
+
+#if defined(__cpp_exceptions)
+struct ThrowingDebug {};
+template<>
+struct rstd::Impl<fmt::Debug, ThrowingDebug> : ImplBase<ThrowingDebug> {
+    auto fmt(fmt::Formatter&) const -> bool { throw 17; }
+};
+static_assert(! noexcept(rstd::format("{:?}", ThrowingDebug {})));
+static_assert(! noexcept(rstd::format("{} {:?} {}", 1, ThrowingDebug {}, 3)));
+
+TEST(Fmt, CustomDebugAndWriterPropagateExceptions) {
+    int error = 0;
+    try {
+        (void)rstd::format("{} {:?} {}", 1, ThrowingDebug {}, 3);
+    } catch (int code) {
+        error = code;
+    }
+    EXPECT_EQ(error, 17);
+    fmt::Formatter out(nullptr, [](void*, const uint8_t*, size_t) -> bool {
+        throw 23;
+    });
+    try {
+        auto value = u32(1);
+        (void)as<fmt::Display>(value).fmt(out);
+    } catch (int code) {
+        error = code;
+    }
+    EXPECT_EQ(error, 23);
+}
+#endif
+
+TEST(Fmt, OwnedLiteralEscapes) {
+    EXPECT_EQ(rstd::format("{{}}"), "{}"_str);
+    EXPECT_EQ(rstd::format(""), ""_str);
+}
+
 TEST(Fmt, Basic) {
     auto s = rstd::format("Hello, {}!", "world"_str);
     EXPECT_EQ(s, "Hello, world!"_str);

@@ -69,7 +69,7 @@ class [[safety::owner]] Box {
         m_ptr = Option<NonNull<T>> {};
     }
 
-    constexpr explicit Box(NonNull<T> ptr, A allocator)
+    constexpr explicit Box(NonNull<T> ptr, A allocator) noexcept(! rstd::panic_::can_unwind)
         : allocator_(rstd::move(allocator)), m_ptr(Some(ptr)) {
         if (! ptr) rstd::panic { "Box cannot be constructed from null" };
     }
@@ -191,7 +191,12 @@ public:
     /// \param in The value to box as a trait object.
     /// Returns `AllocError` on allocation failure without moving from the input.
     template<typename U>
-    static auto try_make_in(A allocator, U&& in) -> Result<Box, AllocError>
+    static auto try_make_in(A allocator, U&& in) noexcept(
+        noexcept(from_raw_in(T::from_ptr(mtp::declval<mut_ptr<mtp::rm_cvf<U>>>()),
+                             rstd::move(allocator))) &&
+        noexcept(as<Allocator>(allocator).allocate(mtp::declval<Layout>())) &&
+        noexcept(new (mtp::declval<mut_ptr<mtp::rm_cvf<U>>>().as_raw_ptr())
+                     mtp::rm_cvf<U>(rstd::forward<U>(in)))) -> Result<Box, AllocError>
         requires(! Impled<T, Sized>) && Impled<mtp::rm_cvf<U>, Sized> &&
                 mtp::dyn_traits<T>::template
     Impled<mtp::rm_cvf<U>> {
@@ -211,7 +216,9 @@ public:
     }
 
     template<typename U>
-    static auto make_in(A allocator, U&& in) -> Box
+    static auto make_in(A allocator, U&& in) noexcept(noexcept(try_make_in(rstd::move(allocator),
+                                                                           rstd::forward<U>(in))) &&
+                                                      ! rstd::panic_::can_unwind) -> Box
         requires(! Impled<T, Sized>) && Impled<mtp::rm_cvf<U>, Sized> &&
                 mtp::dyn_traits<T>::template
     Impled<mtp::rm_cvf<U>> {
@@ -221,14 +228,17 @@ public:
     }
 
     template<typename... Args>
-    static auto try_make(Args&&... args) -> Result<Box, AllocError>
+    static auto
+    try_make(Args&&... args) noexcept(noexcept(try_make_in(A {}, rstd::forward<Args>(args)...)))
+        -> Result<Box, AllocError>
         requires mtp::same_as<A, ::alloc::Global> &&
                  requires { try_make_in(A {}, rstd::forward<Args>(args)...); }
     {
         return try_make_in(A {}, rstd::forward<Args>(args)...);
     }
     template<typename... Args>
-    static auto make(Args&&... args) -> Box
+    static auto make(Args&&... args) noexcept(noexcept(make_in(A {}, rstd::forward<Args>(args)...)))
+        -> Box
         requires mtp::same_as<A, ::alloc::Global> &&
                  requires { try_make_in(A {}, rstd::forward<Args>(args)...); }
     {
@@ -266,7 +276,8 @@ public:
     /// The pointer must uniquely own a live value with valid metadata and the matching allocator.
     /// For an empty slice, the pointer may be aligned, non-null, dangling storage.
     [[unsafe]]
-    constexpr static auto from_raw_in(mut_ptr<T> raw, A allocator) -> Box {
+    constexpr static auto from_raw_in(mut_ptr<T> raw, A allocator) noexcept(
+        noexcept(Box { NonNull<T>::make_unchecked(raw), rstd::move(allocator) })) -> Box {
         [[unsafe]] { return Box { NonNull<T>::make_unchecked(raw), rstd::move(allocator) }; }
     }
     /// Transfers the allocation and its allocator. The pair does not destroy the payload.

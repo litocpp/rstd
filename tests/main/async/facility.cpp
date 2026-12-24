@@ -214,6 +214,35 @@ TEST(RstdAsyncFacility, ExecutorAwaitUsesOneExternalJob) {
     EXPECT_EQ(thread_id->load(std::memory_order_acquire), caller_id);
 }
 
+auto await_nested_timer() -> async::coro<void> {
+    co_await async::sleep(time::Duration::from_millis(u64(1)));
+}
+
+auto external_then_nested_timer(async::AnyExecutor executor) -> async::coro<bool> {
+    auto owner = thread::current().id();
+    if (! co_await executor || thread::current().id() == owner) co_return false;
+    co_await await_nested_timer();
+    co_return thread::current().id() == owner;
+}
+
+TEST(RstdAsyncFacility, NestedTimerReturnsExternalSegmentToRuntimeOwner) {
+    auto context  = async::LocalExecutorContext::make();
+    auto executor = async::AnyExecutor::from_executor(context.executor());
+    auto runtime  = async::RuntimeBuilder::multi_thread()
+                        .worker_threads(usize(1))
+                        .enable_time()
+                        .build()
+                        .unwrap();
+    auto joined   = runtime.spawn(external_then_nested_timer(executor.clone()));
+
+    auto ran = run_executor_until_finished(context, joined);
+    ASSERT_TRUE(joined.is_finished());
+    auto out = runtime.block_on(rstd::move(joined));
+    ASSERT_TRUE(out.is_ok());
+    EXPECT_TRUE(rstd::move(out).unwrap());
+    EXPECT_EQ(ran, usize { 1 });
+}
+
 TEST(RstdAsyncFacility, ConsecutiveExecutorAwaitsIssueDistinctJobs) {
     auto context  = async::LocalExecutorContext::make();
     auto executor = async::AnyExecutor::from_executor(context.executor());
@@ -229,6 +258,37 @@ TEST(RstdAsyncFacility, ConsecutiveExecutorAwaitsIssueDistinctJobs) {
     EXPECT_TRUE(rstd::move(out).unwrap());
     EXPECT_EQ(ran, usize { 2 });
     EXPECT_EQ(continuations->load(std::memory_order_relaxed), 2);
+}
+
+TEST(RstdAsyncFacility, FutureRepollDoesNotRepeatExecutorHandoff) {
+    auto context  = async::LocalExecutorContext::make();
+    auto executor = async::AnyExecutor::from_executor(context.executor());
+    auto count    = std::make_shared<std::atomic<int>>(0);
+    auto adapted  = await_executor_twice(executor.clone(), count).into_future();
+    auto cx       = task::Context { task::Waker::noop() };
+
+    ASSERT_TRUE(future::poll(adapted, cx).is_pending());
+    ASSERT_TRUE(future::poll(adapted, cx).is_pending());
+    EXPECT_EQ(context.run_ready(), usize(1));
+    ASSERT_TRUE(future::poll(adapted, cx).is_pending());
+    EXPECT_EQ(context.run_ready(), usize(1));
+    auto completed = future::poll(adapted, cx);
+    ASSERT_TRUE(completed.is_ready());
+    EXPECT_TRUE(rstd::move(completed).take());
+    EXPECT_EQ(count->load(std::memory_order_relaxed), 2);
+}
+
+TEST(RstdAsyncFacility, DroppedFutureIgnoresQueuedExecutorJob) {
+    auto context  = async::LocalExecutorContext::make();
+    auto executor = async::AnyExecutor::from_executor(context.executor());
+    auto count    = std::make_shared<std::atomic<int>>(0);
+    {
+        auto adapted = await_executor_twice(executor.clone(), count).into_future();
+        auto cx      = task::Context { task::Waker::noop() };
+        ASSERT_TRUE(future::poll(adapted, cx).is_pending());
+    }
+    EXPECT_EQ(context.run_ready(), usize(1));
+    EXPECT_EQ(count->load(std::memory_order_relaxed), 0);
 }
 
 TEST(RstdAsyncFacility, ClosedExecutorRejectsWithoutPostingJob) {

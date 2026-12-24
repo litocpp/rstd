@@ -8,7 +8,8 @@ using select_output_t = mtp::void_empty_t<future::future_output_t<F>>;
 
 template<typename F>
     requires Impled<mtp::rm_cvf<F>, future::Future<future::future_output_t<F>>>
-auto take_ready(task::Poll<future::future_output_t<F>>&& out) -> select_output_t<F> {
+auto take_ready(task::Poll<future::future_output_t<F>>&& out) noexcept(
+    noexcept(rstd::move(out).take())) -> select_output_t<F> {
     if constexpr (mtp::is_void<future::future_output_t<F>>) {
         rstd::move(out).take();
         return empty {};
@@ -34,15 +35,20 @@ private:
     Option<L> left_;
     Option<R> right_;
 
-    Either(Tag tag, Option<L> left, Option<R> right)
+    Either(Tag tag, Option<L> left, Option<R> right) noexcept(mtp::noex_move_v<Option<L>> &&
+                                                              mtp::noex_move_v<Option<R>>)
         : tag_(tag), left_(rstd::move(left)), right_(rstd::move(right)) {}
 
 public:
-    static auto Left(L value) -> Either {
+    static auto
+    Left(L value) noexcept(noexcept(Either(Tag::Left, Some(rstd::move(value)), None<R>())))
+        -> Either {
         return Either { Tag::Left, Some(rstd::move(value)), None<R>() };
     }
 
-    static auto Right(R value) -> Either {
+    static auto
+    Right(R value) noexcept(noexcept(Either(Tag::Right, None<L>(), Some(rstd::move(value)))))
+        -> Either {
         return Either { Tag::Right, None<L>(), Some(rstd::move(value)) };
     }
 
@@ -50,14 +56,16 @@ public:
     auto is_left() const noexcept -> bool { return tag_ == Tag::Left; }
     auto is_right() const noexcept -> bool { return tag_ == Tag::Right; }
 
-    auto unwrap_left() && -> L {
+    auto unwrap_left() && noexcept(! panic_::can_unwind &&
+                                   noexcept(rstd::move(left_).unwrap_unchecked())) -> L {
         if (! is_left()) {
             rstd::panic { "Either::unwrap_left called on Right" };
         }
         return rstd::move(left_).unwrap_unchecked();
     }
 
-    auto unwrap_right() && -> R {
+    auto unwrap_right() && noexcept(! panic_::can_unwind &&
+                                    noexcept(rstd::move(right_).unwrap_unchecked())) -> R {
         if (! is_right()) {
             rstd::panic { "Either::unwrap_right called on Left" };
         }
@@ -91,13 +99,15 @@ public:
             rstd::panic { "async::Select polled after completion" };
         }
 
-        auto out1 = future::poll(*value.f1, cx);
-        if (out1.is_ready()) {
-            auto selected   = take_ready<F1>(rstd::move(out1));
-            value.completed = true;
-            value.f1        = None<F1>();
-            value.f2        = None<F2>();
-            return task::Poll<Output>::Ready(Output::Left(rstd::move(selected)));
+        {
+            auto out1 = future::poll(*value.f1, cx);
+            if (out1.is_ready()) {
+                auto selected   = take_ready<F1>(rstd::move(out1));
+                value.completed = true;
+                value.f1        = None<F1>();
+                value.f2        = None<F2>();
+                return task::Poll<Output>::Ready(Output::Left(rstd::move(selected)));
+            }
         }
 
         auto out2 = future::poll(*value.f2, cx);

@@ -217,7 +217,8 @@ template<>
 struct AwaitableTraits<Sleep> {
     using Output = void;
 
-    static auto make_suspension(Sleep&& sleep) {
+    static auto make_suspension(Sleep&& sleep) noexcept(noexcept(AwaitSuspension<Sleep> {
+        rstd::move(sleep) })) {
         return AwaitSuspension<Sleep> { rstd::move(sleep) };
     }
 };

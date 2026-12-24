@@ -146,7 +146,8 @@ SmallString : public Clone::Members<SmallString<N, A>> {
     using ReserveError = ::alloc::collections::TryReserveError;
     Buffer bytes_;
 
-    explicit SmallString(Buffer bytes): bytes_(rstd::move(bytes)) {}
+    explicit SmallString(Buffer bytes) noexcept(rstd::mtp::noex_move_v<Buffer>)
+        : bytes_(rstd::move(bytes)) {}
 
 public:
     USE_TRAIT(SmallString)
@@ -159,12 +160,13 @@ public:
     SmallString(SmallString&&)                    = default;
     auto operator=(SmallString&&) -> SmallString& = default;
 
-    static auto make() -> SmallString
+    static auto make() noexcept(noexcept(SmallString())) -> SmallString
         requires rstd::mtp::init<A>
     {
         return {};
     }
-    static auto make_in(A allocator) -> SmallString {
+    static auto make_in(A allocator) noexcept(rstd::mtp::noex_move_v<A> &&
+                                              rstd::mtp::noex_move_v<Buffer>) -> SmallString {
         return SmallString(Buffer::make_in(rstd::move(allocator)));
     }
     static auto make(ref<str> text) -> SmallString

@@ -253,7 +253,7 @@ public:
         auto length = bytes.len();
         return Bytes(rstd::move(bytes).into_arc(), usize(), length);
     }
-    static auto copy_from_slice(rstd::slice<u8> src) -> Bytes {
+    static auto copy_from_slice(rstd::slice<u8> src) noexcept(! rstd::panic_::can_unwind) -> Bytes {
         if (src.is_empty()) return {};
         return copy_from_slice_in(src, ::alloc::Global {});
     }

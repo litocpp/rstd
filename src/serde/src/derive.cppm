@@ -13,9 +13,9 @@ struct Text {
     constexpr Text(const char (&input)[N]) {
         for (size_t i = 0; i < N; ++i) value[i] = input[i];
     }
-    constexpr auto size() const -> size_t { return N - 1; }
-    constexpr auto data() const -> const char* { return value; }
-    auto           view() const -> ref<str> {
+    constexpr auto size() const noexcept -> size_t { return N - 1; }
+    constexpr auto data() const noexcept -> const char* { return value; }
+    auto           view() const noexcept -> ref<str> {
         return ref<str>::from_raw_parts_unchecked(reinterpret_cast<const byte*>(value),
                                                   usize(N - 1));
     }
@@ -64,7 +64,17 @@ struct Member {
     }
 
     template<typename T>
-    static auto slot(T& value) {
+    static consteval bool slot_nothrow() {
+        using Names = slice<ref<str>>;
+        if constexpr (Policy == FieldPolicy::Defaulted)
+            return noexcept(DefaultedField<type>(
+                Name.view(), mtp::declval<Names&>(), rstd::move(mtp::declval<T&>().*Pointer)));
+        else
+            return noexcept(RequiredField<type>(Name.view(), mtp::declval<Names&>()));
+    }
+
+    template<typename T>
+    static auto slot(T& value) noexcept(slot_nothrow<T>()) {
         const array<ref<str>, sizeof...(Aliases)> names { Aliases.view()... };
         auto                                      aliases = names.as_slice();
         if constexpr (Policy == FieldPolicy::Defaulted)
@@ -73,7 +83,8 @@ struct Member {
             return RequiredField<type>(Name.view(), aliases);
     }
 
-    static auto unseeded_slot() {
+    static auto unseeded_slot() noexcept(
+        noexcept(OptionalField<type>(Name.view(), mtp::declval<slice<ref<str>>>()))) {
         const array<ref<str>, sizeof...(Aliases)> names { Aliases.view()... };
         return OptionalField<type>(Name.view(), names.as_slice());
     }
@@ -83,10 +94,13 @@ template<auto Pointer, Text Name, auto Factory, Text... Aliases>
 struct DefaultedMember : Member<Pointer, Name, FieldPolicy::Defaulted, Aliases...> {
     using type = typename MemberValue<decltype(Pointer)>::type;
 
-    static auto default_value() -> type { return type(Factory()); }
+    static auto default_value() noexcept(noexcept(type(Factory()))) -> type {
+        return type(Factory());
+    }
 
     template<typename T>
-    static auto slot(T&) {
+    static auto slot(T&) noexcept(noexcept(
+        DefaultFactoryField<type, Factory>(Name.view(), mtp::declval<slice<ref<str>>>()))) {
         const array<ref<str>, sizeof...(Aliases)> names { Aliases.view()... };
         return DefaultFactoryField<type, Factory>(Name.view(), names.as_slice());
     }
@@ -100,12 +114,18 @@ struct DecodedMember {
 template<typename... Members>
 struct RecordValues : DecodedMember<Members>... {
     template<typename Field>
-    auto field() -> Option<typename Field::type>& {
+    auto field() noexcept -> Option<typename Field::type>& {
         return static_cast<DecodedMember<Field>&>(*this).value;
     }
 
+    template<auto Pointer>
+    static constexpr bool take_member_nothrow =
+        noexcept(mtp::declval<Option<typename MemberValue<decltype(Pointer)>::type>&>()
+                     .take()
+                     .unwrap_unchecked());
+
     template<auto Pointer, typename First, typename... Rest>
-    auto take_member() {
+    auto take_member() noexcept(take_member_nothrow<Pointer>) {
         if constexpr (mtp::same_as<mtp::rm_cvf<decltype(Pointer)>,
                                    mtp::rm_cvf<decltype(First::pointer)>>) {
             if constexpr (Pointer == First::pointer)
@@ -118,7 +138,7 @@ struct RecordValues : DecodedMember<Members>... {
     }
 
     template<auto Pointer>
-    auto take() {
+    auto take() noexcept(take_member_nothrow<Pointer>) {
         return take_member<Pointer, Members...>();
     }
 };
@@ -134,12 +154,51 @@ struct RecordDefinition {
     using values_type = RecordValues<Members...>;
 
     template<typename Function>
-    static constexpr void fields(Function function) {
+    static constexpr void
+    fields(Function function) noexcept(noexcept((function.template operator()<Members>(), ...))) {
         (function.template operator()<Members>(), ...);
     }
 
+private:
+    template<typename Field, typename Map, typename Status>
+    static consteval bool write_nothrow() {
+        if constexpr (Field::policy == FieldPolicy::Skip)
+            return true;
+        else
+            return noexcept(mtp::declval<Status&>() =
+                                field(mtp::declval<Map&>(),
+                                      Field::name.view(),
+                                      mtp::declval<const T&>().*Field::pointer));
+    }
+
+    template<typename S>
+    static consteval bool serialize_nothrow() {
+        if constexpr (! requires {
+                          typename S::map_type;
+                          typename S::value_type;
+                      })
+            return false;
+        else {
+            using Map    = typename S::map_type;
+            using Error  = typename S::error_type;
+            using Status = Result<empty, Error>;
+            return requires(S& sink, Map& map) {
+                requires mtp::same_as<typename S::result_type,
+                                      Result<typename S::value_type, Error>>;
+                { sink.begin_map(usize(size_t {})) } noexcept -> mtp::same_as<Result<Map, Error>>;
+                { map.end() } noexcept -> mtp::same_as<typename S::result_type>;
+                requires serde::error_transfer_nothrow<Error>;
+                requires mtp::noex_drop_v<Map>;
+                { mtp::declval<Result<Map, Error>&>().unwrap_unchecked() } noexcept;
+                requires(write_nothrow<Members, Map, Status>() && ...);
+            };
+        }
+    }
+
+public:
     template<typename Serializer>
-    static auto serialize(Serializer& serializer, const T& value) ->
+    static auto serialize(Serializer& serializer,
+                          const T&    value) noexcept(serialize_nothrow<Serializer>()) ->
         typename Serializer::result_type {
         auto started =
             serializer.begin_map(usize((size_t {} + ... + (Members::policy != FieldPolicy::Skip))));
@@ -157,12 +216,26 @@ struct RecordDefinition {
     }
 
     template<size_t I, typename D>
-    static auto take_fields(D&, T&) -> Result<empty, typename D::error_type> {
+    static auto take_fields(D&, T&) noexcept -> Result<empty, typename D::error_type> {
         return Ok(empty {});
     }
 
     template<bool Inherit, typename D, typename... Slots>
-    static auto parse_slots(D& source, Slots&... slots) -> Result<empty, typename D::error_type> {
+    static consteval bool parse_nothrow() {
+        if constexpr (sizeof...(Slots) == 0)
+            return false;
+        else if constexpr (Inherit)
+            return noexcept(
+                deserialize_record(mtp::declval<D&>(), Unknown, mtp::declval<Slots&>()...));
+        else
+            return noexcept(deserialize_record(
+                mtp::declval<D&>(), DeclaredRecordPolicy { Unknown }, mtp::declval<Slots&>()...));
+    }
+
+    template<bool Inherit, typename D, typename... Slots>
+    static auto parse_slots(D& source,
+                            Slots&... slots) noexcept(parse_nothrow<Inherit, D, Slots...>())
+        -> Result<empty, typename D::error_type> {
         if constexpr (sizeof...(Slots) != 0) {
             if constexpr (Inherit)
                 return deserialize_record(source, Unknown, slots...);
@@ -225,9 +298,45 @@ struct RecordDefinition {
         }
     }
 
+    template<size_t I, bool Inherit, class D, class... Slots>
+    static consteval bool constructed_read_nothrow() {
+        if constexpr (I == sizeof...(Members))
+            return parse_nothrow<Inherit, D, Slots...>();
+        else {
+            using Field = mtp::tuple_element<I, tuple<Members...>>;
+            if constexpr (Field::policy == FieldPolicy::Skip)
+                return constructed_read_nothrow<I + 1, Inherit, D, Slots...>();
+            else {
+                using Slot  = decltype(Field::unseeded_slot());
+                using Value = Option<typename Field::type>;
+                if constexpr (Field::policy == FieldPolicy::Required) {
+                    if constexpr (! requires(D& source) {
+                                      {
+                                          source.missing_field(Field::name.view())
+                                      } noexcept -> mtp::same_as<typename D::error_type>;
+                                  })
+                        return false;
+                } else {
+                    if constexpr (requires { Field::default_value(); })
+                        if constexpr (! noexcept(mtp::declval<Value&>() =
+                                                     Some(Field::default_value())))
+                            return false;
+                    if constexpr (! noexcept(mtp::declval<T&>().*Field::pointer =
+                                                 mtp::declval<Value&&>().unwrap_unchecked()))
+                        return false;
+                }
+                return ! mtp::is_ref<Slot> && noexcept(Field::unseeded_slot()) &&
+                       noexcept(mtp::declval<Value&>() = mtp::declval<Slot&>().take()) &&
+                       constructed_read_nothrow<I + 1, Inherit, D, Slots..., Slot>();
+            }
+        }
+    }
+
     template<bool Inherit, typename D, typename Construct>
-    static auto deserialize_constructed(D& source, Construct construct)
-        -> Result<T, typename D::error_type> {
+    static auto deserialize_constructed(D& source, Construct construct) noexcept(
+        noexcept(values_type {}) && constructed_read_nothrow<0, Inherit, D>() &&
+        noexcept(construct(mtp::declval<values_type&>())) && mtp::noex_move_v<T> &&
+        error_transfer_nothrow<typename D::error_type>) -> Result<T, typename D::error_type> {
         values_type values;
         auto        parsed = read_constructed<0, Inherit>(source, values);
         if (parsed.is_err()) return Err(rstd::move(parsed).unwrap_err_unchecked());
@@ -242,9 +351,35 @@ struct RecordDefinition {
         return Ok(rstd::move(value));
     }
 
+private:
+    template<size_t I, typename D>
+    static consteval bool take_nothrow() {
+        return true;
+    }
+
     template<size_t I, typename D, typename First, typename... Rest>
-    static auto take_fields(D& source, T& value, First& first, Rest&... rest)
-        -> Result<empty, typename D::error_type> {
+    static consteval bool take_nothrow() {
+        using Field = mtp::tuple_element<I, tuple<Members...>>;
+        if constexpr (Field::policy == FieldPolicy::Skip)
+            return take_nothrow<I + 1, D, First, Rest...>();
+        else if constexpr (Field::policy == FieldPolicy::Defaulted)
+            return noexcept(mtp::declval<T&>().*Field::pointer = mtp::declval<First&>().take()) &&
+                   take_nothrow<I + 1, D, Rest...>();
+        else {
+            using Decoded = Result<typename Field::type, typename D::error_type>;
+            return requires(T& output, D& source, First& first, Decoded& decoded) {
+                { first.take(source) } noexcept -> mtp::same_as<Decoded>;
+                { output.*Field::pointer = rstd::move(decoded).unwrap_unchecked() } noexcept;
+                requires serde::error_transfer_nothrow<typename D::error_type>;
+                requires take_nothrow<I + 1, D, Rest...>();
+            };
+        }
+    }
+
+public:
+    template<size_t I, typename D, typename First, typename... Rest>
+    static auto take_fields(D& source, T& value, First& first, Rest&... rest) noexcept(
+        take_nothrow<I, D, First, Rest...>()) -> Result<empty, typename D::error_type> {
         using Field = mtp::tuple_element<I, tuple<Members...>>;
         if constexpr (Field::policy == FieldPolicy::Skip) {
             return take_fields<I + 1>(source, value, first, rest...);
@@ -260,34 +395,76 @@ struct RecordDefinition {
         }
     }
 
-    template<size_t I, bool Inherit, typename Deserializer, typename... Slots>
-    static auto read_with_policy(Deserializer& deserializer, T& value, Slots&... slots)
-        -> Result<empty, typename Deserializer::error_type> {
-        if constexpr (I == sizeof...(Members)) {
-            auto result = parse_slots<Inherit>(deserializer, slots...);
-            if (result.is_err()) return result;
-            return take_fields<0>(deserializer, value, slots...);
-        } else {
+private:
+    template<size_t I, bool Inherit, class D, class... Slots>
+    static consteval bool read_nothrow() {
+        if constexpr (I == sizeof...(Members))
+            return parse_nothrow<Inherit, D, Slots...>() && take_nothrow<0, D, Slots...>();
+        else {
             using Field = mtp::tuple_element<I, tuple<Members...>>;
-            if constexpr (Field::policy == FieldPolicy::Skip) {
-                return read_with_policy<I + 1, Inherit>(deserializer, value, slots...);
-            } else {
-                static_assert(__is_assignable(typename Field::type&, typename Field::type&&),
-                              "serde derived fields must be move assignable");
-                auto slot = Field::slot(value);
-                return read_with_policy<I + 1, Inherit>(deserializer, value, slots..., slot);
+            if constexpr (Field::policy == FieldPolicy::Skip)
+                return read_nothrow<I + 1, Inherit, D, Slots...>();
+            else {
+                using Slot = decltype(Field::slot(mtp::declval<T&>()));
+                return ! mtp::is_ref<Slot> && noexcept(Field::slot(mtp::declval<T&>())) &&
+                       read_nothrow<I + 1, Inherit, D, Slots..., Slot>();
             }
         }
     }
 
+    template<size_t I>
+    struct ReadSlot {
+        using Field = mtp::tuple_element<I, tuple<Members...>>;
+        static_assert(__is_assignable(typename Field::type&, typename Field::type&&),
+                      "serde derived fields must be move assignable");
+        decltype(Field::slot(mtp::declval<T&>())) field;
+    };
+
+    template<size_t... I>
+    struct ReadSlots : ReadSlot<I>... {};
+
+    template<size_t I, size_t... Active>
+    static consteval auto slot_indices() {
+        if constexpr (I == sizeof...(Members))
+            return mtp::index_sequence<Active...> {};
+        else if constexpr (mtp::tuple_element<I, tuple<Members...>>::policy == FieldPolicy::Skip)
+            return slot_indices<I + 1, Active...>();
+        else
+            return slot_indices<I + 1, Active..., I>();
+    }
+
+    template<size_t Start, bool Inherit, size_t... I, typename D, typename... Slots>
+    static auto read_slots(mtp::index_sequence<I...>,
+                           D& source,
+                           T& value,
+                           Slots&... slots) noexcept(read_nothrow<Start, Inherit, D, Slots...>())
+        -> Result<empty, typename D::error_type> {
+        ReadSlots<I...> storage { { ReadSlot<I>::Field::slot(value) }... };
+        auto result = parse_slots<Inherit>(source, slots..., storage.ReadSlot<I>::field...);
+        if (result.is_err()) return result;
+        return take_fields<0>(source, value, slots..., storage.ReadSlot<I>::field...);
+    }
+
+public:
+    template<size_t I, bool Inherit, typename Deserializer, typename... Slots>
+    static auto read_with_policy(Deserializer& deserializer, T& value, Slots&... slots) noexcept(
+        read_nothrow<I, Inherit, Deserializer, Slots...>())
+        -> Result<empty, typename Deserializer::error_type> {
+        return read_slots<I, Inherit>(slot_indices<I>(), deserializer, value, slots...);
+    }
+
     template<size_t I, typename Deserializer, typename... Slots>
-    static auto read(Deserializer& deserializer, T& value, Slots&... slots)
+    static auto read(Deserializer& deserializer,
+                     T&            value,
+                     Slots&... slots) noexcept(read_nothrow<I, true, Deserializer, Slots...>())
         -> Result<empty, typename Deserializer::error_type> {
         return read_with_policy<I, true>(deserializer, value, slots...);
     }
 
     template<typename Deserializer>
-    static auto deserialize_with_defaults(Deserializer& deserializer, T value)
+    static auto deserialize_with_defaults(Deserializer& deserializer, T value) noexcept(
+        noexcept(read<0>(deserializer, value)) &&
+        error_transfer_nothrow<typename Deserializer::error_type> && mtp::noex_move_v<T>)
         -> Result<T, typename Deserializer::error_type> {
         auto result = read<0>(deserializer, value);
         if (result.is_err()) return Err(rstd::move(result).unwrap_err_unchecked());
@@ -295,14 +472,17 @@ struct RecordDefinition {
     }
 
     template<typename Deserializer>
-    static auto deserialize(Deserializer& deserializer)
+    static auto deserialize(Deserializer& deserializer) noexcept(
+        noexcept(deserialize_with_defaults(deserializer, T {})))
         -> Result<T, typename Deserializer::error_type> {
         static_assert(__is_aggregate(T), "serde derive requires an aggregate");
         return deserialize_with_defaults(deserializer, T {});
     }
 
     template<typename Deserializer>
-    static auto deserialize_declared(Deserializer& deserializer)
+    static auto deserialize_declared(Deserializer& deserializer) noexcept(
+        noexcept(T {}) && noexcept(read_with_policy<0, false>(deserializer, mtp::declval<T&>())) &&
+        error_transfer_nothrow<typename Deserializer::error_type> && mtp::noex_move_v<T>)
         -> Result<T, typename Deserializer::error_type> {
         static_assert(__is_aggregate(T), "serde derive requires an aggregate");
         T    value {};
@@ -321,8 +501,20 @@ template<typename Base, auto Construct>
 struct ConstructedRecordDefinition : Base {
     using model_type = typename Base::model_type;
 
+    template<bool Inherit, typename D>
+    static consteval bool decode_nothrow() {
+        if constexpr (! __is_constructible(model_type))
+            return noexcept(
+                Base::template deserialize_constructed<Inherit>(mtp::declval<D&>(), Construct));
+        else if constexpr (Inherit)
+            return noexcept(Base::deserialize(mtp::declval<D&>()));
+        else
+            return noexcept(Base::deserialize_declared(mtp::declval<D&>()));
+    }
+
     template<typename D>
-    static auto deserialize(D& source) -> Result<model_type, typename D::error_type> {
+    static auto deserialize(D& source) noexcept(decode_nothrow<true, D>())
+        -> Result<model_type, typename D::error_type> {
         // Preserve existing initializer timing whenever a seed can be constructed.
         if constexpr (__is_constructible(model_type))
             return Base::deserialize(source);
@@ -331,7 +523,8 @@ struct ConstructedRecordDefinition : Base {
     }
 
     template<typename D>
-    static auto deserialize_declared(D& source) -> Result<model_type, typename D::error_type> {
+    static auto deserialize_declared(D& source) noexcept(decode_nothrow<false, D>())
+        -> Result<model_type, typename D::error_type> {
         if constexpr (__is_constructible(model_type))
             return Base::deserialize_declared(source);
         else
@@ -349,8 +542,18 @@ struct ValidatedDefinition : Base {
         "serde validator must return Result<empty, ref<str>> for const model_type&");
 
     template<typename D>
-    static auto finish(D& source, Result<model_type, typename D::error_type> decoded)
-        -> Result<model_type, typename D::error_type> {
+    static constexpr bool finish_nothrow = requires(D& source, Result<empty, ref<str>>& checked) {
+        { Validate(mtp::declval<const model_type&>()) } noexcept;
+        {
+            source.invalid_value(checked.unwrap_err_unchecked())
+        } noexcept -> mtp::same_as<typename D::error_type>;
+        requires mtp::noex_move_v<model_type>;
+        requires error_transfer_nothrow<typename D::error_type>;
+    };
+
+    template<typename D>
+    static auto finish(D& source, Result<model_type, typename D::error_type> decoded) noexcept(
+        finish_nothrow<D>) -> Result<model_type, typename D::error_type> {
         if (decoded.is_err()) return Err(rstd::move(decoded).unwrap_err_unchecked());
         auto value   = rstd::move(decoded).unwrap_unchecked();
         auto checked = Validate(static_cast<const model_type&>(value));
@@ -359,17 +562,21 @@ struct ValidatedDefinition : Base {
     }
 
     template<typename D>
-    static auto deserialize(D& source) -> Result<model_type, typename D::error_type> {
+    static auto deserialize(D& source) noexcept(noexcept(finish(source, Base::deserialize(source))))
+        -> Result<model_type, typename D::error_type> {
         return finish(source, Base::deserialize(source));
     }
 
     template<typename D>
-    static auto deserialize_declared(D& source) -> Result<model_type, typename D::error_type> {
+    static auto deserialize_declared(D& source) noexcept(
+        noexcept(finish(source, Base::deserialize_declared(source))))
+        -> Result<model_type, typename D::error_type> {
         return finish(source, Base::deserialize_declared(source));
     }
 
     template<typename D>
-    static auto deserialize_with_defaults(D& source, model_type value)
+    static auto deserialize_with_defaults(D& source, model_type value) noexcept(
+        noexcept(finish(source, Base::deserialize_with_defaults(source, rstd::move(value)))))
         -> Result<model_type, typename D::error_type> {
         return finish(source, Base::deserialize_with_defaults(source, rstd::move(value)));
     }
@@ -1136,11 +1343,45 @@ using Definition = decltype(rstd_serde_definition(static_cast<T*>(nullptr)));
 namespace rstd
 {
 
+template<typename Codec,
+         typename Op,
+         typename T,
+         serde::Text               Name,
+         serde::Direction          Mode,
+         serde::UnknownFieldPolicy Unknown,
+         typename... Members,
+         typename... Seen>
+inline constexpr bool record_acyclic<Codec,
+                                     Op,
+                                     serde::RecordDefinition<T, Name, Mode, Unknown, Members...>,
+                                     Seen...> =
+    ((Members::policy == serde::FieldPolicy::Skip ||
+      sequence_acyclic<Codec, Op, typename Members::type, Seen...>) &&
+     ...);
+
+template<class Codec, class Op, class Base, auto Construct, class... Seen>
+inline constexpr bool
+    record_acyclic<Codec, Op, serde::ConstructedRecordDefinition<Base, Construct>, Seen...> =
+        record_acyclic<Codec, Op, Base, Seen...>;
+
+template<class Codec, class Op, class Base, auto Validate, class... Seen>
+inline constexpr bool
+    record_acyclic<Codec, Op, serde::ValidatedDefinition<Base, Validate>, Seen...> =
+        record_acyclic<Codec, Op, Base, Seen...>;
+
 template<serde::Derived T>
     requires serde::Definition<T>::serializable
 struct Impl<serde::Serialize, T> {
     template<typename Serializer>
-    static auto serialize(Serializer& serializer, const T& value) ->
+    static constexpr bool serialize_nothrow = requires(Serializer& serializer, const T& value) {
+        {
+            serde::Definition<T>::serialize(serializer, value)
+        } noexcept -> mtp::same_as<typename Serializer::result_type>;
+    };
+
+    template<typename Serializer>
+    static auto serialize(Serializer& serializer,
+                          const T&    value) noexcept(serialize_nothrow<Serializer>) ->
         typename Serializer::result_type {
         return serde::Definition<T>::serialize(serializer, value);
     }
@@ -1148,8 +1389,14 @@ struct Impl<serde::Serialize, T> {
 template<serde::Derived T>
     requires serde::Definition<T>::deserializable
 struct Impl<serde::Deserialize, T> {
+    template<typename D>
+    static constexpr bool decode_nothrow = requires(D& source) {
+        {
+            serde::Definition<T>::deserialize(source)
+        } noexcept -> mtp::same_as<Result<T, typename D::error_type>>;
+    };
     template<typename Deserializer>
-    static auto deserialize(Deserializer& deserializer)
+    static auto deserialize(Deserializer& deserializer) noexcept(decode_nothrow<Deserializer>)
         -> Result<T, typename Deserializer::error_type> {
         return serde::Definition<T>::deserialize(deserializer);
     }

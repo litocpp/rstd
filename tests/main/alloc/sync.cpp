@@ -78,8 +78,12 @@ concept HasOpaqueRaw = requires(T raw, rstd::voidp pointer) {
 static_assert(sizeof(Arc<int>) == sizeof(rstd::mut_ptr<int>));
 static_assert(sizeof(Weak<int>) == sizeof(rstd::mut_ptr<int>));
 static_assert(sizeof(ArcDyn) == sizeof(ArcDynPtr));
+static_assert(noexcept(rstd::declval<ArcDynPtr>().metadata()->drop(nullptr)));
 static_assert(sizeof(ArcDynWeak) == sizeof(ArcDynPtr));
 static_assert(sizeof(ArcDynRaw) == sizeof(ArcDynPtr));
+static_assert(noexcept(Arc<int>::try_make(1)) == ! rstd::panic_::can_unwind);
+static_assert(noexcept(ArcDyn::try_make(ArcDynEmptyPayload {})) == ! rstd::panic_::can_unwind);
+static_assert(! noexcept(Arc<ArcDynPayload>::try_make(rstd::declval<int&>(), 1)));
 static_assert(CanMakeArc<ArcDyn, ArcDynPayload>);
 static_assert(! CanMakeArc<ArcDyn, ArcDynNoTrait>);
 static_assert(! CanTryUnwrap<ArcDyn>);

@@ -3,6 +3,7 @@ module;
 #include <rstd/enum.hpp>
 export module rstd.core:result;
 import :num.types;
+import :forward;
 import :enum_;
 export import :clone;
 export import :fmt;
@@ -80,7 +81,8 @@ export using result::Err;
 } // namespace rstd
 
 [[gnu::cold]] [[noreturn]]
-auto unwrap_failed(ref<str> msg, rstd::source_location loc) -> void {
+auto unwrap_failed(ref<str> msg, rstd::source_location loc) noexcept(! rstd::panic_::can_unwind)
+    -> void {
     rstd::panic_message(msg, loc);
 }
 
@@ -122,7 +124,7 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result {
 
     template<rstd::int32_t I, typename U>
         requires mtp::same_as<mtp::rm_cvf<U>, Result<T, E>>
-    static constexpr decltype(auto) _get(U&& self) {
+    static constexpr decltype(auto) _get(U&& self) noexcept {
         using traits = result_traits<decltype(self)>;
         if constexpr (I == 0) {
             if constexpr (mtp::is_ref<T>) {
@@ -140,32 +142,32 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result {
     }
 
     template<rstd::int32_t I>
-    constexpr decltype(auto) _get() & {
+    constexpr decltype(auto) _get() & noexcept {
         return _get<I>(*this);
     }
 
     template<rstd::int32_t I>
-    constexpr decltype(auto) _get() && {
+    constexpr decltype(auto) _get() && noexcept {
         return _get<I>(rstd::move(*this));
     }
 
     template<rstd::int32_t I>
-    constexpr decltype(auto) _get() const& {
+    constexpr decltype(auto) _get() const& noexcept {
         return _get<I>(*this);
     }
     template<rstd::int32_t I>
-    constexpr decltype(auto) _get() const&& {
+    constexpr decltype(auto) _get() const&& noexcept {
         return _get<I>(rstd::move(*this));
     }
 
     template<rstd::int32_t I>
-    constexpr decltype(auto) _get_move() {
+    constexpr decltype(auto) _get_move() noexcept {
         return _get<I>(rstd::move(*this));
     }
 
     template<typename V>
     [[nodiscard]]
-    static constexpr auto make_ok(V&& val) -> storage_type {
+    static constexpr auto make_ok(V&& val) noexcept(mtp::noex_init_v<T, V>) -> storage_type {
         if constexpr (mtp::is_ref<T>) {
             return storage_type(ok_index, rstd::addressof(val));
         } else {
@@ -175,7 +177,7 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result {
 
     template<typename V>
     [[nodiscard]]
-    static constexpr auto make_err(V&& err) -> storage_type {
+    static constexpr auto make_err(V&& err) noexcept(mtp::noex_init_v<E, V>) -> storage_type {
         if constexpr (mtp::is_ref<E>) {
             return storage_type(err_index, rstd::addressof(err));
         } else {
@@ -183,7 +185,9 @@ class [[clang::annotate("safety::borrow_carrier", 0, 1)]] Result {
         }
     }
 
-    static constexpr auto move_storage(Result&& other) -> storage_type {
+    static constexpr auto move_storage(Result&& other) noexcept(mtp::noex_move_v<union_value_t> &&
+                                                                mtp::noex_move_v<union_error_t>)
+        -> storage_type {
         if (other.is_ok()) {
             return make_ok(Result::template _get<0>(rstd::move(other)));
         }
@@ -355,20 +359,20 @@ public:
 
     /// Converts from `Result<T, E>` to `Option<T>`, discarding the error if any.
     /// \return `Some(value)` if `Ok`, otherwise `None`.
-    auto ok() -> Option<T> {
+    auto ok() noexcept(noexcept(rstd::Some<T>(_get_move<0>()))) -> Option<T> {
         if (is_ok()) {
-            return rstd::Some(_get_move<0>());
+            return rstd::Some<T>(_get_move<0>());
         } else
-            return rstd::None();
+            return rstd::None<T>();
     }
 
     /// Converts from `Result<T, E>` to `Option<E>`, discarding the success value if any.
     /// \return `Some(error)` if `Err`, otherwise `None`.
-    auto err() -> Option<E> {
+    auto err() noexcept(noexcept(rstd::Some<E>(_get_move<1>()))) -> Option<E> {
         if (is_err()) {
-            return rstd::Some(_get_move<1>());
+            return rstd::Some<E>(_get_move<1>());
         } else
-            return rstd::None();
+            return rstd::None<E>();
     }
 
     /// Maps a `Result<T, E>` to `Result<U, E>` by applying a function to the `Ok` value.
@@ -453,7 +457,9 @@ public:
     /// \param loc The automatically captured caller location.
     /// \return The contained `Ok` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
-    auto expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) -> T {
+    auto
+    expect(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) noexcept(
+        ! rstd::panic_::can_unwind && rstd::noex_return_v<T>) -> T {
         if (is_err()) [[unlikely]] {
             unwrap_failed(msg, loc);
         }
@@ -464,7 +470,8 @@ public:
     /// \param loc The automatically captured caller location.
     /// \return The contained `Ok` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
-    constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) -> T {
+    constexpr auto unwrap(rstd::source_location loc = rstd::source_location::current()) noexcept(
+        ! rstd::panic_::can_unwind && rstd::noex_return_v<T>) -> T {
         if (is_err()) [[unlikely]] {
             using namespace rstd::literals;
             unwrap_failed("called `Result::unwrap()` on an `Err` value"_str, loc);
@@ -489,8 +496,9 @@ public:
     /// \param loc The automatically captured caller location.
     /// \return The contained `Err` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
-    auto expect_err(ref<str> msg, rstd::source_location loc = rstd::source_location::current())
-        -> E {
+    auto
+    expect_err(ref<str> msg, rstd::source_location loc = rstd::source_location::current()) noexcept(
+        ! rstd::panic_::can_unwind && rstd::noex_return_v<E>) -> E {
         if (is_ok()) [[unlikely]] {
             unwrap_failed(msg, loc);
         }
@@ -501,7 +509,9 @@ public:
     /// \param loc The automatically captured caller location.
     /// \return The contained `Err` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
-    constexpr auto unwrap_err(rstd::source_location loc = rstd::source_location::current()) -> E {
+    constexpr auto
+    unwrap_err(rstd::source_location loc = rstd::source_location::current()) noexcept(
+        ! rstd::panic_::can_unwind && rstd::noex_return_v<E>) -> E {
         if (is_ok()) [[unlikely]] {
             using namespace rstd::literals;
             unwrap_failed("called `Result::unwrap_err()` on an `Ok` value"_str, loc);
@@ -576,7 +586,7 @@ public:
     /// Returns the contained `Ok` value without checking. Undefined behavior if `Err`.
     /// \return The contained `Ok` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Ok.value", "")]]
-    constexpr auto unwrap_unchecked() -> T {
+    constexpr auto unwrap_unchecked() noexcept(rstd::noex_return_v<T>) -> T {
         if (is_ok()) {
             return _get_move<0>();
         } else {
@@ -587,7 +597,7 @@ public:
     /// Returns the contained `Err` value without checking. Undefined behavior if `Ok`.
     /// \return The contained `Err` value.
     [[clang::annotate("safety::borrow_transfer", -1, "Err.error", "")]]
-    constexpr auto unwrap_err_unchecked() -> E {
+    constexpr auto unwrap_err_unchecked() noexcept(rstd::noex_return_v<E>) -> E {
         if (is_err()) {
             return _get_move<1>();
         } else {
@@ -720,7 +730,7 @@ private:
 /// \return A `Result<T, TErr>` in the `Ok` state.
 template<typename T, typename TErr>
 [[clang::annotate("safety::borrow_transfer", 0, "", "Ok.value")]]
-constexpr auto Ok(T&& val) -> Result<T, TErr> {
+constexpr auto Ok(T&& val) noexcept(mtp::noex_init_v<T, T>) -> Result<T, TErr> {
     return { rstd::forward<T>(val), ok_tag {} };
 }
 
@@ -731,7 +741,7 @@ constexpr auto Ok(T&& val) -> Result<T, TErr> {
 /// \return A `Result<T, TErr>` in the `Err` state.
 template<typename TErr, typename T>
 [[clang::annotate("safety::borrow_transfer", 0, "", "Err.error")]]
-constexpr auto Err(TErr&& val) -> Result<T, TErr> {
+constexpr auto Err(TErr&& val) noexcept(mtp::noex_init_v<TErr, TErr>) -> Result<T, TErr> {
     return { rstd::forward<TErr>(val), err_tag {} };
 }
 } // namespace rstd::result

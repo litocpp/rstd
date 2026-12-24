@@ -254,9 +254,9 @@ consteval bool trait_api_entry_matches() {
         using P2 = typename F2::primary;
 
         return trait_member_primary_compatible<Trait, P1, P2> &&
-               mtp::same_as<typename F1::to_dyn, typename F2::to_dyn>;
+               mtp::convertible_to<typename F2::to_dyn, typename F1::to_dyn>;
     } else {
-        return mtp::same_as<Expected, Actual>;
+        return mtp::convertible_to<Actual, Expected>;
     }
 }
 

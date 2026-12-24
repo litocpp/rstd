@@ -16,37 +16,49 @@ class ValueSequenceSerializer;
 class ValueMapSerializer;
 class ValueEnumAccess;
 
+template<typename S, typename T>
+inline constexpr bool encode_nothrow = requires(S& sink, const T& value) {
+    { serde::serialize(sink, value) } noexcept -> mtp::same_as<typename S::result_type>;
+};
+
 class ValueSerializer {
     serde::DataPath path_;
 
 public:
-    using value_type    = Value;
-    using error_type    = serde::Error;
-    using result_type   = Result<Value, serde::Error>;
-    using sequence_type = ValueSequenceSerializer;
-    using map_type      = ValueMapSerializer;
+    using value_type              = Value;
+    using error_type              = serde::Error;
+    using result_type             = Result<Value, serde::Error>;
+    using sequence_type           = ValueSequenceSerializer;
+    using direct_sequence_element = Value;
+    using map_type                = ValueMapSerializer;
 
     ValueSerializer() = default;
-    explicit ValueSerializer(serde::DataPath path): path_(rstd::move(path)) {}
+    explicit ValueSerializer(serde::DataPath path) noexcept: path_(rstd::move(path)) {}
 
-    auto serialize_none() -> result_type { return Ok(Value::Null()); }
-    auto serialize_unit() -> result_type { return Ok(Value::Null()); }
-    auto serialize_bool(bool value) -> result_type { return Ok(Value::Bool(value)); }
-    auto serialize_i64(i64 value) -> result_type {
+    auto serialize_none() noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return Ok(Value::Null());
+    }
+    auto serialize_unit() noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return Ok(Value::Null());
+    }
+    auto serialize_bool(bool value) noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return Ok(Value::Bool(value));
+    }
+    auto serialize_i64(i64 value) noexcept(! rstd::panic_::can_unwind) -> result_type {
         return Ok(Value::Number(Number::from_i64(value)));
     }
-    auto serialize_u64(u64 value) -> result_type {
+    auto serialize_u64(u64 value) noexcept(! rstd::panic_::can_unwind) -> result_type {
         return Ok(Value::Number(Number::from_u64(value)));
     }
-    auto serialize_f64(f64 value) -> result_type {
+    auto serialize_f64(f64 value) noexcept(! rstd::panic_::can_unwind) -> result_type {
         auto number = Number::from_f64(value);
         if (number.is_none()) return Err(invalid_value("JSON numbers must be finite"_str));
         return Ok(Value::Number(rstd::move(number).unwrap_unchecked()));
     }
-    auto serialize_string(ref<str> value) -> result_type {
+    auto serialize_string(ref<str> value) noexcept(! rstd::panic_::can_unwind) -> result_type {
         return Ok(Value::String(String::make(value)));
     }
-    auto serialize_bytes(slice<u8> value) -> result_type {
+    auto serialize_bytes(slice<u8> value) noexcept(! rstd::panic_::can_unwind) -> result_type {
         auto bytes = Array::with_capacity(value.len());
         for (auto byte : value) {
             bytes.push(Value::Number(Number::from_u64(rstd::as_cast<u64>(byte))));
@@ -55,16 +67,19 @@ public:
     }
 
     template<typename T>
-    auto serialize_some(const T& value) -> result_type {
+    auto serialize_some(const T& value) noexcept(encode_nothrow<ValueSerializer, T>)
+        -> result_type {
         return serde::serialize(*this, value);
     }
 
     template<typename T>
-    auto serialize_newtype(ref<str>, const T& value) -> result_type {
+    auto serialize_newtype(ref<str>, const T& value) noexcept(encode_nothrow<ValueSerializer, T>)
+        -> result_type {
         return serde::serialize(*this, value);
     }
 
-    auto serialize_unit_variant(ref<str> variant) -> result_type {
+    auto serialize_unit_variant(ref<str> variant) noexcept(! rstd::panic_::can_unwind)
+        -> result_type {
         return Ok(Value::String(String::make(variant)));
     }
 
@@ -78,16 +93,19 @@ public:
         return Ok(Value::Object(rstd::move(object)));
     }
 
-    auto begin_sequence(usize) -> Result<ValueSequenceSerializer, serde::Error>;
-    auto begin_map(usize) -> Result<ValueMapSerializer, serde::Error>;
-    auto invalid_value(ref<str> message) const -> serde::Error {
+    auto begin_sequence(usize) noexcept(! rstd::panic_::can_unwind)
+        -> Result<ValueSequenceSerializer, serde::Error>;
+    auto begin_map(usize) noexcept(! rstd::panic_::can_unwind)
+        -> Result<ValueMapSerializer, serde::Error>;
+    auto invalid_value(ref<str> message) const noexcept(! rstd::panic_::can_unwind)
+        -> serde::Error {
         return serde::Error::invalid_value(path_.clone(), message);
     }
     template<typename Source>
     auto invalid_value_with_source(ref<str> message, Source source) const -> serde::Error {
         return serde::Error::invalid_value_with_source(path_.clone(), message, rstd::move(source));
     }
-    auto unsupported(ref<str> message) const -> serde::Error {
+    auto unsupported(ref<str> message) const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::unsupported(path_.clone(), message);
     }
 
@@ -105,11 +123,21 @@ class ValueSequenceSerializer {
 public:
     using error_type = serde::Error;
 
-    ValueSequenceSerializer(usize len, serde::DataPath path)
+    ValueSequenceSerializer(usize len, serde::DataPath path) noexcept(! rstd::panic_::can_unwind)
         : values_(Array::with_capacity(len)), path_(rstd::move(path)) {}
 
+    auto element(const Value& value) noexcept(! rstd::panic_::can_unwind)
+        -> Result<empty, serde::Error> {
+        if (ended_)
+            return Err(serde::Error::invariant(path_.clone(), "sequence already ended"_str));
+        values_.push(value.clone());
+        return Ok(empty {});
+    }
+
     template<typename T>
-    auto element(const T& value) -> Result<empty, serde::Error> {
+    auto element(const T& value) noexcept(! rstd::panic_::can_unwind &&
+                                          encode_nothrow<ValueSerializer, T>)
+        -> Result<empty, serde::Error> {
         if (ended_) {
             return Err(serde::Error::invariant(path_.clone(), "sequence already ended"_str));
         }
@@ -120,7 +148,7 @@ public:
         return Ok(empty {});
     }
 
-    auto end() -> Result<Value, serde::Error> {
+    auto end() noexcept(! rstd::panic_::can_unwind) -> Result<Value, serde::Error> {
         if (ended_) {
             return Err(serde::Error::invariant(path_.clone(), "sequence already ended"_str));
         }
@@ -137,14 +165,26 @@ public:
     using error_type  = serde::Error;
     using result_type = Result<String, serde::Error>;
 
-    explicit ValueKeySerializer(serde::DataPath path): path_(rstd::move(path)) {}
+    explicit ValueKeySerializer(serde::DataPath path) noexcept: path_(rstd::move(path)) {}
 
-    auto serialize_string(ref<str> value) -> result_type { return Ok(String::make(value)); }
-    auto serialize_none() -> result_type { return unsupported(); }
-    auto serialize_bool(bool) -> result_type { return unsupported(); }
-    auto serialize_i64(i64) -> result_type { return unsupported(); }
-    auto serialize_u64(u64) -> result_type { return unsupported(); }
-    auto serialize_f64(f64) -> result_type { return unsupported(); }
+    auto serialize_string(ref<str> value) noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return Ok(String::make(value));
+    }
+    auto serialize_none() noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return unsupported();
+    }
+    auto serialize_bool(bool) noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return unsupported();
+    }
+    auto serialize_i64(i64) noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return unsupported();
+    }
+    auto serialize_u64(u64) noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return unsupported();
+    }
+    auto serialize_f64(f64) noexcept(! rstd::panic_::can_unwind) -> result_type {
+        return unsupported();
+    }
 
     template<typename T>
     auto serialize_some(const T&) -> result_type {
@@ -173,11 +213,13 @@ class ValueMapSerializer {
 public:
     using error_type = serde::Error;
 
-    ValueMapSerializer(serde::DataPath path)
+    ValueMapSerializer(serde::DataPath path) noexcept(! rstd::panic_::can_unwind)
         : values_(Map::make()), path_(path.clone()), value_path_(rstd::move(path)) {}
 
     template<typename T>
-    auto key(const T& value) -> Result<empty, serde::Error> {
+    auto key(const T& value) noexcept(! rstd::panic_::can_unwind &&
+                                      encode_nothrow<ValueKeySerializer, T>)
+        -> Result<empty, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.clone(), "map already ended"_str));
         if (pending_key_.is_some()) {
             return Err(serde::Error::invariant(path_.clone(), "map value is missing"_str));
@@ -192,7 +234,9 @@ public:
     }
 
     template<typename T>
-    auto value(const T& value) -> Result<empty, serde::Error> {
+    auto value(const T& value) noexcept(! rstd::panic_::can_unwind &&
+                                        encode_nothrow<ValueSerializer, T>)
+        -> Result<empty, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.clone(), "map already ended"_str));
         if (pending_key_.is_none()) {
             return Err(serde::Error::invariant(path_.clone(), "map key is missing"_str));
@@ -210,7 +254,7 @@ public:
         return Ok(empty {});
     }
 
-    auto end() -> Result<Value, serde::Error> {
+    auto end() noexcept(! rstd::panic_::can_unwind) -> Result<Value, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.clone(), "map already ended"_str));
         if (pending_key_.is_some()) {
             return Err(serde::Error::invariant(path_.clone(), "map value is missing"_str));
@@ -220,12 +264,13 @@ public:
     }
 };
 
-inline auto ValueSerializer::begin_sequence(usize len)
+inline auto ValueSerializer::begin_sequence(usize len) noexcept(! rstd::panic_::can_unwind)
     -> Result<ValueSequenceSerializer, serde::Error> {
     return Ok(ValueSequenceSerializer(len, path_.clone()));
 }
 
-inline auto ValueSerializer::begin_map(usize) -> Result<ValueMapSerializer, serde::Error> {
+inline auto ValueSerializer::begin_map(usize) noexcept(! rstd::panic_::can_unwind)
+    -> Result<ValueMapSerializer, serde::Error> {
     return Ok(ValueMapSerializer(path_.clone()));
 }
 
@@ -239,7 +284,7 @@ export class CapturedValue {
     bool            reject_unknown_fields_ {};
 
 public:
-    CapturedValue(Value value, serde::DataPath path, bool reject_unknown_fields = false)
+    CapturedValue(Value value, serde::DataPath path, bool reject_unknown_fields = false) noexcept
         : value_(rstd::move(value)),
           path_(rstd::move(path)),
           reject_unknown_fields_(reject_unknown_fields) {}
@@ -272,15 +317,23 @@ public:
     auto deserializer(serde::UnknownFieldPolicy unknown) -> ValueDeserializer;
     auto unit(ValueDeserializer& source) -> Result<empty, serde::Error>;
     auto end(const ValueDeserializer&) const -> Result<empty, serde::Error> { return Ok(empty {}); }
-    auto missing_value() const -> serde::Error {
+    auto missing_value() const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::missing_field(path_.snapshot(), content_->as_str());
     }
-    auto invariant(ref<str> message) const -> serde::Error {
+    auto invariant(ref<str> message) const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::invariant(path_.snapshot(), message);
     }
 };
 
 using ValueTaggedEnumAccess = serde::TaggedEnumAccess<ValueTaggedPayload>;
+
+template<typename T>
+inline constexpr bool decode_nothrow =
+    ! rstd::panic_::can_unwind && mtp::noex_move_v<T> && mtp::noex_drop_v<T> &&
+    noexcept(mtp::declval<Result<T, serde::Error>&>().unwrap_unchecked()) &&
+    requires(ValueDeserializer& source) {
+        { serde::deserialize<T>(source) } noexcept -> mtp::same_as<Result<T, serde::Error>>;
+    };
 
 class ValueDeserializer {
     ref<Value>       value_;
@@ -291,7 +344,7 @@ class ValueDeserializer {
     ValueDeserializer(const Value&     value,
                       serde::PathTrace path,
                       Option<ref<str>> excluded_tag,
-                      bool             reject_unknown_fields)
+                      bool             reject_unknown_fields) noexcept
         : value_(ref<Value>::from_ref(value)),
           path_(rstd::move(path)),
           excluded_tag_(excluded_tag),
@@ -308,7 +361,8 @@ class ValueDeserializer {
         return serde::ValueKind::SignedInteger;
     }
 
-    auto mismatch(serde::ValueKind expected) const -> serde::Error {
+    auto mismatch(serde::ValueKind expected) const noexcept(! rstd::panic_::can_unwind)
+        -> serde::Error {
         return serde::Error::type_mismatch(path_.snapshot(), expected, actual_kind(*value_));
     }
 
@@ -319,16 +373,18 @@ class ValueDeserializer {
     friend class CapturedValue;
 
 public:
-    using error_type    = serde::Error;
-    using sequence_type = ValueSequenceAccess;
-    using map_type      = ValueMapAccess;
-    using enum_type     = ValueEnumAccess;
+    using error_type              = serde::Error;
+    using sequence_type           = ValueSequenceAccess;
+    using direct_sequence_element = Value;
+    using map_type                = ValueMapAccess;
+    using enum_type               = ValueEnumAccess;
 
-    explicit ValueDeserializer(const Value& value): value_(ref<Value>::from_ref(value)) {}
-    ValueDeserializer(const Value& value, serde::PathTrace path)
+    explicit ValueDeserializer(const Value& value) noexcept: value_(ref<Value>::from_ref(value)) {}
+    ValueDeserializer(const Value& value, serde::PathTrace path) noexcept
         : value_(ref<Value>::from_ref(value)), path_(rstd::move(path)) {}
 
-    auto deserialize_json_value() -> Result<Value, serde::Error> {
+    auto deserialize_json_value() noexcept(! rstd::panic_::can_unwind)
+        -> Result<Value, serde::Error> {
         auto value = value_->clone();
         if (excluded_tag_.is_some()) {
             auto values = value.as_object_mut();
@@ -336,7 +392,8 @@ public:
         }
         return Ok(rstd::move(value));
     }
-    auto capture_value() -> Result<CapturedValue, serde::Error> {
+    auto capture_value() noexcept(! rstd::panic_::can_unwind)
+        -> Result<CapturedValue, serde::Error> {
         auto value = deserialize_json_value();
         return Ok(CapturedValue(
             rstd::move(value).unwrap_unchecked(), path_.snapshot(), reject_unknown_fields_));
@@ -346,31 +403,31 @@ public:
         return reject_unknown_fields_ ? serde::UnknownFieldPolicy::Reject : declared;
     }
 
-    auto deserialize_bool() -> Result<bool, serde::Error> {
+    auto deserialize_bool() noexcept(! rstd::panic_::can_unwind) -> Result<bool, serde::Error> {
         auto value = value_->as_bool();
         if (value.is_none()) return Err(mismatch(serde::ValueKind::Boolean));
         return Ok(*value);
     }
-    auto deserialize_unit() -> Result<empty, serde::Error> {
+    auto deserialize_unit() noexcept(! rstd::panic_::can_unwind) -> Result<empty, serde::Error> {
         if (! value_->is_null()) return Err(mismatch(serde::ValueKind::Unit));
         return Ok(empty {});
     }
-    auto deserialize_i64() -> Result<i64, serde::Error> {
+    auto deserialize_i64() noexcept(! rstd::panic_::can_unwind) -> Result<i64, serde::Error> {
         auto value = value_->as_i64();
         if (value.is_none()) return Err(mismatch(serde::ValueKind::SignedInteger));
         return Ok(*value);
     }
-    auto deserialize_u64() -> Result<u64, serde::Error> {
+    auto deserialize_u64() noexcept(! rstd::panic_::can_unwind) -> Result<u64, serde::Error> {
         auto value = value_->as_u64();
         if (value.is_none()) return Err(mismatch(serde::ValueKind::UnsignedInteger));
         return Ok(*value);
     }
-    auto deserialize_f64() -> Result<f64, serde::Error> {
+    auto deserialize_f64() noexcept(! rstd::panic_::can_unwind) -> Result<f64, serde::Error> {
         auto value = value_->as_f64();
         if (value.is_none()) return Err(mismatch(serde::ValueKind::Float));
         return Ok(*value);
     }
-    auto deserialize_string() -> Result<String, serde::Error> {
+    auto deserialize_string() noexcept(! rstd::panic_::can_unwind) -> Result<String, serde::Error> {
         auto value = value_->as_str();
         if (value.is_none()) return Err(mismatch(serde::ValueKind::String));
         return Ok(String::make(*value));
@@ -389,7 +446,7 @@ public:
     }
 
     template<typename T>
-    auto deserialize_option() -> Result<Option<T>, serde::Error> {
+    auto deserialize_option() noexcept(decode_nothrow<T>) -> Result<Option<T>, serde::Error> {
         if (value_->is_null()) return Ok(None<T>());
         auto child =
             ValueDeserializer(*value_, path_.clone(), excluded_tag_, reject_unknown_fields_);
@@ -399,19 +456,23 @@ public:
     }
 
     template<typename T>
-    auto deserialize_newtype(ref<str>) -> Result<T, serde::Error> {
+    auto deserialize_newtype(ref<str>) noexcept(decode_nothrow<T>) -> Result<T, serde::Error> {
         return serde::deserialize<T>(*this);
     }
 
-    auto begin_sequence() -> Result<ValueSequenceAccess, serde::Error>;
-    auto begin_map() -> Result<ValueMapAccess, serde::Error>;
+    auto begin_sequence() noexcept(! rstd::panic_::can_unwind)
+        -> Result<ValueSequenceAccess, serde::Error>;
+    auto begin_map() noexcept(! rstd::panic_::can_unwind) -> Result<ValueMapAccess, serde::Error>;
     auto begin_enum() -> Result<ValueEnumAccess, serde::Error>;
     auto begin_internal_enum(ref<str> tag, serde::UnknownFieldPolicy unknown)
         -> Result<ValueTaggedEnumAccess, serde::Error>;
     auto begin_adjacent_enum(ref<str> tag, ref<str> content, serde::UnknownFieldPolicy unknown)
         -> Result<ValueTaggedEnumAccess, serde::Error>;
-    auto ignore_value() -> Result<empty, serde::Error> { return Ok(empty {}); }
-    auto invalid_value(ref<str> message) const -> serde::Error {
+    auto ignore_value() noexcept(! rstd::panic_::can_unwind) -> Result<empty, serde::Error> {
+        return Ok(empty {});
+    }
+    auto invalid_value(ref<str> message) const noexcept(! rstd::panic_::can_unwind)
+        -> serde::Error {
         return serde::Error::invalid_value(path_.snapshot(), message);
     }
     template<typename Source>
@@ -419,22 +480,24 @@ public:
         return serde::Error::invalid_value_with_source(
             path_.snapshot(), message, rstd::move(source));
     }
-    auto missing_field(ref<str> field) const -> serde::Error {
+    auto missing_field(ref<str> field) const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::missing_field(path_.snapshot(), field);
     }
-    auto unknown_field(ref<str> field) const -> serde::Error {
+    auto unknown_field(ref<str> field) const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::unknown_field(path_.snapshot(), field);
     }
-    auto unknown_variant(ref<str> variant) const -> serde::Error {
+    auto unknown_variant(ref<str> variant) const noexcept(! rstd::panic_::can_unwind)
+        -> serde::Error {
         return serde::Error::unknown_variant(path_.snapshot(), variant);
     }
-    auto duplicate_field(ref<str> field) const -> serde::Error {
+    auto duplicate_field(ref<str> field) const noexcept(! rstd::panic_::can_unwind)
+        -> serde::Error {
         return serde::Error::duplicate_field(path_.snapshot(), field);
     }
-    auto invariant(ref<str> message) const -> serde::Error {
+    auto invariant(ref<str> message) const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::invariant(path_.snapshot(), message);
     }
-    auto unsupported(ref<str> message) const -> serde::Error {
+    auto unsupported(ref<str> message) const noexcept(! rstd::panic_::can_unwind) -> serde::Error {
         return serde::Error::unsupported(path_.snapshot(), message);
     }
 
@@ -457,7 +520,7 @@ public:
         : values_(values), path_(rstd::move(path)) {}
 
     template<typename T>
-    auto next() -> Result<Option<T>, serde::Error> {
+    auto next() noexcept(decode_nothrow<T>) -> Result<Option<T>, serde::Error> {
         if (ended_) {
             return Err(serde::Error::invariant(path_.snapshot(), "sequence already ended"_str));
         }
@@ -469,7 +532,7 @@ public:
         return Ok(Some(rstd::move(value).unwrap_unchecked()));
     }
 
-    auto end() -> Result<empty, serde::Error> {
+    auto end() noexcept(! rstd::panic_::can_unwind) -> Result<empty, serde::Error> {
         if (ended_) {
             return Err(serde::Error::invariant(path_.snapshot(), "sequence already ended"_str));
         }
@@ -492,7 +555,8 @@ class ValueMapAccess {
     bool                        ended_ {};
     Option<ref<str>>            excluded_tag_;
 
-    auto next_entry() -> Option<BTreeMapIter<String, Value>::Item> {
+    auto next_entry() noexcept(! rstd::panic_::can_unwind)
+        -> Option<BTreeMapIter<String, Value>::Item> {
         for (;;) {
             auto entry = entries_.next();
             if (entry.is_none()) return entry;
@@ -504,11 +568,14 @@ class ValueMapAccess {
 public:
     using error_type = serde::Error;
 
-    ValueMapAccess(const Map& values, serde::PathTrace path, Option<ref<str>> excluded_tag = None())
+    ValueMapAccess(const Map&       values,
+                   serde::PathTrace path,
+                   Option<ref<str>> excluded_tag = None()) noexcept(noexcept(values.iter()) &&
+                                                                    noexcept(Value {}))
         : entries_(values.iter()), path_(rstd::move(path)), excluded_tag_(excluded_tag) {}
 
     template<typename T>
-    auto next_key() -> Result<Option<T>, serde::Error> {
+    auto next_key() noexcept(decode_nothrow<T>) -> Result<Option<T>, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.snapshot(), "map already ended"_str));
         if (pending_value_.is_some()) {
             return Err(serde::Error::invariant(path_.snapshot(), "map value is missing"_str));
@@ -529,7 +596,7 @@ public:
     }
 
     template<typename T>
-    auto next_value() -> Result<T, serde::Error> {
+    auto next_value() noexcept(decode_nothrow<T>) -> Result<T, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.snapshot(), "map already ended"_str));
         if (pending_value_.is_none()) {
             return Err(serde::Error::invariant(path_.snapshot(), "map key is missing"_str));
@@ -541,7 +608,7 @@ public:
         return decoded;
     }
 
-    auto ignore_value() -> Result<empty, serde::Error> {
+    auto ignore_value() noexcept(! rstd::panic_::can_unwind) -> Result<empty, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.snapshot(), "map already ended"_str));
         if (pending_value_.is_none()) {
             return Err(serde::Error::invariant(path_.snapshot(), "map key is missing"_str));
@@ -550,7 +617,7 @@ public:
         return Ok(empty {});
     }
 
-    auto end() -> Result<empty, serde::Error> {
+    auto end() noexcept(! rstd::panic_::can_unwind) -> Result<empty, serde::Error> {
         if (ended_) return Err(serde::Error::invariant(path_.snapshot(), "map already ended"_str));
         if (pending_value_.is_some()) {
             return Err(serde::Error::invariant(path_.snapshot(), "map value is missing"_str));
@@ -608,13 +675,15 @@ inline auto CapturedValue::replay() const& -> ValueDeserializer {
     return ValueDeserializer(value_, path_.clone(), None(), reject_unknown_fields_);
 }
 
-inline auto ValueDeserializer::begin_sequence() -> Result<ValueSequenceAccess, serde::Error> {
+inline auto ValueDeserializer::begin_sequence() noexcept(! rstd::panic_::can_unwind)
+    -> Result<ValueSequenceAccess, serde::Error> {
     auto values = value_->as_array();
     if (values.is_none()) return Err(mismatch(serde::ValueKind::Sequence));
     return Ok(ValueSequenceAccess(values->get().as_slice(), path_.clone()));
 }
 
-inline auto ValueDeserializer::begin_map() -> Result<ValueMapAccess, serde::Error> {
+inline auto ValueDeserializer::begin_map() noexcept(! rstd::panic_::can_unwind)
+    -> Result<ValueMapAccess, serde::Error> {
     auto values = value_->as_object();
     if (values.is_none()) return Err(mismatch(serde::ValueKind::Map));
     return Ok(ValueMapAccess(values->get(), path_.clone(), excluded_tag_));
@@ -698,14 +767,14 @@ export class DecodeError {
     Option<Error>        syntax_;
     Option<serde::Error> data_;
 
-    DecodeError(Option<Error> syntax, Option<serde::Error> data)
+    DecodeError(Option<Error> syntax, Option<serde::Error> data) noexcept
         : syntax_(rstd::move(syntax)), data_(rstd::move(data)) {}
 
 public:
-    static auto syntax(Error error) -> DecodeError {
+    static auto syntax(Error error) noexcept -> DecodeError {
         return DecodeError(Some(rstd::move(error)), None());
     }
-    static auto data(serde::Error error) -> DecodeError {
+    static auto data(serde::Error error) noexcept -> DecodeError {
         return DecodeError(None(), Some(rstd::move(error)));
     }
 
@@ -721,20 +790,41 @@ public:
     }
 };
 
+// A record may call these entry points before its trait specializations are declared.
+template<typename T>
+inline constexpr bool to_value_nothrow = [] {
+    if constexpr (serde::known_acyclic<ValueSerializer, serde::Serialize, T>)
+        return encode_nothrow<ValueSerializer, T>;
+    else
+        return false;
+}();
+
+template<typename T>
+inline constexpr bool decode_value_nothrow = [] {
+    if constexpr (serde::known_acyclic<ValueDeserializer, serde::Deserialize, T>)
+        return decode_nothrow<T>;
+    else
+        return false;
+}();
+
 export template<typename T>
-auto to_value(const T& value) -> Result<Value, serde::Error> {
+auto to_value(const T& value) noexcept(noexcept(ValueSerializer {}) && to_value_nothrow<T>)
+    -> Result<Value, serde::Error> {
     auto serializer = ValueSerializer();
     return serde::serialize(serializer, value);
 }
 
 export template<typename T>
-auto decode_value(const Value& value) -> Result<T, serde::Error> {
+auto decode_value(const Value& value) noexcept(noexcept(ValueDeserializer(value)) &&
+                                               decode_value_nothrow<T>) -> Result<T, serde::Error> {
     auto deserializer = ValueDeserializer(value);
     return serde::deserialize<T>(deserializer);
 }
 
 export template<typename T>
-auto decode_value(const Value& value, serde::DataPath path) -> Result<T, serde::Error> {
+auto decode_value(const Value& value, serde::DataPath path) noexcept(
+    noexcept(ValueDeserializer(value, rstd::move(path))) && decode_value_nothrow<T>)
+    -> Result<T, serde::Error> {
     auto deserializer = ValueDeserializer(value, rstd::move(path));
     return serde::deserialize<T>(deserializer);
 }
@@ -747,7 +837,9 @@ auto encode(const T& value, FormatOptions options = {}) -> Result<String, serde:
 }
 
 export template<typename T>
-auto decode(ref<str> input, ParseOptions options = {}) -> Result<T, DecodeError> {
+auto decode(ref<str> input, ParseOptions options = {}) noexcept(
+    noexcept(from_str(input, options)) && noexcept(decode_value<T>(mtp::declval<const Value&>())) &&
+    mtp::noex_move_v<T> && mtp::noex_drop_v<T>) -> Result<T, DecodeError> {
     auto parsed = from_str(input, options);
     if (parsed.is_err()) return Err(DecodeError::syntax(rstd::move(parsed).unwrap_err_unchecked()));
     auto decoded = decode_value<T>(rstd::move(parsed).unwrap_unchecked());
@@ -765,8 +857,14 @@ namespace rstd
 template<>
 struct Impl<serde::Deserialize, json::Value> {
     template<typename Deserializer>
+    static constexpr bool decode_nothrow = requires(Deserializer& input) {
+        {
+            input.deserialize_json_value()
+        } noexcept -> mtp::same_as<Result<json::Value, typename Deserializer::error_type>>;
+    };
+    template<typename Deserializer>
         requires requires(Deserializer& input) { input.deserialize_json_value(); }
-    static auto deserialize(Deserializer& input)
+    static auto deserialize(Deserializer& input) noexcept(decode_nothrow<Deserializer>)
         -> Result<json::Value, typename Deserializer::error_type> {
         return input.deserialize_json_value();
     }
@@ -774,6 +872,12 @@ struct Impl<serde::Deserialize, json::Value> {
 
 template<>
 struct Impl<serde::Serialize, json::Value> {
+    static auto serialize(json::ValueSerializer&,
+                          const json::Value& value) noexcept(noexcept(value.clone()))
+        -> json::ValueSerializer::result_type {
+        return Ok(value.clone());
+    }
+
     template<typename Serializer>
     static auto serialize(Serializer& output, const json::Value& value) ->
         typename Serializer::result_type {

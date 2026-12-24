@@ -28,6 +28,50 @@ auto finish_coro_future(RuntimeCoroDriver<T>& driver) -> task::Poll<T> {
     }
 }
 
+struct CoroFutureSubmission {
+    Option<FacilityEndpoint> endpoint;
+    usize                    generation {};
+};
+
+class CoroFutureControl {
+    usize generation_ {};
+    bool  queued_ {};
+    bool  closed_ {};
+
+public:
+    auto queue() noexcept(! panic_::can_unwind) -> usize {
+        queued_ = true;
+        return ++generation_;
+    }
+    auto claim(usize generation) noexcept -> bool {
+        if (closed_ || ! queued_ || generation_ != generation) return false;
+        queued_ = false;
+        return true;
+    }
+    auto can_poll() const noexcept(! panic_::can_unwind) -> bool {
+        if (closed_) rstd::panic { "CoroFuture polled after completion" };
+        return ! queued_;
+    }
+    void close() noexcept {
+        closed_ = true;
+        queued_ = false;
+    }
+    auto drive(BorrowedCoroFrame     frame,
+               task::Context&        cx,
+               ExecutionDomainKind   segment,
+               CoroFutureSubmission& next) -> bool {
+        auto action = frame.resume(cx, AwaitMode::FuturePoll, segment);
+        if (action.is_final_suspended()) return true;
+        if (action.is_submit_facility()) {
+            next.generation = queue();
+            next.endpoint   = Some(action.take_endpoint());
+        } else if (segment != ExecutionDomainKind::ExternalExecutor && ! action.is_suspended()) {
+            rstd::panic { "CoroFuture await operation has no poll path" };
+        }
+        return false;
+    }
+};
+
 template<typename T>
 class CoroFutureState {
     using Stored = mtp::void_empty_t<T>;
@@ -35,10 +79,9 @@ class CoroFutureState {
         Option<RuntimeCoroDriver<T>> driver;
         Option<Stored>               result;
         Option<FrameAllocatorRef>    frame_allocator;
-        usize                        generation {};
-        bool                         queued {};
-        bool                         closed {};
-        explicit Fields(RuntimeCoroDriver<T> value, Option<FrameAllocatorRef> allocator)
+        CoroFutureControl            control;
+        explicit Fields(RuntimeCoroDriver<T>      value,
+                        Option<FrameAllocatorRef> allocator) noexcept(noexcept(Option<Stored> {}))
             : driver(Some(rstd::move(value))), frame_allocator(rstd::move(allocator)) {}
     };
     sync::Mutex<Fields> fields_;
@@ -73,58 +116,58 @@ class CoroFutureState {
         }
     }
 
-    static void finish(Fields& fields) {
+    static void finish(Fields& fields, Option<Stored>& output) noexcept(
+        noexcept(fields.driver->take_result()) && noexcept(output = Some(mtp::declval<Stored>())) &&
+        noexcept(fields.driver = None())) {
         if constexpr (mtp::is_void<T>) {
             fields.driver->take_result();
-            fields.result = Some(empty {});
+            output = Some(empty {});
         } else {
-            fields.result = Some(fields.driver->take_result());
+            output = Some(fields.driver->take_result());
         }
         fields.driver = None();
     }
 
     void run(const sync::Arc<CoroFutureState>& self, usize generation) const {
-        Option<FacilityEndpoint>  endpoint;
+        CoroFutureSubmission      next;
         Option<FrameAllocatorRef> submit_allocator;
-        bool                      wake = false;
-        usize                     next_generation {};
         {
             auto fields = fields_.lock().unwrap_unchecked();
-            if (fields->closed || ! fields->queued || fields->generation != generation) return;
-            fields->queued       = false;
+            if (! fields->control.claim(generation)) return;
             auto allocator_scope = FrameAllocatorScope { fields->frame_allocator };
             auto scope           = ExecutionDomainScope { ExecutionDomainKind::ExternalExecutor };
             auto cx              = task::Context { task::Waker::noop() };
-            auto action = fields->driver->resume_external_segment(cx, AwaitMode::FuturePoll);
-            if (action.is_submit_facility()) {
-                fields->queued   = true;
-                next_generation  = ++fields->generation;
-                endpoint         = Some(action.take_endpoint());
-                submit_allocator = current_frame_allocator();
-            } else {
-                if (action.is_final_suspended()) finish(*fields);
-                wake = true;
-            }
+            if (fields->control.drive(fields->driver->borrow_frame(),
+                                      cx,
+                                      ExecutionDomainKind::ExternalExecutor,
+                                      next))
+                finish(*fields, fields->result);
+            if (next.endpoint) submit_allocator = current_frame_allocator();
         }
-        if (endpoint.is_some()) {
+        if (next.endpoint) {
             auto allocator_scope = FrameAllocatorScope { submit_allocator };
-            submit(self, endpoint.take().unwrap_unchecked(), next_generation);
+            submit(self, next.endpoint.take().unwrap_unchecked(), next.generation);
+        } else {
+            waker_.wake();
         }
-        if (wake) waker_.wake();
     }
 
     void cancel(usize generation) const {
         {
             auto fields = fields_.lock().unwrap_unchecked();
-            if (fields->closed || ! fields->queued || fields->generation != generation) return;
-            fields->queued = false;
+            if (! fields->control.claim(generation)) return;
         }
         waker_.wake();
     }
 
 public:
-    explicit CoroFutureState(RuntimeCoroDriver<T> driver, Option<FrameAllocatorRef> frame_allocator)
-        : fields_(Fields { rstd::move(driver), rstd::move(frame_allocator) }) {}
+    explicit CoroFutureState(
+        RuntimeCoroDriver<T> driver,
+        Option<FrameAllocatorRef>
+            frame_allocator) noexcept(noexcept(sync::Mutex<Fields>(rstd::move(driver),
+                                                                   rstd::move(frame_allocator))) &&
+                                      noexcept(AtomicWaker {}))
+        : fields_(rstd::move(driver), rstd::move(frame_allocator)) {}
 
     void handoff(const sync::Arc<CoroFutureState>& self,
                  FacilityEndpoint                  endpoint,
@@ -132,43 +175,32 @@ public:
         usize generation {};
         waker_.register_waker(waker);
         {
-            auto fields    = fields_.lock().unwrap_unchecked();
-            fields->queued = true;
-            generation     = ++fields->generation;
+            auto fields = fields_.lock().unwrap_unchecked();
+            generation  = fields->control.queue();
         }
         submit(self, rstd::move(endpoint), generation);
     }
 
     auto poll(const sync::Arc<CoroFutureState>& self, task::Context& cx) const -> task::Poll<T> {
-        Option<FacilityEndpoint> endpoint;
-        Option<Stored>           completed;
-        usize                    generation {};
+        CoroFutureSubmission next;
+        Option<Stored>       completed;
         waker_.register_context(cx);
         auto locked = fields_.try_lock();
         if (locked.is_err()) return task::Poll<T>::Pending();
         {
             auto fields = rstd::move(locked).unwrap_unchecked();
-            if (fields->closed) rstd::panic { "CoroFuture polled after completion" };
-            if (fields->queued) {
-                return task::Poll<T>::Pending();
-            }
+            if (! fields->control.can_poll()) return task::Poll<T>::Pending();
             if (has_frame_allocator_scope()) fields->frame_allocator = current_frame_allocator();
             auto allocator_scope = FrameAllocatorScope { fields->frame_allocator };
-            if (fields->result.is_none()) {
-                auto action = fields->driver->drive(cx, AwaitMode::FuturePoll);
-                if (action.is_final_suspended())
-                    finish(*fields);
-                else if (action.is_submit_facility()) {
-                    fields->queued = true;
-                    generation     = ++fields->generation;
-                    endpoint       = Some(action.take_endpoint());
-                } else if (! action.is_suspended()) {
-                    rstd::panic { "CoroFuture await operation has no poll path" };
-                }
-            }
             if (fields->result.is_some()) {
-                fields->closed = true;
-                completed      = fields->result.take();
+                fields->control.close();
+                completed = fields->result.take();
+            } else if (fields->control.drive(fields->driver->borrow_frame(),
+                                             cx,
+                                             ExecutionDomainKind::RuntimeWorker,
+                                             next)) {
+                finish(*fields, completed);
+                fields->control.close();
             }
         }
         if (completed.is_some()) {
@@ -178,16 +210,17 @@ public:
             else
                 return task::Poll<T>::Ready(completed.take().unwrap_unchecked());
         }
-        if (endpoint.is_some()) submit(self, endpoint.take().unwrap_unchecked(), generation);
+        if (next.endpoint) submit(self, next.endpoint.take().unwrap_unchecked(), next.generation);
         return task::Poll<T>::Pending();
     }
 
     // Wait for an executing segment before releasing its frame and borrowed inputs.
-    void close() const {
+    void close() const noexcept(noexcept(fields_.lock().unwrap_unchecked()) &&
+                                noexcept(mtp::declval<Fields&>().driver = None()) &&
+                                noexcept(mtp::declval<Fields&>().result = None())) {
         {
-            auto fields    = fields_.lock().unwrap_unchecked();
-            fields->closed = true;
-            fields->queued = false;
+            auto fields = fields_.lock().unwrap_unchecked();
+            fields->control.close();
             fields->driver = None();
             fields->result = None();
         }
@@ -202,7 +235,8 @@ class CoroFuture {
     Option<sync::Arc<CoroFutureState<T>>> external_;
     Option<FrameAllocatorRef>             frame_allocator_;
 
-    void close() {
+    void close() noexcept(noexcept((*external_)->close()) && noexcept(external_ = None()) &&
+                          noexcept(driver_ = None())) {
         if (external_.is_some()) (*external_)->close();
         external_ = None();
         driver_   = None();
@@ -210,7 +244,7 @@ class CoroFuture {
 
 public:
     using Output = T;
-    explicit CoroFuture(coro<T> value)
+    explicit CoroFuture(coro<T> value) noexcept
         : driver_(Some(make_runtime_driver(rstd::move(value)))),
           frame_allocator_(current_frame_allocator()) {}
     CoroFuture(const CoroFuture&)                    = delete;
@@ -253,10 +287,10 @@ public:
 };
 
 template<typename T>
-auto coro<T>::into_future() -> Future {
+auto coro<T>::into_future() noexcept -> Future {
     return CoroFuture<T>(rstd::move(*this));
 }
-inline auto coro<void>::into_future() -> Future {
+inline auto coro<void>::into_future() noexcept -> Future {
     return CoroFuture<void>(rstd::move(*this));
 }
 

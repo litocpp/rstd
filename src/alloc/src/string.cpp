@@ -9,34 +9,51 @@ using ::alloc::string::String;
 using ::alloc::vec::Vec;
 using namespace rstd::prelude;
 
+namespace rstd::fmt
+{
+
+template<bool Nothrow>
+auto format_owned(Arguments args) noexcept(Nothrow) -> String {
+    auto      buf = String::make();
+    Formatter writer(buf);
+    writer.write_fmt(args);
+    return buf;
+}
+
+template auto format_owned<false>(Arguments) noexcept(false) -> String;
+template auto format_owned<true>(Arguments) noexcept -> String;
+
+} // namespace rstd::fmt
+
 namespace alloc::string
 {
 
-auto String::with_capacity(usize capacity) -> String {
+auto String::with_capacity(usize capacity) noexcept(! rstd::panic_::can_unwind) -> String {
     auto result = try_with_capacity(capacity);
     if (result.is_err()) rstd::panic { "String allocation failed" };
     return result.unwrap_unchecked();
 }
 
-auto String::try_with_capacity(usize capacity) -> Result<String, collections::TryReserveError> {
+auto String::try_with_capacity(usize capacity) noexcept(! rstd::panic_::can_unwind)
+    -> Result<String, collections::TryReserveError> {
     auto buffer = Vec<u8>::try_with_capacity(capacity);
     if (buffer.is_err()) return Err(buffer.unwrap_err_unchecked());
     return Ok(String(buffer.unwrap_unchecked()));
 }
 
-auto String::make(ref<str> value) -> String {
+auto String::make(ref<str> value) noexcept(! rstd::panic_::can_unwind) -> String {
     return String { Vec<u8>::from(value.as_bytes()) };
 }
 
-auto String::clone() const -> String {
+auto String::clone() const noexcept(! rstd::panic_::can_unwind) -> String {
     return String::make(as_str());
 }
 
-void String::clone_from(const String& source) {
+void String::clone_from(const String& source) noexcept(! rstd::panic_::can_unwind) {
     *this = source.clone();
 }
 
-auto String::from_utf8_unchecked(Vec<u8>&& bytes) -> String {
+auto String::from_utf8_unchecked(Vec<u8>&& bytes) noexcept -> String {
     return String { rstd::move(bytes) };
 }
 
@@ -48,21 +65,21 @@ auto String::from_utf8(Vec<u8>&& bytes) -> Result<String, FromUtf8Error> {
     return Ok(String { rstd::move(bytes) });
 }
 
-String::operator ref<str>() const {
+String::operator ref<str>() const noexcept {
     return as_str();
 }
 
-void String::push_str(ref<str> value) {
+void String::push_str(ref<str> value) noexcept(! rstd::panic_::can_unwind) {
     if (value.is_empty()) return;
     vec.extend_from_slice(value.as_bytes());
 }
 
-void String::push_ascii(u8 value) {
+void String::push_ascii(u8 value) noexcept(! rstd::panic_::can_unwind) {
     if (! value.is_ascii()) rstd::panic("String::push_ascii requires ASCII");
     vec.push(rstd::move(value));
 }
 
-void String::push_ascii(char value) {
+void String::push_ascii(char value) noexcept(! rstd::panic_::can_unwind) {
     push_ascii(u8(value));
 }
 
@@ -82,19 +99,21 @@ auto String::as_str() const noexcept -> ref<str> {
     [[unsafe]] { return rstd::str_::from_utf8_unchecked(vec.as_slice()); }
 }
 
-void String::reserve(usize additional) {
+void String::reserve(usize additional) noexcept(! rstd::panic_::can_unwind) {
     vec.reserve(additional);
 }
 
-void String::reserve_exact(usize additional) {
+void String::reserve_exact(usize additional) noexcept(! rstd::panic_::can_unwind) {
     vec.reserve_exact(additional);
 }
 
-auto String::try_reserve(usize additional) -> Result<empty, collections::TryReserveError> {
+auto String::try_reserve(usize additional) noexcept(! rstd::panic_::can_unwind)
+    -> Result<empty, collections::TryReserveError> {
     return vec.try_reserve(additional);
 }
 
-auto String::try_reserve_exact(usize additional) -> Result<empty, collections::TryReserveError> {
+auto String::try_reserve_exact(usize additional) noexcept(! rstd::panic_::can_unwind)
+    -> Result<empty, collections::TryReserveError> {
     return vec.try_reserve_exact(additional);
 }
 
@@ -176,7 +195,8 @@ auto Impl<borrow::Borrow<str>, String>::borrow() const noexcept -> ref<str> {
     return this->self().as_str();
 }
 
-auto Impl<fmt::Write, String>::write_str(ref<str> const& value) -> bool {
+auto Impl<fmt::Write, String>::write_str(ref<str> const& value) noexcept(! rstd::panic_::can_unwind)
+    -> bool {
     this->self().push_str(value);
     return true;
 }

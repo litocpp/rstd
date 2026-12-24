@@ -89,6 +89,13 @@ struct Impl<alloc::Allocator, ::ArenaFailingUpstream> : ImplBase<::ArenaFailingU
 
 } // namespace rstd
 
+using FailingAllocator =
+    decltype(rstd::as<rstd::alloc::Allocator>(rstd::mtp::declval<ArenaFailingUpstream&>()));
+static_assert(! noexcept(
+    rstd::mtp::declval<FailingAllocator&>().allocate(rstd::mtp::declval<rstd::alloc::Layout>())));
+static_assert(! noexcept(rstd::mtp::declval<FailingAllocator&>().allocate_zeroed(
+    rstd::mtp::declval<rstd::alloc::Layout>())));
+
 TEST(Arena, UsesOrdinaryAndDedicatedSlabs) {
     ArenaUpstreamState upstream {};
     {

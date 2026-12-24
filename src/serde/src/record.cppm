@@ -46,12 +46,24 @@ concept AdjacentVariantDeserializer =
     };
 
 template<typename D>
-auto record_unknown_fields(D& source, UnknownFieldPolicy declared) -> UnknownFieldPolicy {
-    if constexpr (requires {
-                      {
-                          source.record_unknown_fields(declared)
-                      } -> mtp::same_as<UnknownFieldPolicy>;
-                  })
+concept HasUnknownFieldPolicy = requires(D& source, UnknownFieldPolicy policy) {
+    { source.record_unknown_fields(policy) } -> mtp::same_as<UnknownFieldPolicy>;
+};
+
+template<typename D>
+inline constexpr bool unknown_policy_nothrow = [] {
+    if constexpr (HasUnknownFieldPolicy<D>)
+        return noexcept(
+            mtp::declval<D&>().record_unknown_fields(mtp::declval<UnknownFieldPolicy&>()));
+    else
+        return true;
+}();
+
+template<typename D>
+auto record_unknown_fields(D&                 source,
+                           UnknownFieldPolicy declared) noexcept(unknown_policy_nothrow<D>)
+    -> UnknownFieldPolicy {
+    if constexpr (HasUnknownFieldPolicy<D>)
         return source.record_unknown_fields(declared);
     else
         return declared;
@@ -62,8 +74,12 @@ class FieldNames {
     Vec<String> aliases_;
 
 public:
-    explicit FieldNames(ref<str> canonical): canonical_(String::make(canonical)) {}
-    FieldNames(ref<str> canonical, slice<ref<str>> aliases)
+    explicit FieldNames(ref<str> canonical) noexcept(noexcept(String::make(canonical)) &&
+                                                     noexcept(Vec<String> {}))
+        : canonical_(String::make(canonical)) {}
+    FieldNames(ref<str> canonical, slice<ref<str>> aliases) noexcept(
+        noexcept(String::make(canonical)) && noexcept(Vec<String>::with_capacity(aliases.len())) &&
+        noexcept(aliases_.push(String::make(canonical))))
         : canonical_(String::make(canonical)), aliases_(Vec<String>::with_capacity(aliases.len())) {
         for (auto alias : aliases) aliases_.push(String::make(alias));
     }
@@ -106,11 +122,31 @@ auto deserialize_record(Deserializer& deserializer, Function function)
 }
 
 template<typename Map, typename T>
-auto field(Map& map, ref<str> name, const T& value) -> Result<empty, typename Map::error_type> {
+inline constexpr bool field_nothrow = requires(Map& map, ref<str> name, const T& value) {
+    { map.key(name) } noexcept -> mtp::same_as<Result<empty, typename Map::error_type>>;
+    { map.value(value) } noexcept -> mtp::same_as<Result<empty, typename Map::error_type>>;
+    requires serde::error_transfer_nothrow<typename Map::error_type>;
+};
+
+template<typename Map, typename T>
+auto field(Map& map, ref<str> name, const T& value) noexcept(field_nothrow<Map, T>)
+    -> Result<empty, typename Map::error_type> {
     auto key = map.key(name);
     if (key.is_err()) return Err(rstd::move(key).unwrap_err_unchecked());
     return map.value(value);
 }
+
+template<typename T, typename D, typename M>
+inline constexpr bool assign_nothrow = requires(D& source, M& input, Option<T>& target) {
+    {
+        source.duplicate_field(mtp::declval<ref<str>>())
+    } noexcept -> mtp::same_as<typename D::error_type>;
+    { input.template next_value<T>() } noexcept -> mtp::same_as<Result<T, typename D::error_type>>;
+    {
+        target = Some(mtp::declval<Result<T, typename D::error_type>&&>().unwrap_unchecked())
+    } noexcept;
+    requires serde::error_transfer_nothrow<typename D::error_type>;
+};
 
 template<typename T>
 class RequiredField {
@@ -118,14 +154,16 @@ class RequiredField {
     Option<T>  value_;
 
 public:
-    explicit RequiredField(ref<str> name): names_(name) {}
-    RequiredField(ref<str> name, slice<ref<str>> aliases): names_(name, aliases) {}
+    explicit RequiredField(ref<str> name) noexcept(noexcept(FieldNames(name))): names_(name) {}
+    RequiredField(ref<str>        name,
+                  slice<ref<str>> aliases) noexcept(noexcept(FieldNames(name, aliases)))
+        : names_(name, aliases) {}
 
     auto matches(ref<str> name) const noexcept -> bool { return names_.matches(name); }
     auto names() const noexcept [[clang::lifetimebound]] -> const FieldNames& { return names_; }
 
     template<typename Deserializer, typename Map>
-    auto assign(Deserializer& deserializer, Map& map)
+    auto assign(Deserializer& deserializer, Map& map) noexcept(assign_nothrow<T, Deserializer, Map>)
         -> Result<empty, typename Deserializer::error_type> {
         if (value_.is_some()) return Err(deserializer.duplicate_field(names_.canonical()));
         auto value = map.template next_value<T>();
@@ -134,8 +172,20 @@ public:
         return Ok(empty {});
     }
 
+private:
+    template<class D>
+    static constexpr bool take_nothrow = requires(D& source, Option<T>& value) {
+        {
+            source.missing_field(mtp::declval<ref<str>>())
+        } noexcept -> mtp::same_as<typename D::error_type>;
+        { Ok(rstd::move(value).unwrap_unchecked()) } noexcept;
+        requires serde::error_transfer_nothrow<typename D::error_type>;
+    };
+
+public:
     template<typename Deserializer>
-    auto take(Deserializer& deserializer) -> Result<T, typename Deserializer::error_type> {
+    auto take(Deserializer& deserializer) noexcept(take_nothrow<Deserializer>)
+        -> Result<T, typename Deserializer::error_type> {
         if (value_.is_none()) return Err(deserializer.missing_field(names_.canonical()));
         return Ok(rstd::move(value_).unwrap_unchecked());
     }
@@ -148,14 +198,16 @@ class OptionalField {
     bool       present_ {};
 
 public:
-    explicit OptionalField(ref<str> name): names_(name) {}
-    OptionalField(ref<str> name, slice<ref<str>> aliases): names_(name, aliases) {}
+    explicit OptionalField(ref<str> name) noexcept(noexcept(FieldNames(name))): names_(name) {}
+    OptionalField(ref<str>        name,
+                  slice<ref<str>> aliases) noexcept(noexcept(FieldNames(name, aliases)))
+        : names_(name, aliases) {}
 
     auto matches(ref<str> name) const noexcept -> bool { return names_.matches(name); }
     auto names() const noexcept [[clang::lifetimebound]] -> const FieldNames& { return names_; }
 
     template<typename Deserializer, typename Map>
-    auto assign(Deserializer& deserializer, Map& map)
+    auto assign(Deserializer& deserializer, Map& map) noexcept(assign_nothrow<T, Deserializer, Map>)
         -> Result<empty, typename Deserializer::error_type> {
         if (present_) return Err(deserializer.duplicate_field(names_.canonical()));
         auto value = map.template next_value<T>();
@@ -165,7 +217,7 @@ public:
         return Ok(empty {});
     }
 
-    auto take() -> Option<T> { return rstd::move(value_); }
+    auto take() noexcept(mtp::noex_move_v<Option<T>>) -> Option<T> { return rstd::move(value_); }
 };
 
 template<typename T>
@@ -175,16 +227,18 @@ class DefaultedField {
     T          default_;
 
 public:
-    DefaultedField(ref<str> name, T default_value)
+    DefaultedField(ref<str> name,
+                   T default_value) noexcept(noexcept(FieldNames(name)) && mtp::noex_move_v<T>)
         : names_(name), default_(rstd::move(default_value)) {}
-    DefaultedField(ref<str> name, slice<ref<str>> aliases, T default_value)
+    DefaultedField(ref<str> name, slice<ref<str>> aliases, T default_value) noexcept(
+        noexcept(FieldNames(name, aliases)) && mtp::noex_move_v<T>)
         : names_(name, aliases), default_(rstd::move(default_value)) {}
 
     auto matches(ref<str> name) const noexcept -> bool { return names_.matches(name); }
     auto names() const noexcept [[clang::lifetimebound]] -> const FieldNames& { return names_; }
 
     template<typename Deserializer, typename Map>
-    auto assign(Deserializer& deserializer, Map& map)
+    auto assign(Deserializer& deserializer, Map& map) noexcept(assign_nothrow<T, Deserializer, Map>)
         -> Result<empty, typename Deserializer::error_type> {
         if (value_.is_some()) return Err(deserializer.duplicate_field(names_.canonical()));
         auto value = map.template next_value<T>();
@@ -193,7 +247,7 @@ public:
         return Ok(empty {});
     }
 
-    auto take() -> T {
+    auto take() noexcept(noexcept(rstd::move(value_).unwrap_unchecked())) -> T {
         if (value_.is_some()) return rstd::move(value_).unwrap_unchecked();
         return rstd::move(default_);
     }
@@ -208,7 +262,9 @@ class DefaultFactoryField : public OptionalField<T> {
 public:
     using OptionalField<T>::OptionalField;
 
-    auto take() -> T {
+    auto take() noexcept(noexcept(OptionalField<T>::take()) &&
+                         noexcept(mtp::declval<Option<T>&&>().unwrap_unchecked()) &&
+                         noexcept(T(Factory()))) -> T {
         auto value = OptionalField<T>::take();
         if (value.is_some()) return rstd::move(value).unwrap_unchecked();
         return T(Factory());
@@ -228,8 +284,20 @@ concept RecordField = requires(Field&        field,
     } -> mtp::same_as<Result<empty, typename Deserializer::error_type>>;
 };
 
+template<typename D, typename... Fields>
+inline constexpr bool validation_nothrow = requires(D& source) {
+    requires error_transfer_nothrow<typename D::error_type>;
+    requires(noexcept(mtp::declval<const Fields&>().names()) && ...);
+    requires(mtp::same_as<decltype(mtp::declval<const Fields&>().names()), const FieldNames&> &&
+             ...);
+    { source.invariant(mtp::declval<ref<str>>()) } noexcept -> mtp::same_as<typename D::error_type>;
+};
+
 template<typename Deserializer, typename First, typename... Rest>
-auto validate_record_fields(Deserializer& deserializer, const First& first, const Rest&... rest)
+auto validate_record_fields(
+    Deserializer& deserializer,
+    const First&  first,
+    const Rest&... rest) noexcept(validation_nothrow<Deserializer, First, Rest...>)
     -> Result<empty, typename Deserializer::error_type> {
     if constexpr (sizeof...(Rest) > 0) {
         if ((first.names().overlaps(rest.names()) || ...)) {
@@ -240,12 +308,25 @@ auto validate_record_fields(Deserializer& deserializer, const First& first, cons
     return Ok(empty {});
 }
 
+template<typename D, typename M, typename Field>
+inline constexpr bool record_field_nothrow =
+    requires(Field& field, D& source, M& map, ref<str> key) {
+        { field.matches(key) } noexcept -> mtp::same_as<bool>;
+        {
+            field.assign(source, map)
+        } noexcept -> mtp::same_as<Result<empty, typename D::error_type>>;
+        requires serde::error_transfer_nothrow<typename D::error_type>;
+    };
+
 template<typename Deserializer, typename Map, typename First, typename... Rest>
 auto assign_record_field(Deserializer& deserializer,
                          Map&          map,
                          ref<str>      name,
                          First&        first,
-                         Rest&... rest) -> Result<bool, typename Deserializer::error_type> {
+                         Rest&... rest) noexcept(record_field_nothrow<Deserializer, Map, First> &&
+                                                 (record_field_nothrow<Deserializer, Map, Rest> &&
+                                                  ...))
+    -> Result<bool, typename Deserializer::error_type> {
     if (first.matches(name)) {
         auto assigned = first.assign(deserializer, map);
         if (assigned.is_err()) return Err(rstd::move(assigned).unwrap_err_unchecked());
@@ -257,12 +338,33 @@ auto assign_record_field(Deserializer& deserializer,
     return Ok(false);
 }
 
+template<typename D, typename... Fields>
+inline constexpr bool record_nothrow = requires(D&                    source,
+                                                typename D::map_type& input,
+                                                const String&         name) {
+    requires validation_nothrow<D, Fields...>;
+    requires(record_field_nothrow<D, typename D::map_type, Fields> && ...);
+    {
+        source.begin_map()
+    } noexcept -> mtp::same_as<Result<typename D::map_type, typename D::error_type>>;
+    {
+        mtp::declval<Result<typename D::map_type, typename D::error_type>&&>().unwrap_unchecked()
+    } noexcept;
+    {
+        input.template next_key<String>()
+    } noexcept -> mtp::same_as<Result<Option<String>, typename D::error_type>>;
+    { source.unknown_field(name.as_str()) } noexcept -> mtp::same_as<typename D::error_type>;
+    { input.ignore_value() } noexcept -> mtp::same_as<Result<empty, typename D::error_type>>;
+    { input.end() } noexcept -> mtp::same_as<Result<empty, typename D::error_type>>;
+};
+
 template<typename Deserializer, typename... Fields>
     requires(sizeof...(Fields) > 0) &&
             (RecordField<Fields, Deserializer, typename Deserializer::map_type> && ...)
 auto deserialize_record(Deserializer&        deserializer,
                         DeclaredRecordPolicy declared,
-                        Fields&... fields) -> Result<empty, typename Deserializer::error_type> {
+                        Fields&... fields) noexcept(record_nothrow<Deserializer, Fields...>)
+    -> Result<empty, typename Deserializer::error_type> {
     auto policy = declared.value;
     auto valid  = validate_record_fields(deserializer, fields...);
     if (valid.is_err()) return Err(rstd::move(valid).unwrap_err_unchecked());
@@ -290,7 +392,10 @@ auto deserialize_record(Deserializer&        deserializer,
 template<typename Deserializer, typename... Fields>
     requires(sizeof...(Fields) > 0) &&
             (RecordField<Fields, Deserializer, typename Deserializer::map_type> && ...)
-auto deserialize_record(Deserializer& deserializer, UnknownFieldPolicy policy, Fields&... fields)
+auto deserialize_record(Deserializer&      deserializer,
+                        UnknownFieldPolicy policy,
+                        Fields&... fields) noexcept(unknown_policy_nothrow<Deserializer> &&
+                                                    record_nothrow<Deserializer, Fields...>)
     -> Result<empty, typename Deserializer::error_type> {
     return deserialize_record(deserializer,
                               DeclaredRecordPolicy { record_unknown_fields(deserializer, policy) },

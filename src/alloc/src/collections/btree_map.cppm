@@ -69,7 +69,10 @@ class BTreeMapIter : public rstd::iter::Iterator::Members<BTreeMapIter<K, V, A>>
     Vec<Frame, A> back;
     usize         remaining;
 
-    void push_left(const TreeNode* node) {
+    static constexpr bool push_nothrow =
+        noexcept(rstd::mtp::declval<Vec<Frame, A>&>().push(Frame {}));
+
+    void push_left(const TreeNode* node) noexcept(push_nothrow) {
         while (node != nullptr) {
             front.push(Frame { node, usize() });
             if (node->leaf) break;
@@ -77,7 +80,7 @@ class BTreeMapIter : public rstd::iter::Iterator::Members<BTreeMapIter<K, V, A>>
         }
     }
 
-    void push_right(const TreeNode* node) {
+    void push_right(const TreeNode* node) noexcept(push_nothrow) {
         while (node != nullptr) {
             back.push(Frame { node, node->len });
             if (node->leaf) break;
@@ -95,9 +98,11 @@ public:
     BTreeMapIter(const TreeNode* root [[clang::lifetimebound]]
                  ,
                  usize len,
-                 A     allocator = {})
-        : front(Vec<Frame, A>::make_in(rstd::alloc::clone_allocator(allocator))),
-          back(Vec<Frame, A>::make_in(rstd::move(allocator))),
+                 A     allocator = {}) noexcept(push_nothrow &&
+                                            noexcept(rstd::alloc::clone_allocator(allocator)) &&
+                                            rstd::mtp::noex_move_v<A>)
+        : front(rstd::alloc::clone_allocator(allocator)),
+          back(rstd::move(allocator)),
           remaining(len) {
         push_left(root);
         push_right(root);
@@ -170,7 +175,10 @@ class BTreeMapIterMut : public rstd::iter::Iterator::Members<BTreeMapIterMut<K, 
     Vec<Frame, A> back;
     usize         remaining;
 
-    void push_left(TreeNode* node) {
+    static constexpr bool push_nothrow =
+        noexcept(rstd::mtp::declval<Vec<Frame, A>&>().push(Frame {}));
+
+    void push_left(TreeNode* node) noexcept(push_nothrow) {
         while (node != nullptr) {
             front.push(Frame { node, usize() });
             if (node->leaf) break;
@@ -178,7 +186,7 @@ class BTreeMapIterMut : public rstd::iter::Iterator::Members<BTreeMapIterMut<K, 
         }
     }
 
-    void push_right(TreeNode* node) {
+    void push_right(TreeNode* node) noexcept(push_nothrow) {
         while (node != nullptr) {
             back.push(Frame { node, node->len });
             if (node->leaf) break;
@@ -196,9 +204,11 @@ public:
     BTreeMapIterMut(TreeNode* root [[clang::lifetimebound]]
                     ,
                     usize len,
-                    A     allocator = {})
-        : front(Vec<Frame, A>::make_in(rstd::alloc::clone_allocator(allocator))),
-          back(Vec<Frame, A>::make_in(rstd::move(allocator))),
+                    A allocator = {}) noexcept(push_nothrow &&
+                                               noexcept(rstd::alloc::clone_allocator(allocator)) &&
+                                               rstd::mtp::noex_move_v<A>)
+        : front(rstd::alloc::clone_allocator(allocator)),
+          back(rstd::move(allocator)),
           remaining(len) {
         push_left(root);
         push_right(root);
@@ -369,8 +379,27 @@ class [[safety::owner]] BTreeMap {
     [[no_unique_address]]
     A allocator_;
 
+    template<class Q>
+    static constexpr bool lookup_nothrow = [] {
+        if constexpr (rstd::panic_::can_unwind)
+            return false;
+        else if constexpr (rstd::mtp::same_as<K, Q> && rstd::Impled<K, rstd::cmp::Ord>)
+            return noexcept(
+                rstd::cmp::compare(rstd::mtp::declval<const K&>(), rstd::mtp::declval<const Q&>()));
+        else
+            return requires(const K& stored, const Q& key) {
+                { (stored < key) ? true : false } noexcept;
+                { (key < stored) ? true : false } noexcept;
+            };
+    }();
+    static constexpr bool rebalance_nothrow = TreeNode::entries_nothrow &&
+                                              TreeNode::edges_nothrow &&
+                                              rstd::mtp::same_as<A, ::alloc::Global>;
+    static constexpr bool insert_nothrow    = rebalance_nothrow && lookup_nothrow<K>;
+
     template<typename Q>
-    static auto compare_keys(const K& stored, const Q& key) -> rstd::weak_ordering {
+    static auto compare_keys(const K& stored, const Q& key) noexcept(lookup_nothrow<Q>)
+        -> rstd::weak_ordering {
         if constexpr (rstd::mtp::same_as<K, Q> && rstd::Impled<K, rstd::cmp::Ord>) {
             return rstd::cmp::compare(stored, key);
         } else {
@@ -386,7 +415,8 @@ class [[safety::owner]] BTreeMap {
     };
 
     template<typename Q>
-    static auto lower_bound(const TreeNode& node, const Q& key) -> Position {
+    static auto lower_bound(const TreeNode& node, const Q& key) noexcept(lookup_nothrow<Q>)
+        -> Position {
         for (usize index {}; index < node.len; ++index) {
             auto order = compare_keys(node.key(index), key);
             if (order >= 0) return { index, order == 0 };
@@ -399,14 +429,19 @@ class [[safety::owner]] BTreeMap {
         return root.is_some() ? root->as_ptr().as_raw_ptr() : nullptr;
     }
 
-    static void insert_edge(TreeNode& node, usize index, Box<TreeNode, A> edge, usize active) {
+    static void insert_edge(TreeNode&        node,
+                            usize            index,
+                            Box<TreeNode, A> edge,
+                            usize            active) noexcept(TreeNode::edges_nothrow) {
         debug_assert(! node.leaf && active < usize(EDGE_COUNT) && index <= active);
         for (auto current = active; current > index; --current)
             node.move_edge(current - usize(1), current);
         node.write_edge(index, rstd::move(edge));
     }
 
-    static auto remove_edge(TreeNode& node, usize index, usize active) -> Box<TreeNode, A> {
+    static auto remove_edge(TreeNode& node,
+                            usize     index,
+                            usize active) noexcept(TreeNode::edges_nothrow) -> Box<TreeNode, A> {
         debug_assert(! node.leaf && active <= usize(EDGE_COUNT) && index < active);
         auto removed = node.take_edge(index);
         for (auto current = index; current + usize(1) < active; ++current)
@@ -414,7 +449,9 @@ class [[safety::owner]] BTreeMap {
         return removed;
     }
 
-    static void split_child(TreeNode& parent, usize child_index, Box<TreeNode, A> sibling) {
+    static void split_child(TreeNode&        parent,
+                            usize            child_index,
+                            Box<TreeNode, A> sibling) noexcept(rebalance_nothrow) {
         debug_assert(! parent.leaf && parent.len < usize(CAPACITY) && child_index <= parent.len);
         auto* child = parent.child(child_index);
         debug_assert(child->len == usize(CAPACITY));
@@ -439,7 +476,7 @@ class [[safety::owner]] BTreeMap {
                             rstd::move(middle.template get<1>()));
     }
 
-    auto insert_non_full(TreeNode& start, K key, V value)
+    auto insert_non_full(TreeNode& start, K key, V value) noexcept(insert_nothrow)
         -> Result<Option<V>, rstd::alloc::AllocError> {
         TreeNode* node = rstd::addressof(start);
         for (;;) {
@@ -477,7 +514,8 @@ class [[safety::owner]] BTreeMap {
         }
     }
 
-    static void borrow_from_previous(TreeNode& parent, usize child_index) {
+    static void borrow_from_previous(TreeNode& parent,
+                                     usize     child_index) noexcept(rebalance_nothrow) {
         debug_assert(! parent.leaf && child_index != usize() && child_index <= parent.len);
         auto* child   = parent.child(child_index);
         auto* sibling = parent.child(child_index - usize(1));
@@ -499,7 +537,7 @@ class [[safety::owner]] BTreeMap {
         }
     }
 
-    static void borrow_from_next(TreeNode& parent, usize child_index) {
+    static void borrow_from_next(TreeNode& parent, usize child_index) noexcept(rebalance_nothrow) {
         debug_assert(! parent.leaf && child_index < parent.len);
         auto* child   = parent.child(child_index);
         auto* sibling = parent.child(child_index + usize(1));
@@ -521,7 +559,8 @@ class [[safety::owner]] BTreeMap {
         }
     }
 
-    static auto merge_children(TreeNode& parent, usize left_index) -> TreeNode& {
+    static auto merge_children(TreeNode& parent, usize left_index) noexcept(rebalance_nothrow)
+        -> TreeNode& {
         debug_assert(! parent.leaf && left_index < parent.len);
         debug_assert(parent.child(left_index)->leaf == parent.child(left_index + usize(1))->leaf);
         debug_assert(parent.child(left_index)->len + parent.child(left_index + usize(1))->len +
@@ -552,7 +591,7 @@ class [[safety::owner]] BTreeMap {
         return *left;
     }
 
-    static auto remove_min(TreeNode& node) -> Entry {
+    static auto remove_min(TreeNode& node) noexcept(rebalance_nothrow) -> Entry {
         if (node.leaf) return node.remove_entry(usize());
         auto* child = node.child(usize());
         if (child->len == usize(B - 1)) {
@@ -564,7 +603,7 @@ class [[safety::owner]] BTreeMap {
         return remove_min(*child);
     }
 
-    static auto remove_max(TreeNode& node) -> Entry {
+    static auto remove_max(TreeNode& node) noexcept(rebalance_nothrow) -> Entry {
         if (node.leaf) return node.remove_entry(node.len - usize(1));
         usize child_index = node.len;
         auto* child       = node.child(child_index);
@@ -579,7 +618,10 @@ class [[safety::owner]] BTreeMap {
     }
 
     template<typename Q>
-    static auto remove_from_internal(TreeNode& node, usize index, const Q& key) -> Option<Entry> {
+    static auto remove_from_internal(TreeNode& node,
+                                     usize     index,
+                                     const Q&  key) noexcept(rebalance_nothrow && lookup_nothrow<Q>)
+        -> Option<Entry> {
         auto* left  = node.child(index);
         auto* right = node.child(index + usize(1));
         if (left->len >= usize(B)) {
@@ -603,7 +645,9 @@ class [[safety::owner]] BTreeMap {
     }
 
     template<typename Q>
-    static auto remove_from_node(TreeNode& node, const Q& key) -> Option<Entry> {
+    static auto remove_from_node(TreeNode& node,
+                                 const Q&  key) noexcept(rebalance_nothrow && lookup_nothrow<Q>)
+        -> Option<Entry> {
         auto [index, found] = lower_bound(node, key);
         if (found) {
             if (node.leaf) return Some(node.remove_entry(index));
@@ -626,7 +670,7 @@ class [[safety::owner]] BTreeMap {
         return remove_from_node(*child, key);
     }
 
-    void normalize_root() {
+    void normalize_root() noexcept(rebalance_nothrow) {
         auto* current = root_node();
         if (current == nullptr || current->len != usize() || current->leaf) return;
         auto old_root  = rstd::move(*root.take());
@@ -705,7 +749,8 @@ public:
         length = usize();
     }
 
-    auto try_insert(K key, V value) -> Result<Option<V>, rstd::alloc::AllocError>
+    auto try_insert(K key, V value) noexcept(insert_nothrow)
+        -> Result<Option<V>, rstd::alloc::AllocError>
         requires TreeKey<K>
     {
         if (root.is_none()) {
@@ -730,7 +775,7 @@ public:
         return insert_non_full(*root_node(), rstd::move(key), rstd::move(value));
     }
 
-    auto insert(K key, V value) -> Option<V>
+    auto insert(K key, V value) noexcept(insert_nothrow) -> Option<V>
         requires TreeKey<K>
     {
         auto result = try_insert(rstd::move(key), rstd::move(value));
@@ -739,7 +784,8 @@ public:
     }
 
     template<typename Q>
-    auto get(const Q& key) const [[clang::lifetimebound]] -> Option<rstd::ref<V>>
+    auto get(const Q& key) const noexcept(lookup_nothrow<Q>) [[clang::lifetimebound]]
+    -> Option<rstd::ref<V>>
         requires TreeQuery<K, Q>
     {
         auto* node = root_node();
@@ -755,7 +801,8 @@ public:
     }
 
     template<typename Q>
-    auto get_mut(const Q& key) [[clang::lifetimebound]] -> Option<rstd::mut_ref<V>>
+    auto get_mut(const Q& key) noexcept(lookup_nothrow<Q>) [[clang::lifetimebound]]
+    -> Option<rstd::mut_ref<V>>
         requires TreeQuery<K, Q>
     {
         auto* node = root_node();
@@ -771,7 +818,7 @@ public:
     }
 
     template<typename Q>
-    auto get_key_value(const Q& key) const [[clang::lifetimebound]]
+    auto get_key_value(const Q& key) const noexcept(lookup_nothrow<Q>) [[clang::lifetimebound]]
     -> Option<rstd::tuple<rstd::ref<K>, rstd::ref<V>>>
         requires TreeQuery<K, Q>
     {
@@ -790,14 +837,15 @@ public:
     }
 
     template<typename Q>
-    auto contains_key(const Q& key) const -> bool
+    auto contains_key(const Q& key) const noexcept(lookup_nothrow<Q>) -> bool
         requires TreeQuery<K, Q>
     {
         return get(key).is_some();
     }
 
     template<typename Q>
-    auto remove_entry(const Q& key) -> Option<Entry>
+    auto remove_entry(const Q& key) noexcept(rebalance_nothrow && lookup_nothrow<Q>)
+        -> Option<Entry>
         requires TreeQuery<K, Q>
     {
         if (root.is_none()) return None();
@@ -808,7 +856,7 @@ public:
     }
 
     template<typename Q>
-    auto remove(const Q& key) -> Option<V>
+    auto remove(const Q& key) noexcept(rebalance_nothrow && lookup_nothrow<Q>) -> Option<V>
         requires TreeQuery<K, Q>
     {
         auto entry = remove_entry(key);
@@ -852,10 +900,18 @@ public:
         return Some(rstd::move(entry));
     }
 
-    auto iter() const [[clang::lifetimebound]] -> BTreeMapIter<K, V, A> {
+    auto iter() const noexcept(noexcept(
+        BTreeMapIter<K, V, A>(nullptr,
+                              usize {},
+                              rstd::alloc::clone_allocator(rstd::mtp::declval<const A&>()))))
+        [[clang::lifetimebound]] -> BTreeMapIter<K, V, A> {
         return { root_node(), length, rstd::alloc::clone_allocator(allocator_) };
     }
-    auto iter_mut() [[clang::lifetimebound]] -> BTreeMapIterMut<K, V, A> {
+    auto iter_mut() noexcept(noexcept(
+        BTreeMapIterMut<K, V, A>(nullptr,
+                                 usize {},
+                                 rstd::alloc::clone_allocator(rstd::mtp::declval<const A&>()))))
+        [[clang::lifetimebound]] -> BTreeMapIterMut<K, V, A> {
         return { root_node(), length, rstd::alloc::clone_allocator(allocator_) };
     }
     auto keys() const [[clang::lifetimebound]] -> BTreeMapKeys<K, V, A> {

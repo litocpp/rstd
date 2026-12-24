@@ -396,7 +396,7 @@ struct CloneOnly {
     auto operator=(const CloneOnly&) -> CloneOnly& = delete;
     auto operator=(CloneOnly&&) -> CloneOnly&      = default;
 
-    auto clone() const -> CloneOnly {
+    auto clone() const noexcept -> CloneOnly {
         CloneOnly o {};
         o.a = a;
         return o;

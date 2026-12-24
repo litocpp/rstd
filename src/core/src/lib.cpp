@@ -2,10 +2,8 @@ module;
 #include <rstd/runtime.h>
 #include <string_view>
 
-#if (defined(RSTD_PANIC_UNWIND) && RSTD_PANIC_UNWIND) ||          \
-    (defined(LITO_FEAT_PANIC_UNWIND) && LITO_FEAT_PANIC_UNWIND && \
-     ! defined(LITO_COMPILER_EXTENSION))
-#define RSTD_PANIC_HAS_UNWIND 1
+#include "panic_policy.hpp"
+#if RSTD_PANIC_HAS_UNWIND
 #if ! defined(__cpp_exceptions)
 #error "rstd panic-unwind requires C++ exceptions"
 #endif
@@ -19,8 +17,6 @@ module;
 #include <exception>
 #endif
 #include "panic_exception.hpp"
-#else
-#define RSTD_PANIC_HAS_UNWIND 0
 #endif
 
 module rstd.core;
@@ -142,7 +138,7 @@ auto rstd::panic_::set_hook(PanicHook hook) noexcept -> PanicHook {
 namespace rstd
 {
 
-void panic_fmt(fmt::Arguments args, source_location loc) {
+void panic_fmt(fmt::Arguments args, source_location loc) noexcept(! panic_::can_unwind) {
     auto info = PanicInfo {
         .data     = &args,
         .fmt      = panic_write_fmt,
@@ -151,7 +147,7 @@ void panic_fmt(fmt::Arguments args, source_location loc) {
     runtime_panic(info);
 }
 
-void panic_fmt_nounwind(fmt::Arguments args, source_location loc) {
+void panic_fmt_nounwind(fmt::Arguments args, source_location loc) noexcept {
     auto info = PanicInfo {
         .data       = &args,
         .fmt        = panic_write_fmt,
@@ -161,7 +157,7 @@ void panic_fmt_nounwind(fmt::Arguments args, source_location loc) {
     runtime_panic(info);
 }
 
-void panic_message(ref<str> message, source_location loc) {
+void panic_message(ref<str> message, source_location loc) noexcept(! panic_::can_unwind) {
     fmt::Argument         argument = fmt::Argument::make(message);
     static constexpr char format[] = "{}";
     panic_fmt({ format, rstd::size_t(2), &argument, rstd::size_t(1) }, loc);

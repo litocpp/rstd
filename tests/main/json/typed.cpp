@@ -366,3 +366,124 @@ TEST(JsonTyped, DynamicValuesComposeWithTypedMaps) {
                                                              { .reject_duplicate_keys = true })
                     .is_err());
 }
+
+namespace
+{
+struct NestedJson {
+    rstd::json::Value payload;
+};
+constexpr auto rstd_serde_definition(NestedJson*) {
+    using namespace rstd::serde;
+    return RecordDefinition<NestedJson,
+                            "NestedJson",
+                            Direction::Both,
+                            UnknownFieldPolicy::Reject,
+                            Member<&NestedJson::payload, "payload">> {};
+}
+static_assert(noexcept(rstd::json::from_str(rstd::mtp::declval<rstd::ref<rstd::str>>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::json::decode<Vec<NestedJson>>(
+                  rstd::mtp::declval<rstd::ref<rstd::str>>())) == ! rstd::panic_::can_unwind);
+static_assert(
+    ! noexcept(rstd::json::decode<JsonConfig>(rstd::mtp::declval<rstd::ref<rstd::str>>())));
+static_assert(noexcept(rstd::json::to_value(rstd::mtp::declval<const Vec<NestedJson>&>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::json::decode_value<Vec<NestedJson>>(
+                  rstd::mtp::declval<const rstd::json::Value&>())) == ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::json::decode_value<Vec<NestedJson>>(
+                  rstd::mtp::declval<const rstd::json::Value&>(),
+                  rstd::serde::DataPath {})) == ! rstd::panic_::can_unwind);
+static_assert(! noexcept(rstd::json::to_value(rstd::mtp::declval<const JsonConfig&>())));
+static_assert(! noexcept(
+    rstd::json::decode_value<JsonConfig>(rstd::mtp::declval<const rstd::json::Value&>())));
+struct JsonArrayProbe {
+    rstd::json::Array items;
+};
+} // namespace
+template<>
+struct rstd::Impl<rstd::serde::Serialize, JsonArrayProbe> {
+    template<typename S>
+    static auto serialize(S& sink, const JsonArrayProbe& probe) -> typename S::result_type {
+        static_assert(
+            noexcept(rstd::serde::serialize(sink, rstd::mtp::declval<const Vec<NestedJson>&>())) ==
+            ! rstd::panic_::can_unwind);
+        static_assert(noexcept(rstd::serde::serialize(sink, probe.items)) ==
+                      ! rstd::panic_::can_unwind);
+        static_assert(noexcept(rstd::serde::serialize(
+                          sink, rstd::mtp::declval<const rstd::json::Value&>())) ==
+                      ! rstd::panic_::can_unwind);
+        return rstd::serde::serialize(sink, probe.items);
+    }
+};
+template<>
+struct rstd::Impl<rstd::serde::Deserialize, JsonArrayProbe> {
+    template<typename D>
+    static auto deserialize(D& input) -> rstd::Result<JsonArrayProbe, typename D::error_type> {
+        static_assert(noexcept(rstd::serde::deserialize<Vec<NestedJson>>(input)) ==
+                      ! rstd::panic_::can_unwind);
+        auto items = rstd::serde::deserialize<rstd::json::Array>(input);
+        if (items.is_err()) return rstd::Err(items.unwrap_err());
+        return rstd::Ok(JsonArrayProbe { rstd::move(items).unwrap() });
+    }
+};
+TEST(JsonTyped, EmbeddedValuesKeepIndependentNestedStorage) {
+    auto input    = R"({"items":[null,true,-2,18446744073709551615,-0.0,{"nested":"text"}]})"_str;
+    auto original = rstd::json::from_str(input).unwrap();
+    JsonArrayProbe probe {};
+    probe.items.push(original.clone());
+    auto array = rstd::json::to_value(probe).unwrap();
+    EXPECT_TRUE(rstd::json::decode_value<JsonArrayProbe>(array).unwrap().items[0_usize] ==
+                original);
+    auto copy = rstd::json::to_value(original).unwrap();
+    EXPECT_TRUE(copy == original);
+    EXPECT_TRUE(array[0_usize] == original);
+    copy["items"_str][5_usize]["nested"_str] = rstd::json::Value::Null();
+    array[0_usize]["items"_str][0_usize]     = rstd::json::Value::Bool(false);
+    EXPECT_TRUE(original == rstd::json::from_str(input).unwrap());
+    EXPECT_TRUE(probe.items[0_usize] == original);
+    EXPECT_TRUE(copy["items"_str][3_usize].as_u64().unwrap() == rstd::u64::MAX);
+    EXPECT_TRUE(copy["items"_str][4_usize].as_number()->get().is_f64());
+}
+
+namespace
+{
+struct MixedSlots {
+    String      key;
+    rstd::u64   skipped { 7 };
+    Vec<String> entries;
+    rstd::u64   count { 3 };
+};
+constexpr auto rstd_serde_definition(MixedSlots*) {
+    using namespace rstd::serde;
+    return RecordDefinition<MixedSlots,
+                            "MixedSlots",
+                            Direction::Both,
+                            UnknownFieldPolicy::Reject,
+                            Member<&MixedSlots::key, "key">,
+                            Member<&MixedSlots::skipped, "skipped", FieldPolicy::Skip>,
+                            Member<&MixedSlots::entries, "entries", FieldPolicy::Required, "items">,
+                            Member<&MixedSlots::count, "count", FieldPolicy::Defaulted>> {};
+}
+static_assert(noexcept(rstd::json::to_value(rstd::mtp::declval<const Vec<MixedSlots>&>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::mtp::declval<const rstd::json::Map&>().iter()) ==
+              ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::mtp::declval<rstd::json::Map&>().iter_mut()) ==
+              ! rstd::panic_::can_unwind);
+} // namespace
+TEST(JsonTyped, OrderedSlotsSkipFieldsAndPreserveDefaults) {
+    auto input = rstd::json::from_str(
+                     R"([{"items":["red"],"key":"a"},{"count":2,"key":"b","entries":[]}])"_str)
+                     .unwrap();
+    auto rows  = rstd::json::decode_value<Vec<MixedSlots>>(input).unwrap();
+    EXPECT_EQ(rows[0_usize].skipped, rstd::u64(7));
+    EXPECT_EQ(rows[0_usize].count, rstd::u64(3));
+    EXPECT_EQ(rows[1_usize].count, rstd::u64(2));
+    auto expected =
+        rstd::json::from_str(
+            R"([{"entries":["red"],"key":"a","count":3},{"count":2,"key":"b","entries":[]}])"_str)
+            .unwrap();
+    EXPECT_TRUE(rstd::json::to_value(rows).unwrap() == expected);
+    input[1_usize]["count"_str] = rstd::json::Value::Null();
+    EXPECT_TRUE(rstd::json::decode_value<Vec<MixedSlots>>(input).is_err());
+}

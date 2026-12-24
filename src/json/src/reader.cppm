@@ -102,25 +102,26 @@ public:
 
     /// Returns the consumed byte or UTF-16 code-unit count.
     auto position() const noexcept -> usize;
-    auto value_kind() -> Result<ValueKind, Error>;
-    auto parse_null() -> Result<empty, Error>;
-    auto parse_bool() -> Result<bool, Error>;
+    auto value_kind() noexcept(! rstd::panic_::can_unwind) -> Result<ValueKind, Error>;
+    auto parse_null() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error>;
+    auto parse_bool() noexcept(! rstd::panic_::can_unwind) -> Result<bool, Error>;
     /// Decodes a Unicode scalar string, rejecting unpaired surrogates.
-    auto parse_string() -> Result<String, Error>;
+    auto parse_string() noexcept(! rstd::panic_::can_unwind) -> Result<String, Error>;
     /// Decodes code units, preserving unpaired surrogates.
     auto parse_string_units() -> Result<Vec<u16>, Error>;
-    auto parse_number() -> Result<Number, Error>;
+    auto parse_number() noexcept(! rstd::panic_::can_unwind) -> Result<Number, Error>;
     /// Syntax failures are errors; a valid number's conversion failure is returned as a value.
     auto parse_unsigned_number() -> Result<UnsignedNumber, Error>;
     auto parse_f64(FloatOverflow overflow = FloatOverflow::Reject) -> Result<f64, Error>;
-    auto begin_array() -> Result<empty, Error>;
-    auto next_array(bool& first) -> Result<bool, Error>;
-    auto begin_object() -> Result<empty, Error>;
-    auto next_object_key(bool& first) -> Result<Option<String>, Error>;
+    auto begin_array() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error>;
+    auto next_array(bool& first) noexcept(! rstd::panic_::can_unwind) -> Result<bool, Error>;
+    auto begin_object() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error>;
+    auto next_object_key(bool& first) noexcept(! rstd::panic_::can_unwind)
+        -> Result<Option<String>, Error>;
     auto next_object_key_units(bool& first) -> Result<Option<Vec<u16>>, Error>;
     auto skip_value(NumberValidation numbers = NumberValidation::Representable)
         -> Result<empty, Error>;
-    auto finish() -> Result<empty, Error>;
+    auto finish() noexcept(! rstd::panic_::can_unwind) -> Result<empty, Error>;
     auto duplicate_key_error() const noexcept -> Error {
         return error(ErrorCode::DuplicateObjectKey);
     }
@@ -128,9 +129,10 @@ public:
 };
 
 /// Consumes one DOM value from an existing reader without finishing its enclosing document.
-auto read_value(Reader& reader) -> ParseResult;
+auto read_value(Reader& reader) noexcept(! rstd::panic_::can_unwind) -> ParseResult;
 /// Can additionally reject duplicates before a captured DOM would lose them.
-auto read_value(Reader& reader, bool reject_duplicate_keys) -> ParseResult;
+auto read_value(Reader& reader, bool reject_duplicate_keys) noexcept(! rstd::panic_::can_unwind)
+    -> ParseResult;
 
 } // namespace rstd::json
 

@@ -18,12 +18,12 @@ export class Condvar {
     mutable sys_condvar_t m_inner;
 
 public:
-    Condvar(): m_inner(sys_condvar_t::make()) {}
+    Condvar() noexcept(noexcept(sys_condvar_t::make())): m_inner(sys_condvar_t::make()) {}
 
     Condvar(const Condvar&)            = delete;
     Condvar& operator=(const Condvar&) = delete;
 
-    static auto make() -> Condvar { return {}; }
+    static auto make() noexcept(noexcept(Condvar {})) -> Condvar { return {}; }
 
     template<typename T>
     void wait(MutexGuard<T>& guard [[clang::annotate("safety::invalidates")]]) const {

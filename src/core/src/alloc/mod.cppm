@@ -58,12 +58,35 @@ export struct Allocator {
     struct Api {
         using Trait = Allocator;
 
-        auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
+    private:
+        template<size_t I>
+        static consteval bool operation_nothrow() {
+            if constexpr (mtp::checking_trait_api<Delegate> || mtp::same_as<Self, dyn_tag>) {
+                return false;
+            } else if constexpr (trait_uses_default<I, Api>()) {
+                if constexpr (I == 1) return operation_nothrow<0>();
+                return false;
+            } else {
+                using Owner              = mtp::trait_owner_t<Allocator, Self>;
+                constexpr auto operation = mtp::TraitApiHelper<Allocator, Owner>::template get<I>();
+                if constexpr (I < 2)
+                    return noexcept(
+                        (mtp::declval<const Owner&>().*operation)(mtp::declval<Layout>()));
+                else
+                    return noexcept((mtp::declval<const Owner&>().*operation)(
+                        nullptr, mtp::declval<Layout>(), mtp::declval<Layout>()));
+            }
+        }
+
+    public:
+        auto allocate(Layout layout) const noexcept(operation_nothrow<0>())
+            -> Result<Allocation, AllocError> {
             return trait_call<0>(this, layout);
         }
 
         /// Initializes the full returned usable size, including excess capacity.
-        auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
+        auto allocate_zeroed(Layout layout) const noexcept(operation_nothrow<1>())
+            -> Result<Allocation, AllocError> {
             if constexpr (mtp::checking_trait_api<Delegate>)
                 rstd::unreachable();
             else if constexpr (trait_uses_default<1, Api>()) {
@@ -87,7 +110,7 @@ export struct Allocator {
         /// `ptr` and `old_layout` must describe an owned allocation. The new size may not shrink.
         [[unsafe]]
         auto grow(void* ptr, Layout old_layout, Layout new_layout) const
-            -> Result<Allocation, AllocError> {
+            noexcept(operation_nothrow<3>()) -> Result<Allocation, AllocError> {
             if constexpr (mtp::checking_trait_api<Delegate>)
                 rstd::unreachable();
             else if constexpr (trait_uses_default<3, Api>()) {
@@ -101,7 +124,7 @@ export struct Allocator {
         /// Accepts the same allocation and layout as `grow` and zeroes the added bytes.
         [[unsafe]]
         auto grow_zeroed(void* ptr, Layout old_layout, Layout new_layout) const
-            -> Result<Allocation, AllocError> {
+            noexcept(operation_nothrow<4>()) -> Result<Allocation, AllocError> {
             if constexpr (mtp::checking_trait_api<Delegate>)
                 rstd::unreachable();
             else if constexpr (trait_uses_default<4, Api>()) {
@@ -115,7 +138,7 @@ export struct Allocator {
         /// `ptr` and `old_layout` must describe an owned allocation. The new size may not grow.
         [[unsafe]]
         auto shrink(void* ptr, Layout old_layout, Layout new_layout) const
-            -> Result<Allocation, AllocError> {
+            noexcept(operation_nothrow<5>()) -> Result<Allocation, AllocError> {
             if constexpr (mtp::checking_trait_api<Delegate>)
                 rstd::unreachable();
             else if constexpr (trait_uses_default<5, Api>()) {

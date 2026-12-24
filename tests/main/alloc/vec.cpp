@@ -1810,6 +1810,82 @@ TEST(Vec, SwapTransfersBuffersAndAllocatorsWithoutMovingElements) {
 }
 
 #if defined(__cpp_exceptions)
+TEST(Vec, RetainBackshiftsUnreadElementsWhenPredicateThrows) {
+    struct Decision {
+        int      value;
+        explicit operator bool() const {
+            if (value == 3) throw 42;
+            return value != 1;
+        }
+    };
+    int drops = 0;
+    {
+        auto values = Vec<CollectMoveOnly>::with_capacity(5_usize);
+        for (int i = 0; i < 5; ++i) values.emplace_back(i, drops);
+        auto predicate = [](const CollectMoveOnly& item) noexcept {
+            return Decision { item.value };
+        };
+        static_assert(! noexcept(values.retain(predicate)));
+        static_assert(noexcept(values.retain([](const CollectMoveOnly&) noexcept {
+            return true;
+        })));
+        bool threw = false;
+        try {
+            values.retain(predicate);
+        } catch (int error) {
+            threw = true;
+            EXPECT_EQ(error, 42);
+        }
+        ASSERT_TRUE(threw);
+        ASSERT_EQ(values.len(), 4_usize);
+        EXPECT_EQ(drops, 1);
+        EXPECT_EQ(values[0_usize].value, 0);
+        EXPECT_EQ(values[1_usize].value, 2);
+        EXPECT_EQ(values[2_usize].value, 3);
+        EXPECT_EQ(values[3_usize].value, 4);
+    }
+    EXPECT_EQ(drops, 5);
+}
+
+TEST(Vec, RetainDropsUnreadTailOnceIfMoveThrows) {
+    struct Element {
+        int  value;
+        int& drops;
+        Element(int n, int& count): value(n), drops(count) {}
+        Element(Element&& other): value(other.value), drops(other.drops) {
+            if (value == 3) throw 42;
+            other.value = -1;
+        }
+        ~Element() {
+            if (value >= 0) ++drops;
+        }
+    };
+    int drops = 0;
+    {
+        auto values = Vec<Element>::with_capacity(5_usize);
+        for (int i = 0; i < 5; ++i) values.emplace_back(i, drops);
+        auto predicate = [](const Element& item) noexcept {
+            return item.value != 1;
+        };
+        static_assert(! noexcept(values.retain(predicate)));
+        bool threw = false;
+        try {
+            values.retain(predicate);
+        } catch (int error) {
+            threw = true;
+            EXPECT_EQ(error, 42);
+        }
+        ASSERT_TRUE(threw);
+        ASSERT_EQ(values.len(), 2_usize);
+        EXPECT_EQ(values[0_usize].value, 0);
+        EXPECT_EQ(values[1_usize].value, 2);
+        EXPECT_EQ(drops, 3);
+        values.emplace_back(5, drops);
+        EXPECT_EQ(values[2_usize].value, 5);
+    }
+    EXPECT_EQ(drops, 6);
+}
+
 TEST(Vec, FailedAllocatorAssignmentLeavesBufferWithSource) {
     struct Allocator : VecTestAllocator {
         explicit Allocator(VecAllocatorState& state): VecTestAllocator { &state } {}

@@ -12,6 +12,23 @@ using rstd::async::RuntimeHandle;
 using rstd::time::Duration;
 using rstd::future::by_ref;
 
+struct ThrowingResult {
+    ThrowingResult(ThrowingResult&&) noexcept(false);
+};
+using IntPoll      = rstd::task::Poll<int>;
+using ThrowingPoll = rstd::task::Poll<ThrowingResult>;
+static_assert(noexcept(rstd::mtp::declval<coro<void>>().into_future()));
+static_assert(noexcept(rstd::mtp::declval<coro<int>>().into_future()));
+static_assert(noexcept(IntPoll::Ready(1)));
+static_assert(rstd::panic_::can_unwind ||
+              noexcept(rstd::mtp::declval<const RuntimeHandle&>().clone()));
+static_assert(noexcept(rstd::mtp::declval<IntPoll>().take()) == ! rstd::panic_::can_unwind);
+static_assert(! noexcept(ThrowingPoll::Ready(rstd::mtp::declval<ThrowingResult>())));
+static_assert(! noexcept(rstd::mtp::declval<ThrowingPoll>().take()));
+static_assert(noexcept(rstd::async::Either<int, int>::Left(1)));
+static_assert(! noexcept(
+    rstd::async::Either<int, ThrowingResult>::Right(rstd::mtp::declval<ThrowingResult>())));
+
 auto value_task() -> coro<String> {
     co_return String::make("owned value"_str);
 }

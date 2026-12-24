@@ -30,30 +30,32 @@ class DriveAction {
     FacilityEndpoint m_endpoint;
     rstd::uintptr_t  m_facility_id {};
 
-    explicit DriveAction(DriveActionKind kind): m_kind(kind) {}
+    explicit DriveAction(DriveActionKind kind) noexcept: m_kind(kind) {}
 
-    explicit DriveAction(rstd::uintptr_t facility_id)
+    explicit DriveAction(rstd::uintptr_t facility_id) noexcept
         : m_kind(DriveActionKind::SubmitCompletion), m_facility_id(facility_id) {}
 
-    explicit DriveAction(FacilityEndpoint endpoint)
+    explicit DriveAction(FacilityEndpoint endpoint) noexcept
         : m_kind(DriveActionKind::SubmitFacility), m_endpoint(rstd::move(endpoint)) {}
 
 public:
-    static auto suspended() -> DriveAction { return DriveAction { DriveActionKind::Suspended }; }
+    static auto suspended() noexcept -> DriveAction {
+        return DriveAction { DriveActionKind::Suspended };
+    }
 
-    static auto submit_facility(FacilityEndpoint endpoint) -> DriveAction {
+    static auto submit_facility(FacilityEndpoint endpoint) noexcept -> DriveAction {
         return DriveAction { rstd::move(endpoint) };
     }
 
-    static auto submit_completion(rstd::uintptr_t facility_id) -> DriveAction {
+    static auto submit_completion(rstd::uintptr_t facility_id) noexcept -> DriveAction {
         return DriveAction { facility_id };
     }
 
-    static auto return_to_owner() -> DriveAction {
+    static auto return_to_owner() noexcept -> DriveAction {
         return DriveAction { DriveActionKind::ReturnToOwner };
     }
 
-    static auto final_suspended() -> DriveAction {
+    static auto final_suspended() noexcept -> DriveAction {
         return DriveAction { DriveActionKind::FinalSuspended };
     }
 
@@ -71,53 +73,53 @@ public:
     auto is_final_suspended() const noexcept -> bool {
         return m_kind == DriveActionKind::FinalSuspended;
     }
-    auto take_endpoint() -> FacilityEndpoint { return rstd::move(m_endpoint); }
+    auto take_endpoint() noexcept -> FacilityEndpoint { return rstd::move(m_endpoint); }
     auto facility_id() const noexcept -> rstd::uintptr_t { return m_facility_id; }
 };
 
-template<typename T>
-auto resume_coro(coro<T>&        task,
-                 CoroFrameState& state,
-                 task::Context&  cx,
-                 AwaitMode       mode = AwaitMode::Native) -> DriveAction {
-    auto& handle = CoroAccess<T>::handle(task);
-    if (! handle) {
-        rstd::panic { "empty async coro resumed" };
-    }
-    if (state == CoroFrameState::ResultTaken) {
+auto resume_coro_frame(std::coroutine_handle<> handle,
+                       AwaitingOperation&      pending,
+                       CoroFrameState&         state,
+                       task::Context&          cx,
+                       AwaitMode               mode,
+                       ExecutionDomainKind     segment) -> DriveAction {
+    const bool external = segment == ExecutionDomainKind::ExternalExecutor;
+    if (state == CoroFrameState::ResultTaken ||
+        (external && state == CoroFrameState::FinalSuspended)) {
         rstd::panic { "async coro resumed after completion" };
     }
     if (state == CoroFrameState::FinalSuspended) {
         return DriveAction::final_suspended();
     }
 
-    auto& promise = handle.promise();
     while (true) {
-        auto await_context = async::AwaitContext { cx, current_execution_domain(), mode };
-        if (promise.awaiting) {
-            auto awaiting   = promise.awaiting;
-            auto transition = awaiting.advance(await_context);
-            if (transition.kind() == async::AwaitTransitionKind::Suspend) {
-                state = CoroFrameState::AwaitSuspended;
-                return DriveAction::suspended();
-            }
-            if (transition.kind() == async::AwaitTransitionKind::SubmitFacility) {
+        if (pending) {
+            auto domain        = external ? segment : current_execution_domain();
+            auto await_context = AwaitContext { cx, domain, mode };
+            auto awaiting      = pending;
+            auto transition    = awaiting.advance(await_context);
+            switch (transition.kind()) {
+            case AwaitTransitionKind::SubmitFacility:
                 state = CoroFrameState::AwaitSuspended;
                 return DriveAction::submit_facility(transition.take_endpoint());
-            }
-            if (transition.kind() == async::AwaitTransitionKind::SubmitCompletion) {
+            case AwaitTransitionKind::SubmitCompletion:
                 state = CoroFrameState::AwaitSuspended;
+                if (external) return DriveAction::return_to_owner();
                 return DriveAction::submit_completion(transition.facility_id());
+            case AwaitTransitionKind::ReturnToOwner:
+                if (! external) {
+                    rstd::panic { "async await operation returned to its current runtime owner" };
+                }
+                [[fallthrough]];
+            case AwaitTransitionKind::Suspend:
+                state = CoroFrameState::AwaitSuspended;
+                return external ? DriveAction::return_to_owner() : DriveAction::suspended();
+            case AwaitTransitionKind::Continue: pending = {}; break;
             }
-            if (transition.kind() == async::AwaitTransitionKind::ReturnToOwner) {
-                rstd::panic { "async await operation returned to its current runtime owner" };
-            }
-            promise.awaiting = {};
             handle.resume();
         } else {
             handle.resume();
         }
-
         if (handle.done()) {
             state = CoroFrameState::FinalSuspended;
             return DriveAction::final_suspended();
@@ -125,46 +127,24 @@ auto resume_coro(coro<T>&        task,
     }
 }
 
+struct BorrowedCoroFrame {
+    std::coroutine_handle<> handle;
+    AwaitingOperation&      awaiting;
+    CoroFrameState&         state;
+    auto resume(task::Context& cx, AwaitMode mode, ExecutionDomainKind segment) const
+        -> DriveAction {
+        return resume_coro_frame(handle, awaiting, state, cx, mode, segment);
+    }
+};
+
 template<typename T>
-auto resume_coro_external_segment(coro<T>&        task,
-                                  CoroFrameState& state,
-                                  task::Context&  cx,
-                                  AwaitMode       mode = AwaitMode::Native) -> DriveAction {
+auto borrow_coro_frame(coro<T>& task, CoroFrameState& state) noexcept(! panic_::can_unwind)
+    -> BorrowedCoroFrame {
     auto& handle = CoroAccess<T>::handle(task);
     if (! handle) {
         rstd::panic { "empty async coro resumed" };
     }
-    if (state == CoroFrameState::FinalSuspended || state == CoroFrameState::ResultTaken) {
-        rstd::panic { "async coro resumed after completion" };
-    }
-
-    auto& promise = handle.promise();
-    while (true) {
-        if (promise.awaiting) {
-            auto await_context = AwaitContext { cx, ExecutionDomainKind::ExternalExecutor, mode };
-            auto awaiting      = promise.awaiting;
-            auto transition    = awaiting.advance(await_context);
-            if (transition.kind() == AwaitTransitionKind::SubmitFacility) {
-                state = CoroFrameState::AwaitSuspended;
-                return DriveAction::submit_facility(transition.take_endpoint());
-            }
-            if (transition.kind() == AwaitTransitionKind::SubmitCompletion ||
-                transition.kind() == AwaitTransitionKind::Suspend ||
-                transition.kind() == AwaitTransitionKind::ReturnToOwner) {
-                state = CoroFrameState::AwaitSuspended;
-                return DriveAction::return_to_owner();
-            }
-            promise.awaiting = {};
-            handle.resume();
-        } else {
-            handle.resume();
-        }
-
-        if (handle.done()) {
-            state = CoroFrameState::FinalSuspended;
-            return DriveAction::final_suspended();
-        }
-    }
+    return { handle, handle.promise().awaiting, state };
 }
 
 template<typename T>
@@ -177,7 +157,7 @@ auto complete_coro_facility(coro<T>& task, CoroFrameState state, FacilityEvent& 
 }
 
 template<typename T>
-auto submit_coro_completion(coro<T>& task, CoroFrameState state, FacilityCompletionToken token)
+auto submit_coro_completion(coro<T>& task, CoroFrameState state, FacilityCompletionToken&& token)
     -> FacilityCompletionSubmitResult {
     if (state != CoroFrameState::AwaitSuspended) {
         return FacilityCompletionSubmitResult::rejected(rstd::move(token));
@@ -190,7 +170,15 @@ auto submit_coro_completion(coro<T>& task, CoroFrameState state, FacilityComplet
 }
 
 template<typename T>
-auto take_coro_result(coro<T>& task, CoroFrameState& state) -> T {
+inline constexpr bool take_result_nothrow = [] {
+    if constexpr (mtp::is_void<T>)
+        return ! panic_::can_unwind;
+    else
+        return noexcept(mtp::declval<typename coro<T>::promise_type&>().take_result());
+}();
+
+template<typename T>
+auto take_coro_result(coro<T>& task, CoroFrameState& state) noexcept(take_result_nothrow<T>) -> T {
     if (state != CoroFrameState::FinalSuspended) {
         rstd::panic { "async coro result taken before final suspend" };
     }
@@ -199,7 +187,8 @@ auto take_coro_result(coro<T>& task, CoroFrameState& state) -> T {
 }
 
 template<>
-inline auto take_coro_result(coro<void>&, CoroFrameState& state) -> void {
+inline auto take_coro_result(coro<void>&, CoroFrameState& state) noexcept(! panic_::can_unwind)
+    -> void {
     if (state != CoroFrameState::FinalSuspended) {
         rstd::panic { "async coro result taken before final suspend" };
     }
@@ -217,13 +206,12 @@ private:
     Option<T>      m_ready;
 
 public:
-    explicit CoroWaitOperation(coro<T>&& task): m_coro(rstd::move(task)) {}
+    explicit CoroWaitOperation(coro<T>&& task) noexcept(mtp::noex_init_v<Option<T>>)
+        : m_coro(rstd::move(task)) {}
 
     auto advance(AwaitContext& cx) -> AwaitTransition {
-        auto action =
-            cx.execution_domain() == ExecutionDomainKind::ExternalExecutor
-                ? resume_coro_external_segment(m_coro, m_state, cx.poll_context(), cx.mode())
-                : resume_coro(m_coro, m_state, cx.poll_context(), cx.mode());
+        auto action = borrow_coro_frame(m_coro, m_state)
+                          .resume(cx.poll_context(), cx.mode(), cx.execution_domain());
         if (action.is_suspended()) {
             return AwaitTransition::suspend();
         }
@@ -247,11 +235,13 @@ public:
         return complete_coro_facility(m_coro, m_state, event);
     }
 
-    auto submit_completion(FacilityCompletionToken token) -> FacilityCompletionSubmitResult {
+    auto submit_completion(FacilityCompletionToken&& token) -> FacilityCompletionSubmitResult {
         return submit_coro_completion(m_coro, m_state, rstd::move(token));
     }
 
-    auto take_output() -> T { return rstd::move(m_ready).unwrap_unchecked(); }
+    auto take_output() noexcept(noexcept(rstd::move(m_ready).unwrap_unchecked())) -> T {
+        return rstd::move(m_ready).unwrap_unchecked();
+    }
 };
 
 template<>
@@ -264,13 +254,11 @@ private:
     CoroFrameState m_state { CoroFrameState::InitialSuspended };
 
 public:
-    explicit CoroWaitOperation(coro<void>&& task): m_coro(rstd::move(task)) {}
+    explicit CoroWaitOperation(coro<void>&& task) noexcept: m_coro(rstd::move(task)) {}
 
     auto advance(AwaitContext& cx) -> AwaitTransition {
-        auto action =
-            cx.execution_domain() == ExecutionDomainKind::ExternalExecutor
-                ? resume_coro_external_segment(m_coro, m_state, cx.poll_context(), cx.mode())
-                : resume_coro(m_coro, m_state, cx.poll_context(), cx.mode());
+        auto action = borrow_coro_frame(m_coro, m_state)
+                          .resume(cx.poll_context(), cx.mode(), cx.execution_domain());
         if (action.is_suspended()) {
             return AwaitTransition::suspend();
         }
@@ -294,7 +282,7 @@ public:
         return complete_coro_facility(m_coro, m_state, event);
     }
 
-    auto submit_completion(FacilityCompletionToken token) -> FacilityCompletionSubmitResult {
+    auto submit_completion(FacilityCompletionToken&& token) -> FacilityCompletionSubmitResult {
         return submit_coro_completion(m_coro, m_state, rstd::move(token));
     }
 
@@ -305,7 +293,8 @@ template<typename T>
 struct AwaitableTraits<coro<T>> {
     using Output = T;
 
-    static auto make_suspension(coro<T>&& task) {
+    static auto make_suspension(coro<T>&& task) noexcept(noexcept(
+        AwaitSuspension<CoroWaitOperation<T>> { CoroWaitOperation<T> { rstd::move(task) } })) {
         auto operation = CoroWaitOperation<T> { rstd::move(task) };
         return AwaitSuspension<decltype(operation)> { rstd::move(operation) };
     }

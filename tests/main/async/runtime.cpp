@@ -28,7 +28,7 @@ struct DuplicateWakeValue {
             ++*self->polls;
             if (*self->polls == 1) {
                 cx.waker().wake_by_ref();
-                cx.waker().wake_by_ref();
+                cx.waker().clone().wake();
                 return task::Poll<int>::Pending();
             }
         }
@@ -57,6 +57,16 @@ struct NeverReady {
         return task::Poll<int>::Pending();
     }
 };
+
+struct ThrowingReturn {
+    ThrowingReturn(ThrowingReturn&&) noexcept(false);
+};
+
+using IntPromise      = async::coro<int>::promise_type;
+using ThrowingPromise = async::coro<ThrowingReturn>::promise_type;
+static_assert(noexcept(mtp::declval<IntPromise&>().return_value(0)));
+static_assert(
+    ! noexcept(mtp::declval<ThrowingPromise&>().return_value(mtp::declval<ThrowingReturn&&>())));
 
 static_assert(async::AwaitableInput<ReadyValue>);
 static_assert(async::AwaitableInput<CountedIntoFuture>);
@@ -127,6 +137,39 @@ TEST(RstdAsyncRuntime, IntoFutureConvertsExactlyOnce) {
 
     EXPECT_EQ(async::block_on(CountedIntoFuture { &conversions }), 17);
     EXPECT_EQ(conversions, 1);
+}
+
+struct FrameGuard {
+    int* drops;
+    explicit FrameGuard(int& count) noexcept: drops(&count) {}
+    FrameGuard(FrameGuard&& other) noexcept: drops(rstd::exchange(other.drops, nullptr)) {}
+    ~FrameGuard() {
+        [[unsafe]] {
+            if (drops) ++*drops;
+        }
+    }
+};
+
+template<typename T>
+auto held_frame(FrameGuard) -> async::coro<T> {
+    if constexpr (mtp::same_as<T, void>)
+        co_return;
+    else
+        co_return 1;
+}
+
+TEST(RstdAsyncRuntime, ReplacingUnstartedCoroutineReleasesEachFrameOnce) {
+    int drops = 0;
+    {
+        auto value = held_frame<int>(FrameGuard(drops));
+        auto next  = held_frame<int>(FrameGuard(drops));
+        value      = rstd::move(next);
+        EXPECT_EQ(drops, 1);
+        auto unit = held_frame<void>(FrameGuard(drops));
+        unit      = held_frame<void>(FrameGuard(drops));
+        EXPECT_EQ(drops, 2);
+    }
+    EXPECT_EQ(drops, 4);
 }
 
 TEST(RstdAsyncRuntime, CoroutineStartsLazily) {

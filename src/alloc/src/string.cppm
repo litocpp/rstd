@@ -38,7 +38,7 @@ public:
 export class [[safety::owner]] String {
     Vec<u8> vec;
 
-    constexpr String(Vec<u8>&& bytes): vec(rstd::move(bytes)) {}
+    constexpr String(Vec<u8>&& bytes) noexcept: vec(rstd::move(bytes)) {}
 
     auto equal_bytes(rstd::const_voidp bytes, usize length) const noexcept -> bool {
         return size() == length && (is_empty() || ! rstd::mem::memcmp(data(), bytes, length));
@@ -54,35 +54,36 @@ public:
     using value_type = u8;
 
     /// Creates a new empty `String`.
-    static auto make() -> String { return {}; }
+    static auto make() noexcept -> String { return {}; }
 
-    static auto with_capacity(usize capacity) -> String;
-    static auto try_with_capacity(usize capacity) -> Result<String, collections::TryReserveError>;
+    static auto with_capacity(usize capacity) noexcept(! rstd::panic_::can_unwind) -> String;
+    static auto try_with_capacity(usize capacity) noexcept(! rstd::panic_::can_unwind)
+        -> Result<String, collections::TryReserveError>;
 
     /// Creates a `String` from a string slice (copies the bytes).
-    static auto make(ref<str> s) -> String;
+    static auto make(ref<str> s) noexcept(! rstd::panic_::can_unwind) -> String;
 
-    auto clone() const -> String;
+    auto clone() const noexcept(! rstd::panic_::can_unwind) -> String;
 
-    void clone_from(const String& source);
+    void clone_from(const String& source) noexcept(! rstd::panic_::can_unwind);
 
     /// Creates a new `String` from a byte vector that must already contain valid UTF-8.
     [[unsafe]]
-    static auto from_utf8_unchecked(Vec<u8>&& bytes) -> String;
+    static auto from_utf8_unchecked(Vec<u8>&& bytes) noexcept -> String;
 
     /// Creates a new `String` from owned bytes after validating UTF-8.
     static auto from_utf8(Vec<u8>&& bytes) -> Result<String, FromUtf8Error>;
 
     /// Converts the `String` to a `ref<str>` string slice.
-    operator ref<str>() const [[clang::lifetimebound]];
+    operator ref<str>() const noexcept [[clang::lifetimebound]];
 
     /// Appends a UTF-8 string slice.
-    void push_str(ref<str> value);
+    void push_str(ref<str> value) noexcept(! rstd::panic_::can_unwind);
 
     /// Appends one ASCII byte while preserving the UTF-8 invariant.
-    void push_ascii(u8 value);
+    void push_ascii(u8 value) noexcept(! rstd::panic_::can_unwind);
 
-    void push_ascii(char value);
+    void push_ascii(char value) noexcept(! rstd::panic_::can_unwind);
 
     /// Appends a Unicode code point, encoding as UTF-8.
     void push(rstd::Char value);
@@ -141,10 +142,12 @@ public:
     /// Returns the current capacity in bytes.
     constexpr auto capacity() const noexcept -> usize { return vec.capacity(); }
     /// Ensures that at least `additional` more bytes can be inserted without reallocating.
-    void reserve(usize additional);
-    void reserve_exact(usize additional);
-    auto try_reserve(usize additional) -> Result<empty, collections::TryReserveError>;
-    auto try_reserve_exact(usize additional) -> Result<empty, collections::TryReserveError>;
+    void reserve(usize additional) noexcept(! rstd::panic_::can_unwind);
+    void reserve_exact(usize additional) noexcept(! rstd::panic_::can_unwind);
+    auto try_reserve(usize additional) noexcept(! rstd::panic_::can_unwind)
+        -> Result<empty, collections::TryReserveError>;
+    auto try_reserve_exact(usize additional) noexcept(! rstd::panic_::can_unwind)
+        -> Result<empty, collections::TryReserveError>;
     /// Clears the string, removing all bytes.
     constexpr void clear() { vec.clear(); }
 
@@ -276,17 +279,19 @@ struct Impl<borrow::Borrow<str>, String> : ImplBase<String> {
 
 template<>
 struct Impl<fmt::Write, String> : ImplBase<String> {
-    auto write_str(ref<str> const& value) -> bool;
+    auto write_str(ref<str> const& value) noexcept(! rstd::panic_::can_unwind) -> bool;
 };
 
 template<>
 struct Impl<fmt::Display, String> : ImplBase<String> {
-    auto fmt(fmt::Formatter& formatter) const -> bool;
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool;
 };
 
 template<>
 struct Impl<fmt::Debug, String> : ImplBase<String> {
-    auto fmt(fmt::Formatter& formatter) const -> bool;
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& formatter) const -> bool;
 };
 
 template<>
@@ -326,22 +331,41 @@ export extern template class Vec<alloc::string::String>;
 namespace rstd::fmt
 {
 
+// Only the owned String sink is known here. Check every presentation available to Argument.
+template<typename T, typename Trait>
+inline constexpr bool string_presentation_nothrow =
+    ! Impled<T, Trait> || requires { requires Impl<Trait, T>::only_writer_can_throw; };
+
+template<typename T>
+inline constexpr bool string_argument_nothrow =
+    string_presentation_nothrow<T, Display> && string_presentation_nothrow<T, Debug> &&
+    string_presentation_nothrow<T, LowerExp> && string_presentation_nothrow<T, UpperExp> &&
+    string_presentation_nothrow<T, LowerHex> && string_presentation_nothrow<T, UpperHex> &&
+    string_presentation_nothrow<T, Octal>;
+
+template<typename... Args>
+inline constexpr bool string_format_nothrow =
+    ! rstd::panic_::can_unwind && (string_argument_nothrow<mtp::rm_cvf<Args>> && ...);
+
+// Erase the argument types only after selecting the owned writer's exception contract.
+template<bool Nothrow>
+auto format_owned(Arguments args) noexcept(Nothrow) -> String;
+
 /// Creates a `String` using format syntax, analogous to Rust's `format!` macro.
 /// \tparam Args The types of the format arguments.
 /// \param fmt_str The format string.
 /// \param args The arguments to format.
 /// \return A `String` with the formatted result.
 export template<typename... Args>
-auto format(fmt::format_string<Args...> fmt_str, Args&&... args) -> String {
-    auto      buf = String::make();
-    Formatter f(buf);
-    if constexpr (sizeof...(Args) > 0) {
-        Argument arg_array[] = { Argument::make(args)... };
-        f.write_fmt({ fmt_str.data(), fmt_str.size(), arg_array, sizeof...(Args) });
+auto format(fmt::format_string<Args...> fmt_str,
+            Args&&... args) noexcept(string_format_nothrow<Args...>) -> String {
+    if constexpr (sizeof...(Args) == 0) {
+        return format_owned<string_format_nothrow<>>(
+            { fmt_str.data(), fmt_str.size(), nullptr, 0 });
     } else {
-        f.write_fmt({ fmt_str.data(), fmt_str.size(), nullptr, 0 });
+        return format_owned<string_format_nothrow<Args...>>(
+            Arguments::make<Args...>(fmt_str, rstd::forward<Args>(args)...));
     }
-    return buf;
 }
 
 } // namespace rstd::fmt

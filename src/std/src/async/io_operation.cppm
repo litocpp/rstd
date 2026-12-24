@@ -387,7 +387,8 @@ template<>
 struct AwaitableTraits<IoOperation> {
     using Output = IoOperation::Output;
 
-    static auto make_suspension(IoOperation&& operation) {
+    static auto make_suspension(IoOperation&& operation) noexcept(
+        noexcept(AwaitSuspension<IoOperation> { rstd::move(operation) })) {
         return AwaitSuspension<IoOperation> { rstd::move(operation) };
     }
 };
@@ -396,7 +397,8 @@ template<>
 struct AwaitableTraits<CompletionSourceRelease> {
     using Output = CompletionSourceRelease::Output;
 
-    static auto make_suspension(CompletionSourceRelease&& release) {
+    static auto make_suspension(CompletionSourceRelease&& release) noexcept(
+        noexcept(AwaitSuspension<CompletionSourceRelease> { rstd::move(release) })) {
         return AwaitSuspension<CompletionSourceRelease> { rstd::move(release) };
     }
 };

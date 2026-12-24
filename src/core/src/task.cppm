@@ -1,6 +1,7 @@
 export module rstd.core:task;
 export import :core;
 export import :panicking;
+import :forward;
 
 namespace rstd::task
 {
@@ -66,7 +67,8 @@ public:
     constexpr ~Poll() { drop_value(); }
 
     template<typename U = T>
-    static constexpr auto Ready(U&& value) -> Poll {
+    static constexpr auto Ready(U&& value) noexcept(mtp::noex_init_v<T, U&&> && mtp::noex_move_v<T>)
+        -> Poll {
         Poll out;
         [[unsafe]] { rstd::construct_at(out.storage_ptr(), rstd::forward<U>(value)); }
         out.m_ready = true;
@@ -92,7 +94,7 @@ public:
         return ready_value();
     }
 
-    constexpr auto take() && -> T {
+    constexpr auto take() && noexcept(! panic_::can_unwind && rstd::noex_return_v<T>) -> T {
         if (! m_ready) {
             rstd::panic { "Poll::take called on Pending" };
         }
@@ -127,7 +129,7 @@ public:
         [[unsafe]] { return *m_value; }
     }
 
-    constexpr auto take() && -> T& {
+    constexpr auto take() && noexcept(! panic_::can_unwind) -> T& {
         if (m_value == nullptr) {
             rstd::panic { "Poll::take called on Pending" };
         }
@@ -148,7 +150,7 @@ public:
     constexpr auto is_ready() const noexcept -> bool { return m_ready; }
     constexpr auto is_pending() const noexcept -> bool { return ! m_ready; }
 
-    constexpr void take() && {
+    constexpr void take() && noexcept(! panic_::can_unwind) {
         if (! m_ready) {
             rstd::panic { "Poll::take called on Pending" };
         }
@@ -167,7 +169,7 @@ export struct RawWakerVTable {
     WakeFn  wake_by_ref;
     DropFn  drop;
 
-    static constexpr auto make(CloneFn clone, WakeFn wake, WakeFn wake_by_ref, DropFn drop)
+    static constexpr auto make(CloneFn clone, WakeFn wake, WakeFn wake_by_ref, DropFn drop) noexcept
         -> RawWakerVTable {
         return RawWakerVTable { clone, wake, wake_by_ref, drop };
     }
@@ -183,10 +185,10 @@ export struct RawWaker {
     }
 };
 
-inline auto noop_waker_clone(voidp) -> RawWaker;
-inline void noop_waker_wake(voidp) {
+inline auto noop_waker_clone(voidp) noexcept -> RawWaker;
+inline void noop_waker_wake(voidp) noexcept {
 }
-inline void noop_waker_drop(voidp) {
+inline void noop_waker_drop(voidp) noexcept {
 }
 
 inline const RawWakerVTable NOOP_WAKER_VTABLE {
@@ -196,7 +198,7 @@ inline const RawWakerVTable NOOP_WAKER_VTABLE {
     &noop_waker_drop,
 };
 
-inline auto noop_waker_clone(voidp) -> RawWaker {
+inline auto noop_waker_clone(voidp) noexcept -> RawWaker {
     return RawWaker::from_raw_parts(nullptr, rstd::addressof(NOOP_WAKER_VTABLE));
 }
 
@@ -305,7 +307,8 @@ public:
 };
 
 export template<typename T>
-constexpr auto Ready(T&& value) {
+constexpr auto
+Ready(T&& value) noexcept(noexcept(Poll<mtp::rm_ref<T>>::Ready(rstd::forward<T>(value)))) {
     return Poll<mtp::rm_ref<T>>::Ready(rstd::forward<T>(value));
 }
 

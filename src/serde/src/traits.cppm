@@ -168,7 +168,13 @@ template<typename T>
 constexpr bool missing_deserialize_impl = false;
 
 template<typename Serializer, typename T>
-decltype(auto) serialize(Serializer& serializer, const T& value) {
+inline constexpr bool serialize_nothrow = requires(Serializer& serializer, const T& value) {
+    { Impl<Serialize, mtp::rm_cvf<T>>::serialize(serializer, value) } noexcept;
+};
+
+template<typename Serializer, typename T>
+decltype(auto) serialize(Serializer& serializer,
+                         const T&    value) noexcept(serialize_nothrow<Serializer, T>) {
     using Type = mtp::rm_cvf<T>;
     if constexpr (Serializable<Type>) {
         return Impl<Serialize, Type>::serialize(serializer, value);
@@ -179,7 +185,13 @@ decltype(auto) serialize(Serializer& serializer, const T& value) {
 }
 
 template<typename T, typename Deserializer>
-decltype(auto) deserialize(Deserializer& deserializer) {
+inline constexpr bool deserialize_nothrow = requires(Deserializer& source) {
+    { Impl<Deserialize, mtp::rm_cvf<T>>::deserialize(source) } noexcept;
+};
+
+template<typename T, typename Deserializer>
+decltype(auto)
+deserialize(Deserializer& deserializer) noexcept(deserialize_nothrow<T, Deserializer>) {
     using Type = mtp::rm_cvf<T>;
     if constexpr (Deserializable<Type>) {
         return Impl<Deserialize, Type>::deserialize(deserializer);

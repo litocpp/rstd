@@ -402,12 +402,14 @@ namespace rstd
 
 template<>
 struct Impl<fmt::Display, ref<str>> : ImplBase<ref<str>> {
-    auto fmt(fmt::Formatter& f) const -> bool { return f.pad(this->self()); }
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& f) const -> bool { return f.pad(this->self()); }
 };
 
 template<>
 struct Impl<fmt::Debug, ref<str>> : ImplBase<ref<str>> {
-    auto fmt(fmt::Formatter& f) const -> bool {
+    static constexpr bool only_writer_can_throw = true;
+    auto                  fmt(fmt::Formatter& f) const -> bool {
         if (! f.write_raw("\"", 1)) return false;
         auto         value      = this->self();
         rstd::size_t begin      = 0;

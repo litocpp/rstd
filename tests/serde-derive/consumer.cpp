@@ -248,3 +248,22 @@ TEST(SerdeDerive, TokenInputPreservesDuplicateFieldDiagnostics) {
         }
     }
 }
+
+template<class T>
+inline constexpr bool decode_json_nothrow =
+    noexcept(rstd::json::decode_value<T>(rstd::mtp::declval<const rstd::json::Value&>()));
+static_assert(decode_json_nothrow<Record> == ! rstd::panic_::can_unwind);
+static_assert(decode_json_nothrow<Vec<Record>> == ! rstd::panic_::can_unwind);
+static_assert(noexcept(rstd::json::to_value(rstd::mtp::declval<const Vec<Record>&>())) ==
+              ! rstd::panic_::can_unwind);
+static_assert(! decode_json_nothrow<FactoryRecord>);
+static_assert(decode_json_nothrow<Checked> == ! rstd::panic_::can_unwind);
+static_assert(! __is_constructible(Unseeded));
+static_assert(decode_json_nothrow<Unseeded> == ! rstd::panic_::can_unwind);
+
+TEST(SerdeDerive, DecodesConstructedAndValidatedRecords) {
+    EXPECT_EQ(rstd::json::decode<Unseeded>(R"({"count":7})"_str).unwrap().count.value, u64(7));
+    EXPECT_TRUE(rstd::json::decode<Unseeded>("{}"_str).is_err());
+    EXPECT_TRUE(rstd::json::decode<Checked>(R"({"enabled":false})"_str).is_err());
+    EXPECT_TRUE(rstd::json::decode<Checked>(R"({"enabled":true})"_str).is_ok());
+}

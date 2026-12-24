@@ -20,6 +20,16 @@ static_assert(rstd::mtp::same_as<decltype(rstd::mtp::declval<Box<rstd::u8[]>&>()
 namespace
 {
 
+struct ThrowingCapture {
+    ThrowingCapture() = default;
+    ThrowingCapture(ThrowingCapture&&) noexcept(false);
+    void operator()() {}
+};
+using CallbackBox = rstd::boxed::Box<rstd::dyn<rstd::FnMut<void()>>>;
+static_assert(noexcept(CallbackBox::make([] {
+              })) == ! rstd::panic_::can_unwind);
+static_assert(! noexcept(CallbackBox::make(rstd::mtp::declval<ThrowingCapture>())));
+
 struct Counter {
     static inline int alive = 0;
 

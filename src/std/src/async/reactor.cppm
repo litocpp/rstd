@@ -1129,7 +1129,8 @@ template<>
 struct AwaitableTraits<ReadinessFuture> {
     using Output = ReadinessFuture::Output;
 
-    static auto make_suspension(ReadinessFuture&& future) {
+    static auto make_suspension(ReadinessFuture&& future) noexcept(
+        noexcept(AwaitSuspension<ReadinessFuture> { rstd::move(future) })) {
         return AwaitSuspension<ReadinessFuture> { rstd::move(future) };
     }
 };

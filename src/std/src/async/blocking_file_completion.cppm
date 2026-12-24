@@ -131,25 +131,25 @@ public:
     auto submit(BlockingFileOperation operation) -> io::Result<empty> {
         auto operation_key = operation.operation_key;
         auto source_key    = operation.source_key;
-        auto flags         = operation.flags;
-        auto completions   = m_completions.clone();
-        auto job           = BlockingJob::make(
-            [operation = rstd::move(operation), completions = completions.clone()]() mutable {
+        auto job           = BlockingJob(blocking_pool::JobFn::make(
+            [operation   = rstd::move(operation),
+             completions = m_completions.clone()](blocking_pool::JobAction action) mutable {
                 auto key   = operation.operation_key;
                 auto flags = operation.flags;
+                if (action == blocking_pool::JobAction::Cancel) {
+                    completions->publish(BlockingFileCompletion {
+                        key,
+                        Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::Interrupted })),
+                        flags });
+                    return None<task::Waker>();
+                }
                 [[unsafe]] {
                     auto result = blocking_file_completion::execute(rstd::move(operation));
                     completions->publish(BlockingFileCompletion { key, rstd::move(result), flags });
                 }
-            },
-            [operation_key, flags, completions = rstd::move(completions)]() mutable {
-                completions->publish(BlockingFileCompletion {
-                    operation_key,
-                    Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::Interrupted })),
-                    flags,
-                });
-            });
-        auto submitted = m_spawner.submit(rstd::move(job));
+                return None<task::Waker>();
+            }));
+        auto submitted     = m_spawner.submit(rstd::move(job));
         if (submitted.is_err()) {
             return Err(rstd::move(submitted).unwrap_err_unchecked());
         }

@@ -93,6 +93,29 @@ TEST(RstdAsyncSpawnBlocking, RuntimeAndHandleReturnMoveOnlyValues) {
     EXPECT_TRUE(*ran);
 }
 
+TEST(RstdAsyncSpawnBlocking, ExecutesCapturedInputsInPlaceBeforePublishing) {
+    struct Input {
+        thread::ThreadId creator         = thread::current().id();
+        bool             moved_on_worker = false;
+        Input()                          = default;
+        Input(Input&& other) noexcept
+            : creator(other.creator),
+              moved_on_worker(other.moved_on_worker || thread::current().id() != creator) {}
+    };
+    auto runtime   = async::RuntimeBuilder::current_thread().build().unwrap();
+    auto owned     = std::make_shared<bool>(false);
+    auto submitted = runtime.spawn_blocking([owned, input = Input {}]() mutable {
+        *owned = true;
+        return input.moved_on_worker;
+    });
+    ASSERT_TRUE(submitted.is_ok());
+    auto result = runtime.block_on(rstd::move(submitted).unwrap_unchecked());
+    ASSERT_TRUE(result.is_ok());
+    EXPECT_FALSE(rstd::move(result).unwrap_unchecked());
+    EXPECT_TRUE(*owned);
+    EXPECT_EQ(owned.use_count(), 1);
+}
+
 TEST(RstdAsyncSpawnBlocking, RuntimeHandleSubmitsFromExternalThread) {
     auto runtime   = async::RuntimeBuilder::current_thread().build().unwrap();
     auto submitter = thread::spawn([handle = runtime.handle()]() mutable {
@@ -118,6 +141,28 @@ TEST(RstdAsyncSpawnBlocking, BlockingAndQueuedJobsDoNotStallAsyncWorker) {
     EXPECT_TRUE(runtime.block_on(blocking_jobs_keep_async_worker_responsive(entered, release)));
 }
 
+struct AbortWake {
+    std::weak_ptr<std::atomic<bool>> input;
+    int                              wakes {};
+    bool                             released {};
+    static auto                      clone(void* data) -> task::RawWaker;
+    static void                      wake(void* data) {
+        [[unsafe]] {
+            auto& state = *static_cast<AbortWake*>(data);
+            ++state.wakes;
+            state.released = state.input.use_count() == 1;
+        }
+    }
+    static void drop(void*) {}
+};
+const task::RawWakerVTable abort_wake_vtable { AbortWake::clone,
+                                               AbortWake::wake,
+                                               AbortWake::wake,
+                                               AbortWake::drop };
+auto                       AbortWake::clone(void* data) -> task::RawWaker {
+    return task::RawWaker::from_raw_parts(data, &abort_wake_vtable);
+}
+
 TEST(RstdAsyncSpawnBlocking, QueuedAbortSkipsClosure) {
     auto runtime =
         async::RuntimeBuilder::current_thread().max_blocking_threads(usize(1)).build().unwrap();
@@ -141,8 +186,17 @@ TEST(RstdAsyncSpawnBlocking, QueuedAbortSkipsClosure) {
         FAIL() << "second blocking job was rejected";
         return;
     }
-    auto second_handle = rstd::move(second).unwrap_unchecked();
-    second_handle.abort();
+    auto      second_handle = rstd::move(second).unwrap_unchecked();
+    AbortWake wake { ran };
+    [[unsafe]] {
+        auto waker = task::Waker::from_raw_parts(&wake, &abort_wake_vtable);
+        auto cx    = task::Context { waker };
+        EXPECT_TRUE(future::poll(second_handle, cx).is_pending());
+        second_handle.abort();
+        second_handle.abort();
+    }
+    EXPECT_EQ(wake.wakes, 1);
+    EXPECT_TRUE(wake.released);
     release->store(true, std::memory_order_release);
 
     auto first_result = runtime.block_on(rstd::move(first).unwrap_unchecked());

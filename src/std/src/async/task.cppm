@@ -10,7 +10,7 @@ struct AwaitingOperation {
     async::AwaitTransition (*advance_fn)(void*, async::AwaitContext&) { nullptr };
     bool (*complete_facility_fn)(void*, FacilityEvent&) { nullptr };
     FacilityCompletionSubmitResult (*submit_completion_fn)(void*,
-                                                           FacilityCompletionToken) { nullptr };
+                                                           FacilityCompletionToken&&) { nullptr };
 
     template<typename Suspension>
     static auto make(Suspension* suspension) noexcept -> AwaitingOperation {
@@ -35,7 +35,7 @@ struct AwaitingOperation {
                           } -> mtp::same_as<FacilityCompletionSubmitResult>;
                       }) {
             operation.submit_completion_fn =
-                [](void* ptr, FacilityCompletionToken token) -> FacilityCompletionSubmitResult {
+                [](void* ptr, FacilityCompletionToken&& token) -> FacilityCompletionSubmitResult {
                 [[unsafe]] {
                     return static_cast<Suspension*>(ptr)->submit_completion(rstd::move(token));
                 }
@@ -55,7 +55,8 @@ struct AwaitingOperation {
         [[unsafe]] { return complete_facility_fn(ptr, event); }
     }
 
-    auto submit_completion(FacilityCompletionToken token) const -> FacilityCompletionSubmitResult {
+    auto submit_completion(FacilityCompletionToken&& token) const
+        -> FacilityCompletionSubmitResult {
         if (submit_completion_fn == nullptr) {
             return FacilityCompletionSubmitResult::unsupported(rstd::move(token));
         }
@@ -67,6 +68,14 @@ using namespace rstd::literals;
 
 namespace rstd::async
 {
+
+// Keep the terminate path for coroutine_handle::destroy in one place.
+#if defined(__cpp_exceptions)
+[[gnu::noinline]]
+#endif
+void destroy_coro_frame(std::coroutine_handle<> handle) noexcept {
+    handle.destroy();
+}
 
 [[gnu::cold]] [[noreturn]]
 void abort_unhandled_coroutine_exception() noexcept {
@@ -84,11 +93,22 @@ void abort_unhandled_coroutine_exception() noexcept {
 template<typename T>
 struct CoroAccess;
 
+#if ! LITO_FEAT_ASYNC_DEBUG
+template<typename A>
+inline constexpr bool transform_nothrow = [] {
+    using Suspension = decltype(make_suspension(mtp::declval<A&&>()));
+    if constexpr (mtp::is_ref<Suspension>)
+        return false;
+    else
+        return noexcept(make_suspension(mtp::declval<A&&>()));
+}();
+#endif
+
 export template<typename T>
 class RSTD_CORO_AWAIT_ELIDABLE coro {
 public:
     using Future = CoroFuture<T>;
-    auto into_future() -> Future;
+    auto into_future() noexcept -> Future;
     struct promise_type : CoroFrameAllocation {
         AwaitingOperation awaiting {};
         Option<T>         result;
@@ -101,7 +121,7 @@ public:
         constexpr auto final_suspend() const noexcept { return std::suspend_always {}; }
 
         template<typename U>
-        void return_value(U&& value) {
+        void return_value(U&& value) noexcept(noexcept(result.insert(rstd::forward<U>(value)))) {
             result.insert(rstd::forward<U>(value));
         }
 
@@ -116,18 +136,19 @@ public:
         auto await_transform(A&& awaitable
 #if LITO_FEAT_ASYNC_DEBUG
                              ,
-                             source_location location = source_location::current()
-#endif
-        ) {
+                             source_location location = source_location::current()) {
             auto suspension = make_suspension(rstd::forward<A>(awaitable));
-#if LITO_FEAT_ASYNC_DEBUG
             if constexpr (requires { suspension.debug_location(location); })
                 suspension.debug_location(location);
-#endif
             return suspension;
+#else
+                             ) noexcept(transform_nothrow<A>) {
+            return make_suspension(rstd::forward<A>(awaitable));
+#endif
         }
 
-        auto take_result() -> T {
+        auto take_result() noexcept(! panic_::can_unwind &&
+                                    noexcept(rstd::move(result).unwrap_unchecked())) -> T {
             if (result.is_none()) {
                 rstd::panic { "async coro completed without a value" };
             }
@@ -153,7 +174,7 @@ public:
     auto operator=(coro&& other) noexcept -> coro& {
         if (this != &other) {
             if (m_handle) {
-                m_handle.destroy();
+                destroy_coro_frame(m_handle);
             }
             m_handle = rstd::exchange(other.m_handle, {});
         }
@@ -162,7 +183,7 @@ public:
 
     ~coro() {
         if (m_handle) {
-            m_handle.destroy();
+            destroy_coro_frame(m_handle);
         }
     }
 };
@@ -171,7 +192,7 @@ template<>
 class RSTD_CORO_AWAIT_ELIDABLE coro<void> {
 public:
     using Future = CoroFuture<void>;
-    auto into_future() -> Future;
+    auto into_future() noexcept -> Future;
     struct promise_type : CoroFrameAllocation {
         AwaitingOperation awaiting {};
 
@@ -195,15 +216,15 @@ public:
         auto await_transform(A&& awaitable
 #if LITO_FEAT_ASYNC_DEBUG
                              ,
-                             source_location location = source_location::current()
-#endif
-        ) {
+                             source_location location = source_location::current()) {
             auto suspension = make_suspension(rstd::forward<A>(awaitable));
-#if LITO_FEAT_ASYNC_DEBUG
             if constexpr (requires { suspension.debug_location(location); })
                 suspension.debug_location(location);
-#endif
             return suspension;
+#else
+                             ) noexcept(transform_nothrow<A>) {
+            return make_suspension(rstd::forward<A>(awaitable));
+#endif
         }
     };
 
@@ -225,7 +246,7 @@ public:
     auto operator=(coro&& other) noexcept -> coro& {
         if (this != &other) {
             if (m_handle) {
-                m_handle.destroy();
+                destroy_coro_frame(m_handle);
             }
             m_handle = rstd::exchange(other.m_handle, {});
         }
@@ -234,7 +255,7 @@ public:
 
     ~coro() {
         if (m_handle) {
-            m_handle.destroy();
+            destroy_coro_frame(m_handle);
         }
     }
 };
@@ -262,9 +283,9 @@ auto into_coro(A awaitable) -> coro<await_output_t<A>> {
 
 export template<typename T>
 #if defined(__clang__) && __has_cpp_attribute(clang::coro_await_elidable_argument)
-auto into_coro([[clang::coro_await_elidable_argument]] coro<T> task) -> coro<T> {
+auto into_coro([[clang::coro_await_elidable_argument]] coro<T> task) noexcept -> coro<T> {
 #else
-auto into_coro(coro<T> task) -> coro<T> {
+auto into_coro(coro<T> task) noexcept -> coro<T> {
 #endif
     return rstd::move(task);
 }

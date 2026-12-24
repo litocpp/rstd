@@ -64,37 +64,37 @@ class AwaitTransition {
     FacilityEndpoint    m_endpoint;
     rstd::uintptr_t     m_facility_id {};
 
-    explicit AwaitTransition(AwaitTransitionKind kind): m_kind(kind) {}
+    explicit AwaitTransition(AwaitTransitionKind kind) noexcept: m_kind(kind) {}
 
-    explicit AwaitTransition(rstd::uintptr_t facility_id)
+    explicit AwaitTransition(rstd::uintptr_t facility_id) noexcept
         : m_kind(AwaitTransitionKind::SubmitCompletion), m_facility_id(facility_id) {}
 
-    explicit AwaitTransition(FacilityEndpoint endpoint)
+    explicit AwaitTransition(FacilityEndpoint endpoint) noexcept
         : m_kind(AwaitTransitionKind::SubmitFacility), m_endpoint(rstd::move(endpoint)) {}
 
 public:
-    static auto continue_() -> AwaitTransition {
+    static auto continue_() noexcept -> AwaitTransition {
         return AwaitTransition { AwaitTransitionKind::Continue };
     }
 
-    static auto suspend() -> AwaitTransition {
+    static auto suspend() noexcept -> AwaitTransition {
         return AwaitTransition { AwaitTransitionKind::Suspend };
     }
 
-    static auto submit_facility(FacilityEndpoint endpoint) -> AwaitTransition {
+    static auto submit_facility(FacilityEndpoint endpoint) noexcept -> AwaitTransition {
         return AwaitTransition { rstd::move(endpoint) };
     }
 
-    static auto submit_completion(rstd::uintptr_t facility_id) -> AwaitTransition {
+    static auto submit_completion(rstd::uintptr_t facility_id) noexcept -> AwaitTransition {
         return AwaitTransition { facility_id };
     }
 
-    static auto return_to_owner() -> AwaitTransition {
+    static auto return_to_owner() noexcept -> AwaitTransition {
         return AwaitTransition { AwaitTransitionKind::ReturnToOwner };
     }
 
     auto kind() const noexcept -> AwaitTransitionKind { return m_kind; }
-    auto take_endpoint() -> FacilityEndpoint { return rstd::move(m_endpoint); }
+    auto take_endpoint() noexcept -> FacilityEndpoint { return rstd::move(m_endpoint); }
     auto facility_id() const noexcept -> rstd::uintptr_t { return m_facility_id; }
 };
 
@@ -200,7 +200,11 @@ class AwaitSuspension {
 
 public:
     explicit AwaitSuspension(Operation&& operation)
-        : m_operation(rstd::forward<Operation>(operation)) {}
+#if ! LITO_FEAT_ASYNC_DEBUG
+        noexcept(mtp::noex_init_v<Operation, Operation&&> && mtp::noex_init_v<decltype(m_polled)>)
+#endif
+        : m_operation(rstd::forward<Operation>(operation)) {
+    }
 
 #if LITO_FEAT_ASYNC_DEBUG
     void debug_location(source_location location) { debug_location_ = location; }
@@ -213,7 +217,18 @@ public:
         handle.promise().set_awaiting(this);
     }
 
-    auto await_resume() -> Output {
+    static constexpr bool resume_nothrow = [] {
+#if ! LITO_FEAT_ASYNC_DEBUG
+        if constexpr (! FutureInput<Operation>) {
+            return requires(Operation& operation) {
+                { operation.take_output() } noexcept -> mtp::same_as<Output>;
+            };
+        }
+#endif
+        return false;
+    }();
+
+    auto await_resume() noexcept(resume_nothrow) -> Output {
 #if LITO_FEAT_ASYNC_DEBUG
         debug_wait_.reset();
 #endif
@@ -249,11 +264,11 @@ public:
     }
 
     template<typename Token>
-        requires requires(Operation& operation, Token token) {
-            { operation.submit_completion(rstd::move(token)) };
+        requires requires(Operation& operation, Token&& token) {
+            { operation.submit_completion(rstd::forward<Token>(token)) };
         }
-    auto submit_completion(Token token) {
-        return m_operation.submit_completion(rstd::move(token));
+    auto submit_completion(Token&& token) {
+        return m_operation.submit_completion(rstd::forward<Token>(token));
     }
 };
 
@@ -265,9 +280,13 @@ class FuturePollOperation {
 public:
     using Output = T;
 
-    explicit FuturePollOperation(F&& future): m_future(rstd::forward<F>(future)) {}
+    explicit FuturePollOperation(F&& future) noexcept(mtp::noex_init_v<F, F&&> &&
+                                                      mtp::noex_init_v<Option<T>>)
+        : m_future(rstd::forward<F>(future)) {}
 
-    auto take_output() -> Output { return rstd::move(m_result).unwrap_unchecked(); }
+    auto take_output() noexcept(noexcept(rstd::move(m_result).unwrap_unchecked())) -> Output {
+        return rstd::move(m_result).unwrap_unchecked();
+    }
 
     auto advance(AwaitContext& cx) -> AwaitTransition {
         if (cx.execution_domain() == ExecutionDomainKind::ExternalExecutor) {
@@ -289,7 +308,8 @@ class FuturePollOperation<F, void> {
 public:
     using Output = void;
 
-    explicit FuturePollOperation(F&& future): m_future(rstd::forward<F>(future)) {}
+    explicit FuturePollOperation(F&& future) noexcept(mtp::noex_init_v<F, F&&>)
+        : m_future(rstd::forward<F>(future)) {}
 
     void take_output() const noexcept {}
 
@@ -307,13 +327,15 @@ public:
 };
 
 template<InternalAwaitable A>
-auto make_suspension(A&& awaitable) {
+auto make_suspension(A&& awaitable) noexcept(
+    noexcept(AwaitableTraits<mtp::rm_cvf<A>>::make_suspension(rstd::forward<A>(awaitable)))) {
     return AwaitableTraits<mtp::rm_cvf<A>>::make_suspension(rstd::forward<A>(awaitable));
 }
 
 template<typename F>
     requires FutureInput<F> && (! InternalAwaitable<F>)
-auto make_suspension(F&& future) {
+auto make_suspension(F&& future) noexcept(noexcept(AwaitSuspension<FuturePollOperation<F>> {
+    FuturePollOperation<F> { rstd::forward<F>(future) } })) {
     auto operation = FuturePollOperation<F> { rstd::forward<F>(future) };
     return AwaitSuspension<decltype(operation)> { rstd::move(operation) };
 }

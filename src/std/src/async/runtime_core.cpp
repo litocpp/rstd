@@ -50,6 +50,27 @@ auto TaskStateBase::submit_facility(FacilityTicket, FacilityRequest) -> Facility
                         rstd::source_location::current());
 }
 
+namespace rstd::async
+{
+template<class Raw>
+struct FacilityDrop {
+    Raw raw;
+    ~FacilityDrop() noexcept(false) {
+        [[unsafe]] { raw.vtable->drop(raw.data); }
+    }
+};
+
+auto FacilityEndpoint::submit(FacilityJob job) -> FacilityEndpointSubmitResult {
+    auto raw = rstd::exchange(m_raw, {});
+    if (raw.vtable == nullptr) {
+        job.cancel();
+        return FacilityEndpointSubmitResult::Unsupported;
+    }
+    FacilityDrop guard { raw };
+    [[unsafe]] { return raw.vtable->submit(raw.data, rstd::move(job)); }
+}
+} // namespace rstd::async
+
 auto rstd::async::FacilityJob::operator=(FacilityJob&& other) noexcept -> FacilityJob& {
     if (this != &other) {
         cancel();
@@ -66,10 +87,8 @@ rstd::async::FacilityJob::~FacilityJob() {
 void rstd::async::FacilityJob::run() {
     auto raw = rstd::exchange(m_raw, {});
     if (raw.vtable) {
-        [[unsafe]] {
-            raw.vtable->run(raw.data);
-            raw.vtable->drop(raw.data);
-        }
+        FacilityDrop guard { raw };
+        [[unsafe]] { raw.vtable->run(raw.data); }
         return;
     }
     if (m_token.is_none()) return;
@@ -84,10 +103,8 @@ void rstd::async::FacilityJob::run() {
 void rstd::async::FacilityJob::cancel() {
     auto raw = rstd::exchange(m_raw, {});
     if (raw.vtable) {
-        [[unsafe]] {
-            raw.vtable->cancel(raw.data);
-            raw.vtable->drop(raw.data);
-        }
+        FacilityDrop guard { raw };
+        [[unsafe]] { raw.vtable->cancel(raw.data); }
         return;
     }
     if (m_token.is_none()) return;
@@ -124,10 +141,10 @@ void TaskRef::reset() noexcept {
     }
 }
 
-void TaskRef::schedule() const {
+void TaskRef::schedule() && {
     auto task = access();
     if (task.is_some()) {
-        (*task)->schedule(clone());
+        (*task)->schedule(rstd::move(*this));
     }
 }
 
@@ -197,12 +214,12 @@ void RuntimeInner::spawn(TaskRef task) const {
     (*access)->apply(rstd::move(action));
 }
 
-auto RuntimeInner::submit_blocking(async::BlockingJob job) const
+auto RuntimeInner::submit_blocking(async::blocking_pool::JobFn dispatch) const
     -> io::Result<async::BlockingJobCancellation> {
     if (! is_running()) {
         return Err(io::Error::from_kind(io::ErrorKind { io::ErrorKind::NotConnected }));
     }
-    return blocking_spawner().submit(rstd::move(job));
+    return blocking_spawner().submit(async::BlockingJob(rstd::move(dispatch)));
 }
 
 auto RuntimeInner::schedule(ScheduleTicket ticket) const -> Result<empty, ScheduleTicket> {
@@ -749,10 +766,10 @@ auto TaskStateBase::end_facility_execution(FacilityExecutionLease lease, TaskPol
     return action;
 }
 
-auto task_waker_clone(voidp data) -> task::RawWaker;
+auto task_waker_clone(voidp data) noexcept -> task::RawWaker;
 void task_waker_wake(voidp data);
 void task_waker_wake_by_ref(voidp data);
-void task_waker_drop(voidp data);
+void task_waker_drop(voidp data) noexcept;
 
 const task::RawWakerVTable TASK_WAKER_VTABLE {
     &task_waker_clone,
@@ -761,7 +778,7 @@ const task::RawWakerVTable TASK_WAKER_VTABLE {
     &task_waker_drop,
 };
 
-auto task_waker_clone(voidp data) -> task::RawWaker {
+auto task_waker_clone(voidp data) noexcept -> task::RawWaker {
     [[unsafe]] {
         auto* control = static_cast<TaskRefControl*>(data);
         control->inc_ref();
@@ -781,11 +798,11 @@ void task_waker_wake_by_ref(voidp data) {
     }
 }
 
-void task_waker_drop(voidp data) {
+void task_waker_drop(voidp data) noexcept {
     [[unsafe]] { static_cast<TaskRefControl*>(data)->dec_ref(); }
 }
 
-auto make_task_waker(const TaskRef& task) -> task::Waker {
+auto make_task_waker(const TaskRef& task) noexcept -> task::Waker {
     [[unsafe]] {
         auto* control = task.identity();
         control->inc_ref();

@@ -11,7 +11,7 @@ class Parser {
     JsonReader& reader_;
     bool        reject_duplicate_keys_ {};
 
-    auto parse_array() -> ParseResult {
+    auto parse_array() noexcept(! rstd::panic_::can_unwind) -> ParseResult {
         auto begun = reader_.begin_array();
         if (begun.is_err()) return Err(rstd::move(begun).unwrap_err_unchecked());
         auto values = Array::make();
@@ -26,7 +26,7 @@ class Parser {
         }
     }
 
-    auto parse_object() -> ParseResult {
+    auto parse_object() noexcept(! rstd::panic_::can_unwind) -> ParseResult {
         auto begun = reader_.begin_object();
         if (begun.is_err()) return Err(rstd::move(begun).unwrap_err_unchecked());
         auto values = Map::make();
@@ -56,7 +56,7 @@ public:
         return Error(ErrorCode::InvalidUnicodeCodePoint, location.line, location.column, offset);
     }
 
-    auto parse_value() -> ParseResult {
+    auto parse_value() noexcept(! rstd::panic_::can_unwind) -> ParseResult {
         auto kind = reader_.value_kind();
         if (kind.is_err()) return Err(rstd::move(kind).unwrap_err_unchecked());
         switch (*kind) {
@@ -86,7 +86,7 @@ public:
         rstd::unreachable();
     }
 
-    auto parse() -> ParseResult {
+    auto parse() noexcept(! rstd::panic_::can_unwind) -> ParseResult {
         auto value = parse_value();
         if (value.is_err()) return value;
         auto finished = reader_.finish();
@@ -98,28 +98,31 @@ public:
 namespace rstd::json
 {
 
-auto from_str(ref<str> input) -> ParseResult {
+auto from_str(ref<str> input) noexcept(! rstd::panic_::can_unwind) -> ParseResult {
     return from_str(input, {});
 }
 
-auto from_str(ref<str> input, ParseOptions options) -> ParseResult {
+auto from_str(ref<str> input, ParseOptions options) noexcept(! rstd::panic_::can_unwind)
+    -> ParseResult {
     JsonReader reader(input, options);
     return Parser(reader).parse();
 }
 
-auto read_value(Reader& reader) -> ParseResult {
+auto read_value(Reader& reader) noexcept(! rstd::panic_::can_unwind) -> ParseResult {
     return Parser(reader).parse_value();
 }
 
-auto read_value(Reader& reader, bool reject_duplicate_keys) -> ParseResult {
+auto read_value(Reader& reader, bool reject_duplicate_keys) noexcept(! rstd::panic_::can_unwind)
+    -> ParseResult {
     return Parser(reader, reject_duplicate_keys).parse_value();
 }
 
-auto from_slice(slice<u8> input) -> ParseResult {
+auto from_slice(slice<u8> input) noexcept(! rstd::panic_::can_unwind) -> ParseResult {
     return from_slice(input, {});
 }
 
-auto from_slice(slice<u8> input, ParseOptions options) -> ParseResult {
+auto from_slice(slice<u8> input, ParseOptions options) noexcept(! rstd::panic_::can_unwind)
+    -> ParseResult {
     auto text = str_::from_utf8(input);
     if (text.is_err())
         return Err(Parser::invalid_unicode_error(input, text.unwrap_err_unchecked().valid_up_to()));

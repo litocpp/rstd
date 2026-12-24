@@ -350,7 +350,7 @@ public:
         requires(Impled<T, Display> || Impled<T, Debug> || Impled<T, LowerExp> ||
                  Impled<T, UpperExp> || Impled<T, LowerHex> || Impled<T, UpperHex> ||
                  Impled<T, Octal>)
-    static auto make(const T& val) -> Argument {
+    static auto make(const T& val) noexcept -> Argument {
         return { rstd::addressof(val), [](const void* p, Formatter& f) -> bool {
                     const T& self = [p]() -> const T& {
                         [[unsafe]] { return *static_cast<const T*>(p); }
@@ -405,7 +405,7 @@ public:
     // Legacy alias kept for backward compatibility.
     template<typename T>
         requires Impled<T, Display>
-    static auto display(const T& val) -> Argument {
+    static auto display(const T& val) noexcept -> Argument {
         return make(val);
     }
 
@@ -414,7 +414,7 @@ public:
     }
 
 private:
-    constexpr Argument(const void* p, auto (*func)(const void*, Formatter&)->bool)
+    constexpr Argument(const void* p, auto (*func)(const void*, Formatter&)->bool) noexcept
         : _ptr(p), _fmt_func(func) {}
 };
 

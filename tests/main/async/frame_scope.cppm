@@ -1,8 +1,13 @@
 module;
+#if defined(__cpp_exceptions)
+#include <new>
+#endif
 #include <rstd/test/gtest.hpp>
 
 export module rstd:async.frame_scope_tests;
 import :async.frame_allocator;
+import :async.facility;
+import :async.runtime_core;
 import :async.task;
 import :async.coro_future;
 import :async.executor;
@@ -98,8 +103,19 @@ TEST(RstdAsyncFrameAllocator, RejectsOverflowBeforeCallingAllocator) {
         FrameLayoutAllocator { record });
     auto owner = rstd::alloc::SharedAllocator::make(rstd::move(tracker));
     auto scope = async::FrameAllocatorScope(Some(owner.as_ref()));
+#if defined(__cpp_exceptions)
+    bool rejected = false;
+    try {
+        (void)async::allocate_coro_frame(static_cast<rstd::size_t>(-1));
+    } catch (const std::bad_alloc&) {
+        rejected = true;
+    }
+    EXPECT_TRUE(rejected);
+    EXPECT_EQ(record.allocations, 0);
+#else
     EXPECT_DEATH((void)async::allocate_coro_frame(static_cast<rstd::size_t>(-1)),
                  "invalid coroutine frame layout");
+#endif
 }
 
 TEST(RstdAsyncFrameAllocator, ZeroSizedAllocationPreservesLayoutForSmallAlignments) {
@@ -222,3 +238,48 @@ TEST(RstdAsyncFrameAllocator, ExternalFutureRestoresCapturedAllocator) {
 }
 
 } // namespace
+
+TEST(RstdAsyncFacility, RawJobReleasesAfterDispatch) {
+    using namespace rstd::async;
+    static constexpr RawFacilityJobVTable callbacks { [](voidp data) {
+                                                         [[unsafe]] {
+                                                             *static_cast<int*>(data) = 10;
+                                                         }
+                                                     },
+                                                      [](voidp data) {
+                                                          [[unsafe]] {
+                                                              *static_cast<int*>(data) = 20;
+                                                          }
+                                                      },
+                                                      [](voidp data) {
+                                                          [[unsafe]] { ++*static_cast<int*>(data); }
+                                                      } };
+    int ran {}, canceled {};
+    [[unsafe]] {
+        auto job = FacilityJob::from_raw({ &ran, &callbacks });
+        job.run();
+        job.cancel();
+        auto pending = FacilityJob::from_raw({ &canceled, &callbacks });
+        pending.cancel();
+        pending.run();
+    }
+    EXPECT_EQ(ran, 11);
+    EXPECT_EQ(canceled, 21);
+#if defined(__cpp_exceptions)
+    static constexpr RawFacilityJobVTable throwing { [](voidp) {
+                                                        throw 47;
+                                                    },
+                                                     callbacks.cancel,
+                                                     callbacks.drop };
+    int dropped {};
+    try {
+        [[unsafe]] {
+            auto job = FacilityJob::from_raw({ &dropped, &throwing });
+            job.run();
+        }
+    } catch (int error) {
+        EXPECT_EQ(error, 47);
+    }
+    EXPECT_EQ(dropped, 1);
+#endif
+}

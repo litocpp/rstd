@@ -28,7 +28,7 @@ SmallVec {
         Inline in;
         Heap   heap;
 
-        constexpr Storage(): in {} {}
+        constexpr Storage() noexcept: in {} {}
     };
 
     Storage                       storage_;
@@ -36,7 +36,8 @@ SmallVec {
     bool                          spilled_ {};
     RSTD_ATTR_NO_UNIQUE_ADDRESS A allocator_;
 
-    explicit constexpr SmallVec(A allocator): allocator_(rstd::move(allocator)) {}
+    explicit constexpr SmallVec(A allocator) noexcept(rstd::mtp::noex_move_v<A>)
+        : allocator_(rstd::move(allocator)) {}
 
     static auto slot(mut_ptr<byte> data, usize index) noexcept -> mut_ptr<T> {
         [[unsafe]] { return data.add(index * usize(sizeof(Slot))).template cast<T>(); }
@@ -73,7 +74,7 @@ SmallVec {
         [[unsafe]] { rstd::construct_at(rstd::addressof(storage_.heap), heap); }
         spilled_ = true;
     }
-    void append_unchecked(T&& value) {
+    void append_unchecked(T&& value) noexcept(rstd::mtp::noex_move_v<T>) {
         [[unsafe]] { rstd::ptr_::construct(slot(bytes(), len_), rstd::move(value)); }
         ++len_;
     }
@@ -88,7 +89,9 @@ SmallVec {
         if (offset > len_ || source.len() > len_ - offset) return None();
         return Some(offset);
     }
-    void take_elements(SmallVec& source) {
+    static constexpr bool transfer_nothrow =
+        rstd::mtp::triv_copyable<T> || rstd::mtp::noex_move_v<T>;
+    void take_elements(SmallVec& source) noexcept(transfer_nothrow) {
         if (source.spilled_) {
             set_heap(source.storage_.heap);
             len_        = source.len_;
@@ -103,7 +106,8 @@ SmallVec {
                 }
                 len_ = source.len_;
             } else {
-                for (usize i; i < source.len_; ++i) append_unchecked(rstd::move(source[i]));
+                for (usize i; i < source.len_; ++i)
+                    append_unchecked(rstd::move(slot(source.bytes(), i).get()));
             }
             source.clear();
         }
@@ -172,12 +176,17 @@ SmallVec {
 public:
     using value_type = T;
 
-    constexpr SmallVec(): SmallVec(A {}) {}
+    constexpr SmallVec() noexcept(rstd::mtp::noex_init_v<A> && rstd::mtp::noex_move_v<A>)
+        : SmallVec(A {}) {}
     SmallVec(const SmallVec&)                    = delete;
     auto operator=(const SmallVec&) -> SmallVec& = delete;
 
-    SmallVec(SmallVec&& source): SmallVec(rstd::move(source.allocator_)) { take_elements(source); }
-    auto operator=(SmallVec&& source) -> SmallVec& {
+    SmallVec(SmallVec&& source) noexcept(rstd::mtp::noex_move_v<A> && transfer_nothrow)
+        : SmallVec(rstd::move(source.allocator_)) {
+        take_elements(source);
+    }
+    auto operator=(SmallVec&& source) noexcept(rstd::mtp::noex_assign_move_v<A> && transfer_nothrow)
+        -> SmallVec& {
         if (this == rstd::addressof(source)) return *this;
         drop_storage();
         set_inline();
@@ -187,8 +196,8 @@ public:
     }
     ~SmallVec() { drop_storage(); }
 
-    static constexpr auto make() -> SmallVec { return {}; }
-    static constexpr auto make_in(A allocator) -> SmallVec {
+    static constexpr auto make() noexcept(noexcept(SmallVec())) -> SmallVec { return {}; }
+    static constexpr auto make_in(A allocator) noexcept(rstd::mtp::noex_move_v<A>) -> SmallVec {
         return SmallVec(rstd::move(allocator));
     }
 

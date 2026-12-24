@@ -23,7 +23,18 @@ public:
     usize len;
     bool  leaf;
 
-    explicit Node(bool is_leaf): len(), leaf(is_leaf) {}
+    template<typename T>
+    static constexpr bool transfer_nothrow =
+        rstd::mtp::noex_move_v<T> && rstd::mtp::noex_drop_v<T> && requires(T&& item) {
+            { rstd::mtp::declval<void (*)(T) noexcept>()(rstd::move(item)) } noexcept;
+        };
+    static constexpr bool entries_nothrow = ! rstd::panic_::can_unwind && transfer_nothrow<K> &&
+                                            transfer_nothrow<V> &&
+                                            rstd::mtp::noex_init_v<rstd::tuple<K, V>, K&&, V&&>;
+    static constexpr bool edges_nothrow =
+        ! rstd::panic_::can_unwind && transfer_nothrow<Box<Node, A>>;
+
+    explicit Node(bool is_leaf) noexcept: len(), leaf(is_leaf) {}
     Node(const Node&)            = delete;
     Node& operator=(const Node&) = delete;
     Node(Node&&)                 = delete;
@@ -51,7 +62,7 @@ public:
         return edge(index).as_ptr().as_raw_ptr();
     }
 
-    void write_entry(usize index, K key, V value) {
+    void write_entry(usize index, K key, V value) noexcept(entries_nothrow) {
         keys[index].write(rstd::move(key));
         values[index].write(rstd::move(value));
     }
@@ -61,20 +72,20 @@ public:
         values[index].assume_init_drop();
     }
 
-    auto take_entry(usize index) -> rstd::tuple<K, V> {
+    auto take_entry(usize index) noexcept(entries_nothrow) -> rstd::tuple<K, V> {
         K key   = rstd::move(this->key(index));
         V value = rstd::move(this->value(index));
         destroy_entry(index);
         return { rstd::move(key), rstd::move(value) };
     }
 
-    void move_entry(usize source, usize destination) {
+    void move_entry(usize source, usize destination) noexcept(entries_nothrow) {
         auto entry = take_entry(source);
         write_entry(
             destination, rstd::move(entry.template get<0>()), rstd::move(entry.template get<1>()));
     }
 
-    void insert_entry(usize index, K key, V value) {
+    void insert_entry(usize index, K key, V value) noexcept(entries_nothrow) {
         debug_assert(len < usize(CAPACITY) && index <= len);
         for (rstd::size_t current = len.to_primitive(); current > index.to_primitive(); --current)
             move_entry(usize(current - 1), usize(current));
@@ -82,7 +93,7 @@ public:
         ++len;
     }
 
-    auto remove_entry(usize index) -> rstd::tuple<K, V> {
+    auto remove_entry(usize index) noexcept(entries_nothrow) -> rstd::tuple<K, V> {
         debug_assert(index < len);
         auto removed = take_entry(index);
         for (rstd::size_t current = index.to_primitive(); current + 1 < len.to_primitive();
@@ -92,13 +103,17 @@ public:
         return removed;
     }
 
-    void write_edge(usize index, Box<Node, A> edge) { edges[index].write(rstd::move(edge)); }
+    void write_edge(usize index, Box<Node, A> edge) noexcept(edges_nothrow) {
+        edges[index].write(rstd::move(edge));
+    }
 
-    auto take_edge(usize index) -> Box<Node, A> {
+    auto take_edge(usize index) noexcept(edges_nothrow) -> Box<Node, A> {
         Box<Node, A> out = rstd::move(edge(index));
         edges[index].assume_init_drop();
         return out;
     }
 
-    void move_edge(usize source, usize destination) { write_edge(destination, take_edge(source)); }
+    void move_edge(usize source, usize destination) noexcept(edges_nothrow) {
+        write_edge(destination, take_edge(source));
+    }
 };

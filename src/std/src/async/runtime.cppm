@@ -29,7 +29,7 @@ struct RuntimeBuilderConfigAccess;
 export class RuntimeHandle {
     sync::Weak<RuntimeInner> m_inner;
 
-    explicit RuntimeHandle(sync::Weak<RuntimeInner> inner): m_inner(rstd::move(inner)) {}
+    explicit RuntimeHandle(sync::Weak<RuntimeInner> inner) noexcept: m_inner(rstd::move(inner)) {}
 
     friend class Runtime;
 
@@ -40,7 +40,9 @@ public:
     auto operator=(RuntimeHandle&&) noexcept -> RuntimeHandle& = default;
     ~RuntimeHandle()                                           = default;
 
-    auto clone() const -> RuntimeHandle { return RuntimeHandle { m_inner.clone() }; }
+    auto clone() const noexcept(noexcept(m_inner.clone())) -> RuntimeHandle {
+        return RuntimeHandle { m_inner.clone() };
+    }
 
     template<AwaitableInput A>
     auto spawn(A awaitable
@@ -231,7 +233,9 @@ public:
         return Some(m_inner->diagnostic_session->handle());
     }
 #endif
-    auto handle() const -> RuntimeHandle { return RuntimeHandle { m_inner.downgrade() }; }
+    auto handle() const noexcept(noexcept(m_inner.downgrade())) -> RuntimeHandle {
+        return RuntimeHandle { m_inner.downgrade() };
+    }
 
     auto io_enabled() const -> bool { return m_inner->io_enabled(); }
 

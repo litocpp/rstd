@@ -1,5 +1,6 @@
 export module rstd.core:try_;
 import :convert;
+import :forward;
 import :option;
 import :result;
 import :ops.control_flow;
@@ -14,12 +15,21 @@ export template<typename E>
 class ResultResidual {
     E error_;
 
+    template<typename F>
+    static constexpr bool convert_nothrow = [] {
+        if constexpr (mtp::same_as<E, F>)
+            return mtp::noex_move_v<E>;
+        else
+            return noexcept(Err(rstd::into<F>(mtp::declval<E>())));
+    }();
+
 public:
-    explicit constexpr ResultResidual(E&& error): error_(rstd::move(error)) {}
+    explicit constexpr ResultResidual(E&& error) noexcept(mtp::noex_move_v<E>)
+        : error_(rstd::move(error)) {}
 
     template<typename T, typename F>
         requires mtp::same_as<E, F> || Impled<E, convert::Into<F>>
-    constexpr operator result::Result<T, F>() && {
+    constexpr operator result::Result<T, F>() && noexcept(convert_nothrow<F>) {
         if constexpr (mtp::same_as<E, F>) {
             return Err(rstd::move(error_));
         } else {
@@ -33,11 +43,11 @@ class ResultResidual<E&> {
     E* error_;
 
 public:
-    explicit constexpr ResultResidual(E& error): error_(rstd::addressof(error)) {}
+    explicit constexpr ResultResidual(E& error) noexcept: error_(rstd::addressof(error)) {}
 
     template<typename T, typename F>
         requires mtp::same_as<E&, F>
-    constexpr operator result::Result<T, F>() && {
+    constexpr operator result::Result<T, F>() && noexcept {
         return Err<E&>(*error_);
     }
 };
@@ -48,7 +58,7 @@ class ControlFlowResidual {
 
     Stored value_;
 
-    static constexpr decltype(auto) store(B&& value) {
+    static constexpr decltype(auto) store(B&& value) noexcept {
         if constexpr (mtp::is_ref<B>)
             return rstd::addressof(value);
         else
@@ -56,7 +66,8 @@ class ControlFlowResidual {
     }
 
 public:
-    explicit constexpr ControlFlowResidual(B&& value): value_(store(rstd::forward<B>(value))) {}
+    explicit constexpr ControlFlowResidual(B&& value) noexcept(mtp::noex_move_v<Stored>)
+        : value_(store(rstd::forward<B>(value))) {}
 
     template<typename C>
     constexpr operator ops::ControlFlow<B, C>() && {
@@ -73,9 +84,10 @@ class Output {
 
 public:
     template<typename U>
-    explicit constexpr Output(U&& value): value_(rstd::forward<U>(value)) {}
+    explicit constexpr Output(U&& value) noexcept(mtp::noex_init_v<T, U>)
+        : value_(rstd::forward<U>(value)) {}
 
-    constexpr auto take() && -> T { return rstd::move(value_); }
+    constexpr auto take() && noexcept(rstd::noex_return_v<T>) -> T { return rstd::move(value_); }
 };
 
 template<typename T>
@@ -83,9 +95,9 @@ class Output<T&> {
     T* value_;
 
 public:
-    explicit constexpr Output(T& value): value_(rstd::addressof(value)) {}
+    explicit constexpr Output(T& value) noexcept: value_(rstd::addressof(value)) {}
 
-    constexpr auto take() && -> T& { return *value_; }
+    constexpr auto take() && noexcept -> T& { return *value_; }
 };
 
 template<typename T>
@@ -93,9 +105,9 @@ class Output<T&&> {
     T* value_;
 
 public:
-    explicit constexpr Output(T&& value): value_(rstd::addressof(value)) {}
+    explicit constexpr Output(T&& value) noexcept: value_(rstd::addressof(value)) {}
 
-    constexpr auto take() && -> T&& { return rstd::move(*value_); }
+    constexpr auto take() && noexcept -> T&& { return rstd::move(*value_); }
 };
 
 template<typename T>
@@ -152,8 +164,32 @@ constexpr auto is_success(const T& source) noexcept -> bool {
     }
 }
 
+template<typename T>
+inline constexpr bool output_nothrow = [] {
+    if constexpr (ControlFlowSource<T>) {
+        using Value = decltype(mtp::declval<T>().continue_value_unchecked());
+        return noexcept(Output<Value> { mtp::declval<T>().continue_value_unchecked() });
+    } else {
+        using Value = decltype(mtp::declval<T>().unwrap_unchecked());
+        return noexcept(Output<Value> { mtp::declval<T>().unwrap_unchecked() });
+    }
+}();
+
+template<typename T>
+inline constexpr bool residual_nothrow = [] {
+    if constexpr (ResultSource<T>) {
+        using Error = typename mtp::rm_cvf<T>::error_type;
+        return noexcept(ResultResidual<Error> { mtp::declval<T>().unwrap_err_unchecked() });
+    } else if constexpr (OptionSource<T>) {
+        return noexcept(None());
+    } else {
+        using Break = typename mtp::rm_cvf<T>::break_type;
+        return noexcept(ControlFlowResidual<Break> { mtp::declval<T>().break_value_unchecked() });
+    }
+}();
+
 export template<TrySource T>
-constexpr auto take_output(T&& source) {
+constexpr auto take_output(T&& source) noexcept(output_nothrow<T>) {
     if constexpr (ControlFlowSource<T>) {
         using output_type = decltype(rstd::forward<T>(source).continue_value_unchecked());
         return Output<output_type> { rstd::forward<T>(source).continue_value_unchecked() };
@@ -164,12 +200,12 @@ constexpr auto take_output(T&& source) {
 }
 
 export template<typename T>
-constexpr decltype(auto) finish(Output<T>&& output) {
+constexpr decltype(auto) finish(Output<T>&& output) noexcept(noexcept(rstd::move(output).take())) {
     return rstd::move(output).take();
 }
 
 export template<TrySource T>
-constexpr auto take_residual(T&& source) {
+constexpr auto take_residual(T&& source) noexcept(residual_nothrow<T>) {
     if constexpr (ResultSource<T>) {
         using Error = typename mtp::rm_cvf<T>::error_type;
         return ResultResidual<Error> { rstd::forward<T>(source).unwrap_err_unchecked() };
@@ -202,8 +238,28 @@ constexpr auto from_residual(Residual&& residual) -> mtp::rm_cvf<R> {
         return Source(rstd::forward<Residual>(residual));
 }
 
+template<typename T>
+inline constexpr bool failure_nothrow = [] {
+    if constexpr (ResultSource<T>)
+        return noexcept(mtp::declval<T>().unwrap_err_unchecked());
+    else if constexpr (OptionSource<T>)
+        return true;
+    else
+        return noexcept(mtp::declval<T>().break_value_unchecked());
+}();
+
+template<typename F, typename E>
+inline constexpr bool fallback_nothrow = [] {
+    if constexpr (mtp::is_invocable_v<F, E>)
+        return noexcept(mtp::declval<F>()(mtp::declval<E>()));
+    else if constexpr (mtp::is_invocable_v<F>)
+        return noexcept(mtp::declval<F>()());
+    else
+        return true;
+}();
+
 export template<TrySource T>
-constexpr decltype(auto) take_failure(T&& source) {
+constexpr decltype(auto) take_failure(T&& source) noexcept(failure_nothrow<T>) {
     if constexpr (ResultSource<T>) {
         return rstd::forward<T>(source).unwrap_err_unchecked();
     } else if constexpr (OptionSource<T>) {
@@ -214,7 +270,8 @@ constexpr decltype(auto) take_failure(T&& source) {
 }
 
 export template<typename F, typename E>
-constexpr decltype(auto) resolve_fallback(F&& fallback, E&& error) {
+constexpr decltype(auto) resolve_fallback(F&& fallback,
+                                          E&& error) noexcept(fallback_nothrow<F, E>) {
     if constexpr (mtp::is_invocable_v<F, E>) {
         return rstd::forward<F>(fallback)(rstd::forward<E>(error));
     } else if constexpr (mtp::is_invocable_v<F>) {
@@ -224,11 +281,22 @@ constexpr decltype(auto) resolve_fallback(F&& fallback, E&& error) {
     }
 }
 
+template<typename T>
+inline constexpr bool forward_residual =
+    ResultSource<mtp::rm_cvf<T>> || OptionSource<mtp::rm_cvf<T>> ||
+    mtp::same_as<mtp::rm_cvf<T>, option::Unknown>;
+
+template<typename T>
+inline constexpr bool into_residual_nothrow = [] {
+    if constexpr (forward_residual<T>)
+        return true;
+    else
+        return noexcept(Err(mtp::declval<T&&>()));
+}();
+
 export template<typename T>
-constexpr decltype(auto) into_residual(T&& value) {
-    using value_type = mtp::rm_cvf<T>;
-    if constexpr (ResultSource<value_type> || OptionSource<value_type> ||
-                  mtp::same_as<value_type, option::Unknown>) {
+constexpr decltype(auto) into_residual(T&& value) noexcept(into_residual_nothrow<T>) {
+    if constexpr (forward_residual<T>) {
         return rstd::forward<T>(value);
     } else {
         return Err(rstd::forward<T>(value));

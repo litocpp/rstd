@@ -23,50 +23,47 @@ enum class JobLifecycle
     Completed,
 };
 
-using JobFn = Box<dyn<FnMut<void()>>>;
+enum class JobAction
+{
+    Run,
+    Cancel
+};
+using JobFn = Box<dyn<FnMut<Option<task::Waker>(JobAction)>>>;
+
+void wake_joiner(Option<task::Waker> waker) {
+    if (waker.is_some()) rstd::move(*waker).wake();
+}
 
 struct JobFields {
     JobLifecycle  lifecycle { JobLifecycle::Queued };
-    Option<JobFn> run;
-    Option<JobFn> cancel;
+    Option<JobFn> dispatch;
 };
 
 struct JobState {
     sync::Mutex<JobFields> fields;
 
-    JobState(JobFn run, JobFn cancel)
-        : fields(
-              JobFields { JobLifecycle::Queued, Some(rstd::move(run)), Some(rstd::move(cancel)) }) {
-    }
+    explicit JobState(JobFn dispatch) noexcept(mtp::noex_init_v<sync::Mutex<JobFields>, JobFields>)
+        : fields(JobFields { JobLifecycle::Queued, Some(rstd::move(dispatch)) }) {}
 
-    void run() const {
-        auto function = Option<JobFn> {};
-        {
-            auto state = fields.lock().unwrap_unchecked();
-            if (state->lifecycle != JobLifecycle::Queued) return;
-            state->lifecycle = JobLifecycle::Running;
-            function         = state->run.take();
-            state->cancel    = None<JobFn>();
-        }
-
-        rstd::move(function).unwrap_unchecked()->operator()();
-
-        auto state       = fields.lock().unwrap_unchecked();
-        state->lifecycle = JobLifecycle::Completed;
-    }
-
-    auto cancel_queued() const -> bool {
-        auto function = Option<JobFn> {};
+    auto dispatch(JobAction action) const -> bool {
+        Option<JobFn> function;
         {
             auto state = fields.lock().unwrap_unchecked();
             if (state->lifecycle != JobLifecycle::Queued) return false;
-            state->lifecycle = JobLifecycle::Cancelled;
-            state->run       = None<JobFn>();
-            function         = state->cancel.take();
+            state->lifecycle =
+                action == JobAction::Run ? JobLifecycle::Running : JobLifecycle::Cancelled;
+            function = state->dispatch.take();
         }
-        rstd::move(function).unwrap_unchecked()->operator()();
+        wake_joiner((*function)->operator()(action));
         return true;
     }
+
+    void run() const {
+        if (dispatch(JobAction::Run))
+            fields.lock().unwrap_unchecked()->lifecycle = JobLifecycle::Completed;
+    }
+
+    auto cancel_queued() const -> bool { return dispatch(JobAction::Cancel); }
 };
 
 } // namespace rstd::async::blocking_pool
@@ -77,7 +74,7 @@ namespace rstd::async
 class BlockingJobCancellation {
     Weak<blocking_pool::JobState> m_state;
 
-    explicit BlockingJobCancellation(Weak<blocking_pool::JobState> state)
+    explicit BlockingJobCancellation(Weak<blocking_pool::JobState> state) noexcept
         : m_state(rstd::move(state)) {}
 
     friend class BlockingJob;
@@ -89,7 +86,7 @@ public:
     BlockingJobCancellation(BlockingJobCancellation&&) noexcept                    = default;
     auto operator=(BlockingJobCancellation&&) noexcept -> BlockingJobCancellation& = default;
 
-    auto clone() const -> BlockingJobCancellation {
+    auto clone() const noexcept(noexcept(m_state.clone())) -> BlockingJobCancellation {
         return BlockingJobCancellation { m_state.clone() };
     }
 
@@ -102,23 +99,17 @@ public:
 class BlockingJob {
     Arc<blocking_pool::JobState> m_state;
 
-    explicit BlockingJob(Arc<blocking_pool::JobState> state): m_state(rstd::move(state)) {}
-
 public:
+    explicit BlockingJob(blocking_pool::JobFn dispatch) noexcept(
+        noexcept(Arc<blocking_pool::JobState>::make(rstd::move(dispatch))))
+        : m_state(Arc<blocking_pool::JobState>::make(rstd::move(dispatch))) {}
+
     BlockingJob(const BlockingJob&)                        = delete;
     auto operator=(const BlockingJob&) -> BlockingJob&     = delete;
     BlockingJob(BlockingJob&&) noexcept                    = default;
     auto operator=(BlockingJob&&) noexcept -> BlockingJob& = default;
 
-    template<typename Run, typename Cancel>
-    static auto make(Run&& run [[safety::retains]], Cancel&& cancel [[safety::retains]])
-        -> BlockingJob {
-        return BlockingJob { Arc<blocking_pool::JobState>::make(
-            blocking_pool::JobFn::make(rstd::forward<Run>(run)),
-            blocking_pool::JobFn::make(rstd::forward<Cancel>(cancel))) };
-    }
-
-    auto cancellation() const -> BlockingJobCancellation {
+    auto cancellation() const noexcept -> BlockingJobCancellation {
         return BlockingJobCancellation { m_state.downgrade() };
     }
 
@@ -233,6 +224,20 @@ void join_all(Vec<thread::JoinHandle<void>> workers) {
     }
 }
 
+auto close_queue(PoolFields& fields) -> Vec<Option<BlockingJob>> {
+    fields.accepting  = false;
+    fields.queue_head = usize();
+    fields.queued     = usize();
+    return rstd::exchange(fields.queue, Vec<Option<BlockingJob>>::make());
+}
+
+void cancel_queued(Vec<Option<BlockingJob>> queue) {
+    while (! queue.is_empty()) {
+        auto job = rstd::move(queue.pop()).unwrap_unchecked();
+        if (job.is_some()) (void)job->cancel_queued();
+    }
+}
+
 auto submit(const Arc<PoolState>& state, BlockingJob job) -> io::Result<BlockingJobCancellation> {
     join_all(take_finished_workers(*state));
 
@@ -282,30 +287,18 @@ auto submit(const Arc<PoolState>& state, BlockingJob job) -> io::Result<Blocking
     }
 
     auto error     = rstd::move(worker).unwrap_err_unchecked();
-    auto cancelled = Vec<BlockingJob>::make();
+    auto cancelled = Vec<Option<BlockingJob>>::make();
     {
         auto fields = state->fields.lock().unwrap_unchecked();
         --fields->current_threads;
         if (fields->current_threads != usize()) {
             return Ok(rstd::move(cancellation));
         }
-        fields->accepting = false;
-        cancelled.reserve(fields->queued);
-        for (auto index = fields->queue_head; index < fields->queue.len(); ++index) {
-            auto queued = fields->queue[index].take();
-            if (queued.is_some()) {
-                cancelled.push(rstd::move(queued).unwrap_unchecked());
-            }
-        }
-        fields->queue      = Vec<Option<BlockingJob>>::make();
-        fields->queue_head = usize();
-        fields->queued     = usize();
+        cancelled = blocking_pool::close_queue(*fields);
         state->work_available.notify_all();
         state->quiescent.notify_all();
     }
-    while (! cancelled.is_empty()) {
-        (void)rstd::move(cancelled.pop()).unwrap_unchecked().cancel_queued();
-    }
+    blocking_pool::cancel_queued(rstd::move(cancelled));
     return Err(rstd::move(error));
 }
 
@@ -317,7 +310,8 @@ namespace rstd::async
 class BlockingSpawner {
     Weak<blocking_pool::PoolState> m_state;
 
-    explicit BlockingSpawner(Weak<blocking_pool::PoolState> state): m_state(rstd::move(state)) {}
+    explicit BlockingSpawner(Weak<blocking_pool::PoolState> state) noexcept
+        : m_state(rstd::move(state)) {}
 
     friend class RuntimeBlockingPool;
 
@@ -328,7 +322,9 @@ public:
     BlockingSpawner(BlockingSpawner&&) noexcept                    = default;
     auto operator=(BlockingSpawner&&) noexcept -> BlockingSpawner& = default;
 
-    auto clone() const -> BlockingSpawner { return BlockingSpawner { m_state.clone() }; }
+    auto clone() const noexcept(noexcept(m_state.clone())) -> BlockingSpawner {
+        return BlockingSpawner { m_state.clone() };
+    }
 
     auto submit(BlockingJob job) const -> io::Result<BlockingJobCancellation> {
         auto state = m_state.upgrade();
@@ -349,7 +345,9 @@ public:
     RuntimeBlockingPool(const RuntimeBlockingPool&)                    = delete;
     auto operator=(const RuntimeBlockingPool&) -> RuntimeBlockingPool& = delete;
 
-    auto spawner() const -> BlockingSpawner { return BlockingSpawner { m_state.downgrade() }; }
+    auto spawner() const noexcept -> BlockingSpawner {
+        return BlockingSpawner { m_state.downgrade() };
+    }
 
     auto thread_count() const -> usize {
         auto fields = m_state->fields.lock().unwrap_unchecked();
@@ -367,24 +365,14 @@ public:
     }
 
     void begin_shutdown() const {
-        auto cancelled = Vec<BlockingJob>::make();
+        auto cancelled = Vec<Option<BlockingJob>>::make();
         {
             auto fields = m_state->fields.lock().unwrap_unchecked();
             if (! fields->accepting) return;
-            fields->accepting = false;
-            cancelled.reserve(fields->queued);
-            for (auto index = fields->queue_head; index < fields->queue.len(); ++index) {
-                auto job = fields->queue[index].take();
-                if (job.is_some()) cancelled.push(rstd::move(job).unwrap_unchecked());
-            }
-            fields->queue      = Vec<Option<BlockingJob>>::make();
-            fields->queue_head = usize();
-            fields->queued     = usize();
+            cancelled = blocking_pool::close_queue(*fields);
             m_state->work_available.notify_all();
         }
-        while (! cancelled.is_empty()) {
-            (void)rstd::move(cancelled.pop()).unwrap_unchecked().cancel_queued();
-        }
+        blocking_pool::cancel_queued(rstd::move(cancelled));
     }
 
     void join() const {

@@ -32,6 +32,12 @@ struct RawVec {
     RSTD_ATTR_NO_UNIQUE_ADDRESS Alignment explicit_alignment;
     RSTD_ATTR_NO_UNIQUE_ADDRESS A         allocator;
 
+    static constexpr bool allocation_nothrow =
+        mtp::same_as<A, ::alloc::Global> && ! rstd::panic_::can_unwind;
+    static constexpr bool growth_nothrow =
+        allocation_nothrow &&
+        (mtp::triv_copyable<T> || (mtp::noex_move_v<T> && mtp::noex_drop_v<T>));
+
     static constexpr usize MIN_NON_ZERO_CAP =
         sizeof(Storage) == 1 ? usize(8) : (sizeof(Storage) <= 1024 ? usize(4) : usize(1));
 
@@ -42,12 +48,13 @@ struct RawVec {
             return {};
     }
 
-    constexpr explicit RawVec(A allocator): RawVec({}, usize(), rstd::move(allocator)) {}
+    constexpr explicit RawVec(A allocator) noexcept(mtp::noex_move_v<A>)
+        : RawVec({}, usize(), rstd::move(allocator)) {}
 
     constexpr RawVec(mut_ptr<byte> ptr,
                      usize         cap,
                      A             allocator,
-                     usize         alignment = Layout::make<T>().align())
+                     usize alignment = Layout::make<T>().align()) noexcept(mtp::noex_move_v<A>)
         : ptr(ptr),
           cap(cap),
           explicit_alignment(alignment_state(alignment)),
@@ -119,7 +126,9 @@ public:
     auto layout() const noexcept -> Layout { return layout_for_capacity(cap).unwrap_unchecked(); }
 
     static auto
-    try_with_capacity(usize capacity, A allocator, usize alignment = Layout::make<T>().align())
+    try_with_capacity(usize capacity,
+                      A     allocator,
+                      usize alignment = Layout::make<T>().align()) noexcept(allocation_nothrow)
         -> Result<RawVec, TryReserveError> {
         auto layout = layout_for_capacity(capacity, alignment);
         if (layout.is_none()) return Err(TryReserveError::CapacityOverflow);
@@ -130,7 +139,8 @@ public:
             result->template as_mut_ptr<byte>(), capacity, rstd::move(allocator), alignment));
     }
 
-    auto try_reserve(usize len, usize additional, bool exact) -> Result<empty, TryReserveError> {
+    auto try_reserve(usize len, usize additional, bool exact) noexcept(growth_nothrow)
+        -> Result<empty, TryReserveError> {
         auto required = len.checked_add(additional);
         if (! required) return Err(TryReserveError::CapacityOverflow);
         if (*required <= cap) return Ok(empty {});
@@ -140,7 +150,8 @@ public:
     }
 
     /// Reallocates the storage to a new capacity.
-    auto try_grow(usize new_cap, usize len) -> Result<empty, TryReserveError> {
+    auto try_grow(usize new_cap, usize len) noexcept(growth_nothrow)
+        -> Result<empty, TryReserveError> {
         if (new_cap <= cap) return Ok(empty {});
 
         auto checked_layout = layout_for_capacity(new_cap);
@@ -499,7 +510,9 @@ class [[safety::owner, clang::annotate("safety::borrow_carrier", 0)]] Vec {
     friend struct VecIntoIter;
 
     template<typename... Args>
-    constexpr auto emplace_slot(Args&&... args) -> mut_ptr<T> {
+    constexpr auto emplace_slot(Args&&... args) noexcept(RawVec<T, A>::growth_nothrow &&
+                                                         mtp::noex_init_v<T, Args&&...>)
+        -> mut_ptr<T> {
         if (m_len == m_buf.cap) [[unlikely]]
             reserve(usize(1));
         auto slot = m_buf.ptr_at(m_len);
@@ -603,7 +616,8 @@ class [[safety::owner, clang::annotate("safety::borrow_carrier", 0)]] Vec {
         }
     }
 
-    constexpr explicit Vec(RawVec<T, A> buf, usize len): m_buf(rstd::move(buf)), m_len(len) {}
+    constexpr explicit Vec(RawVec<T, A> buf, usize len) noexcept(mtp::noex_move_v<A>)
+        : m_buf(rstd::move(buf)), m_len(len) {}
 
     template<typename, typename>
     friend class Vec;
@@ -615,9 +629,10 @@ public:
     USE_TRAIT(Vec)
 
     /// Creates an empty `Vec` with no allocation.
-    constexpr Vec(): m_buf(A {}), m_len() {}
+    constexpr Vec() noexcept(mtp::noex_init_v<A> && mtp::noex_move_v<A>): m_buf(A {}), m_len() {}
 
-    constexpr explicit Vec(A allocator): m_buf(rstd::move(allocator)), m_len() {}
+    constexpr explicit Vec(A allocator) noexcept(mtp::noex_move_v<A>)
+        : m_buf(rstd::move(allocator)), m_len() {}
 
     // no copy
     constexpr Vec(const Self&)            = delete;
@@ -661,19 +676,25 @@ public:
     /// Creates a new empty `Vec` with at least the specified capacity.
     /// \param capacity The minimum number of elements the `Vec` can hold without reallocating.
     /// \return A `Vec` with preallocated capacity.
-    static auto with_capacity(usize capacity) -> Self { return with_capacity_in(capacity, A {}); }
+    static auto with_capacity(usize capacity) noexcept(RawVec<T, A>::allocation_nothrow) -> Self {
+        return with_capacity_in(capacity, A {});
+    }
 
-    static auto with_capacity_in(usize capacity, A allocator) -> Self {
+    static auto with_capacity_in(usize capacity,
+                                 A allocator) noexcept(RawVec<T, A>::allocation_nothrow) -> Self {
         auto result = try_with_capacity_in(capacity, rstd::move(allocator));
         if (result.is_err()) rstd::panic { "Vec allocation failed" };
         return result.unwrap_unchecked();
     }
 
-    static auto try_with_capacity(usize capacity) -> Result<Self, TryReserveError> {
+    static auto try_with_capacity(usize capacity) noexcept(RawVec<T, A>::allocation_nothrow)
+        -> Result<Self, TryReserveError> {
         return try_with_capacity_in(capacity, A {});
     }
 
-    static auto try_with_capacity_in(usize capacity, A allocator) -> Result<Self, TryReserveError> {
+    static auto try_with_capacity_in(usize capacity,
+                                     A     allocator) noexcept(RawVec<T, A>::allocation_nothrow)
+        -> Result<Self, TryReserveError> {
         auto buffer = RawVec<T, A>::try_with_capacity(capacity, rstd::move(allocator));
         if (buffer.is_err()) return Err(buffer.unwrap_err_unchecked());
         return Ok(Vec(buffer.unwrap_unchecked(), usize()));
@@ -733,7 +754,8 @@ public:
     }
 
     /// Clones a borrowed slice into a new vector.
-    static auto from(slice<T> values) -> Self
+    static auto from(slice<T> values) noexcept(RawVec<T, A>::growth_nothrow &&
+                                               Impled<T, rstd::Copy>) -> Self
         requires Impled<T, Clone>
     {
         auto result = with_capacity(values.len());
@@ -751,20 +773,22 @@ public:
     }
 
     /// Ensures that at least `additional` more elements can be inserted without reallocating.
-    void reserve(usize additional) {
+    void reserve(usize additional) noexcept(RawVec<T, A>::growth_nothrow) {
         if (additional <= m_buf.cap - m_len) return;
         if (try_reserve(additional).is_err()) rstd::panic { "Vec allocation failed" };
     }
 
-    auto try_reserve_exact(usize additional) -> Result<empty, TryReserveError> {
+    auto try_reserve_exact(usize additional) noexcept(RawVec<T, A>::growth_nothrow)
+        -> Result<empty, TryReserveError> {
         return m_buf.try_reserve(m_len, additional, true);
     }
 
-    auto try_reserve(usize additional) -> Result<empty, TryReserveError> {
+    auto try_reserve(usize additional) noexcept(RawVec<T, A>::growth_nothrow)
+        -> Result<empty, TryReserveError> {
         return m_buf.try_reserve(m_len, additional, false);
     }
 
-    void reserve_exact(usize additional) {
+    void reserve_exact(usize additional) noexcept(RawVec<T, A>::growth_nothrow) {
         if (additional <= m_buf.cap - m_len) return;
         if (try_reserve_exact(additional).is_err()) rstd::panic { "Vec allocation failed" };
     }
@@ -890,14 +914,15 @@ public:
     /// Constructs an element in-place at the back of the vector.
     template<typename... Args>
     [[clang::annotate("safety::borrow_append", 0)]]
-    constexpr decltype(auto) emplace_back(Args&&... args) {
+    constexpr decltype(auto) emplace_back(Args&&... args) noexcept(RawVec<T, A>::growth_nothrow &&
+                                                                   mtp::noex_init_v<T, Args&&...>) {
         [[unsafe]] { return emplace_slot(rstd::forward<Args>(args)...).get(); }
     }
 
     /// Appends an element to the back of the vector by moving it.
     /// \param value The value to append.
     [[clang::exclude_from_explicit_instantiation, clang::annotate("safety::borrow_append", 0)]]
-    constexpr void push(T&& value) {
+    constexpr void push(T&& value) noexcept(RawVec<T, A>::growth_nothrow && mtp::noex_move_v<T>) {
         (void)emplace_slot(rstd::move(value));
     }
 
@@ -996,7 +1021,8 @@ public:
     }
 
     /// Appends a clone of all elements in `values`.
-    void extend_from_slice(slice<T> values)
+    void extend_from_slice(slice<T> values) noexcept(RawVec<T, A>::growth_nothrow &&
+                                                     Impled<T, rstd::Copy>)
         requires Impled<T, Clone>
     {
         if (values.is_empty()) return;
@@ -1202,29 +1228,57 @@ public:
         rstd::ptr_::drop_in_place(values);
     }
 
-    /// Retains only the elements for which `predicate` returns true, preserving their order.
+    /// Retains matching elements in order. If unwinding with a gap and a potentially
+    /// throwing move, only the retained prefix survives.
     template<typename F>
-    constexpr void retain(F predicate) {
-        auto               values  = m_buf.ptr_at();
-        rstd::size_t       write   = 0;
-        const rstd::size_t old_len = m_len.to_primitive();
-        for (rstd::size_t read = 0; read < old_len; ++read) {
-            auto read_ptr =
-                values.byte_add((usize(read)) * usize(sizeof(typename mut_ptr<T>::storage_type)));
-            if (predicate(read_ptr.as_ptr().get())) {
+    constexpr void retain(F predicate) noexcept(
+        mtp::noex_move_v<T> && mtp::noex_drop_v<T> &&
+        noexcept(predicate(mtp::declval<mut_ptr<T>>().as_ptr().get()) ? true : false)) {
+        struct RetainGuard {
+            Self& vec;
+            usize end;
+            usize read {};
+            usize write {};
+
+            constexpr void keep() noexcept(mtp::noex_move_v<T>) {
                 if (write != read) {
-                    rstd::ptr_::construct(
-                        values.byte_add((usize(write)) *
-                                        usize(sizeof(typename mut_ptr<T>::storage_type))),
-                        rstd::ptr_::move_out(read_ptr));
-                    rstd::ptr_::destroy(read_ptr);
+                    auto from = vec.m_buf.ptr_at(read);
+                    auto to   = vec.m_buf.ptr_at(write);
+                    if constexpr (mtp::same_as<T, u8>)
+                        rstd::ptr_::construct(to, from.as_ptr().get());
+                    else
+                        rstd::ptr_::construct(to, rstd::move(from.get()));
+                    rstd::ptr_::destroy(from);
                 }
                 ++write;
+                ++read;
+            }
+            constexpr ~RetainGuard() {
+                if (write == read) {
+                    write = end;
+                } else if constexpr (mtp::noex_move_v<T>) {
+                    while (read < end) keep();
+                } else {
+                    // Retrying an element move during unwinding could throw again.
+                    while (read < end) {
+                        rstd::ptr_::destroy(vec.m_buf.ptr_at(read));
+                        ++read;
+                    }
+                }
+                vec.m_len = write;
+            }
+        };
+        RetainGuard guard { *this, m_len };
+        m_len = usize();
+        while (guard.read < guard.end) {
+            auto slot = m_buf.ptr_at(guard.read);
+            if (predicate(slot.as_ptr().get())) {
+                guard.keep();
             } else {
-                rstd::ptr_::destroy(read_ptr);
+                ++guard.read;
+                rstd::ptr_::destroy(slot);
             }
         }
-        m_len = usize(write);
     }
 
     /// Resizes the vector to `new_len`, cloning `value` into newly-created slots.

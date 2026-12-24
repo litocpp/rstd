@@ -59,7 +59,8 @@ export auto alloc_zeroed(Layout layout) noexcept -> void* {
 /// \param layout The layout of the allocation that failed.
 export [[gnu::cold]] [[noreturn]]
 void handle_alloc_error(Layout                layout,
-                        rstd::source_location loc = rstd::source_location::current()) {
+                        rstd::source_location loc =
+                            rstd::source_location::current()) noexcept(! rstd::panic_::can_unwind) {
     rstd::panic_message("memory allocation failed", loc);
 }
 
@@ -159,14 +160,14 @@ namespace alloc_ = alloc;
 // through impl_() without constructing the trait object.
 template<>
 struct rstd::Impl<rstd::alloc::Allocator, alloc_::Global> : ImplBase<alloc_::Global> {
-    auto allocate(Layout layout) const -> Result<Allocation, AllocError> {
+    auto allocate(Layout layout) const noexcept -> Result<Allocation, AllocError> {
         if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), layout.size() });
         auto p = ::alloc::alloc(layout);
         if (p == nullptr) return Err(AllocError {});
         return Ok(Allocation { p, layout.size() });
     }
 
-    auto allocate_zeroed(Layout layout) const -> Result<Allocation, AllocError> {
+    auto allocate_zeroed(Layout layout) const noexcept -> Result<Allocation, AllocError> {
         if (layout.size() == usize()) return Ok(Allocation { layout.dangling(), layout.size() });
         auto p = ::alloc::alloc_zeroed(layout);
         if (p == nullptr) return Err(AllocError {});
@@ -183,7 +184,7 @@ struct rstd::Impl<rstd::alloc::Allocator, alloc_::Global> : ImplBase<alloc_::Glo
 private:
     [[unsafe]]
     auto resize(void* pointer, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
+        noexcept(! rstd::panic_::can_unwind) -> Result<Allocation, AllocError> {
         if (old_layout.size() == usize()) return allocate(new_layout);
         if (new_layout.size() == usize()) {
             [[unsafe]] { deallocate(pointer, old_layout); }
@@ -206,14 +207,14 @@ private:
 public:
     [[unsafe]]
     auto grow(void* pointer, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
+        noexcept(! rstd::panic_::can_unwind) -> Result<Allocation, AllocError> {
         debug_assert(new_layout.size() >= old_layout.size());
         [[unsafe]] { return resize(pointer, old_layout, new_layout); }
     }
 
     [[unsafe]]
     auto grow_zeroed(void* pointer, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
+        noexcept(! rstd::panic_::can_unwind) -> Result<Allocation, AllocError> {
         [[unsafe]] {
             auto result = grow(pointer, old_layout, new_layout);
             if (result.is_ok() && new_layout.size() > old_layout.size()) {
@@ -227,7 +228,7 @@ public:
 
     [[unsafe]]
     auto shrink(void* pointer, Layout old_layout, Layout new_layout) const
-        -> Result<Allocation, AllocError> {
+        noexcept(! rstd::panic_::can_unwind) -> Result<Allocation, AllocError> {
         debug_assert(new_layout.size() <= old_layout.size());
         [[unsafe]] { return resize(pointer, old_layout, new_layout); }
     }
@@ -321,8 +322,21 @@ concept CloneableAllocator = Impled<A, Allocator, AllocatorClone> &&
 
 template<typename A>
     requires CloneableAllocator<A>
-auto clone_allocator(const A& allocator) -> A {
-    if constexpr (Impled<A, clone::Clone>)
+inline constexpr bool clone_allocator_nothrow = [] {
+    if constexpr (mtp::same_as<A, ::alloc::Global>)
+        return true;
+    else if constexpr (Impled<A, clone::Clone>)
+        return noexcept(A(as<clone::Clone>(mtp::declval<const A&>()).clone()));
+    else
+        return noexcept(A(mtp::declval<const A&>()));
+}();
+
+template<typename A>
+    requires CloneableAllocator<A>
+auto clone_allocator(const A& allocator) noexcept(clone_allocator_nothrow<A>) -> A {
+    if constexpr (mtp::same_as<A, ::alloc::Global>)
+        return allocator;
+    else if constexpr (Impled<A, clone::Clone>)
         return as<clone::Clone>(allocator).clone();
     else
         return A(allocator);

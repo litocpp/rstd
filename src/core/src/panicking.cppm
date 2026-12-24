@@ -1,3 +1,5 @@
+module;
+#include "panic_policy.hpp"
 export module rstd.core:panicking;
 import :num.types;
 export import :fmt;
@@ -7,25 +9,31 @@ export import :str.str;
 namespace rstd
 {
 
+namespace panic_
+{
+export inline constexpr bool can_unwind = RSTD_PANIC_HAS_UNWIND;
+}
+
 /// Triggers a panic with a formatted message and source location.
 /// \param args The formatted message arguments.
 /// \param loc The source location of the panic.
 export [[gnu::cold]] [[noreturn]]
-void panic_fmt(fmt::Arguments args, source_location loc);
+void panic_fmt(fmt::Arguments args, source_location loc) noexcept(! panic_::can_unwind);
 
 /// Triggers a non-unwinding panic for noexcept or FFI contexts.
 /// \param args The formatted message arguments.
 /// \param loc The source location of the panic.
 export [[gnu::cold]] [[noreturn]]
-void panic_fmt_nounwind(fmt::Arguments args, source_location loc);
+void panic_fmt_nounwind(fmt::Arguments args, source_location loc) noexcept;
 
 /// Triggers a panic with an already constructed message and source location.
 export [[gnu::cold]] [[noreturn]]
-void panic_message(ref<str> message, source_location loc);
+void panic_message(ref<str> message, source_location loc) noexcept(! panic_::can_unwind);
 
 export template<rstd::size_t N>
 [[gnu::cold]] [[noreturn]]
-inline void panic_message(const char (&message)[N], source_location loc) {
+inline void panic_message(const char (&message)[N],
+                          source_location loc) noexcept(! panic_::can_unwind) {
     panic_fmt({ message, N - 1, nullptr, 0 }, loc);
 }
 
@@ -37,7 +45,9 @@ inline void panic_message(const char (&message)[N], source_location loc) {
 export template<typename... Args>
 struct panic {
     [[gnu::always_inline]] [[noreturn]]
-    inline panic(fmt::format_string<Args...> fmt_str, Args&&... args, panic_::SrcLoc loc = {}) {
+    inline panic(fmt::format_string<Args...> fmt_str,
+                 Args&&... args,
+                 panic_::SrcLoc loc = {}) noexcept(! panic_::can_unwind) {
         if constexpr (sizeof...(Args) > 0) {
             fmt::Argument arg_array[] = { fmt::Argument::make(args)... };
             panic_fmt({ fmt_str.data(), fmt_str.size(), arg_array, sizeof...(Args) }, loc.val);
@@ -59,12 +69,12 @@ template<>
 struct panic<> {
     template<rstd::size_t N>
     [[gnu::always_inline]] [[noreturn]]
-    inline panic(const char (&msg)[N], panic_::SrcLoc loc = {}) {
+    inline panic(const char (&msg)[N], panic_::SrcLoc loc = {}) noexcept(! panic_::can_unwind) {
         panic_message(msg, loc.val);
     }
 
     [[gnu::always_inline]] [[noreturn]]
-    inline panic(ref<str> msg, panic_::SrcLoc loc = {}) {
+    inline panic(ref<str> msg, panic_::SrcLoc loc = {}) noexcept(! panic_::can_unwind) {
         panic_message(msg, loc.val);
     }
 };

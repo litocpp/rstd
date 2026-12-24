@@ -97,7 +97,7 @@ public:
     Value(Value&&) noexcept            = default;
     Value& operator=(Value&&) noexcept = default;
 
-    auto clone() const -> Value;
+    auto clone() const noexcept(! rstd::panic_::can_unwind) -> Value;
 
     void clone_from(const Value& source) { *this = source.clone(); }
 
@@ -253,13 +253,15 @@ public:
         return value.is_some() ? **value : null_sentinel();
     }
 
-    auto operator[](usize index) [[clang::lifetimebound]] -> Value& {
+    auto operator[](usize index) noexcept(! rstd::panic_::can_unwind) [[clang::lifetimebound]]
+    -> Value& {
         auto value = get_mut(index);
         if (value.is_none()) rstd::panic { "cannot access JSON array index" };
         return **value;
     }
 
-    auto operator[](ref<str> key) [[clang::lifetimebound]] -> Value& {
+    auto operator[](ref<str> key) noexcept(! rstd::panic_::can_unwind) [[clang::lifetimebound]]
+    -> Value& {
         if (is_Null()) replace_Object(Map::make());
         if (! is_Object()) rstd::panic { "cannot access JSON object key" };
 
@@ -354,7 +356,7 @@ public:
     }
 };
 
-auto Value::clone() const -> Value {
+auto Value::clone() const noexcept(! rstd::panic_::can_unwind) -> Value {
     RSTD_MATCH(*this) {
         RSTD_CASE(Null) {
             return Value::Null();

@@ -201,6 +201,11 @@ auto serde_definition(std::string_view type, std::string_view definition) -> std
         "constexpr auto rstd_serde_definition({}*) {{ return {}{{}}; }}", type, definition);
 }
 
+auto record_constructor(std::string expression) -> std::string {
+    expression += '}';
+    return std::format("[](auto& fields) noexcept(noexcept({0})) {{return {0};}}", expression);
+}
+
 auto derive_payload(pmacro::DeriveInput        input,
                     pmacro::Context&           context,
                     const pmacro::Declaration& declaration,
@@ -259,7 +264,7 @@ auto derive_payload(pmacro::DeriveInput        input,
                     quote(name),
                     mode,
                     effective.ignore_unknown ? "Ignore" : "Reject");
-    auto constructor = std::format("[](auto& fields)->{0}{{return {0}{{", qualified);
+    auto constructor = std::format("{}{{", qualified);
     for (const auto& field : record.fields) {
         if (! field.name || field.kind != pmacro::FieldKind::Named ||
             field.access != pmacro::Access::Public || field.bit_width)
@@ -291,10 +296,11 @@ auto derive_payload(pmacro::DeriveInput        input,
         for (const auto& alias : settings->aliases) definition += ',' + quote(alias);
         definition += '>';
     }
-    return context.parse(serde_definition(
-        qualified,
-        std::format(
-            "rstd::serde::ConstructedRecordDefinition<{}>,{}}};}}>", definition, constructor)));
+    return context.parse(
+        serde_definition(qualified,
+                         std::format("rstd::serde::ConstructedRecordDefinition<{}>,{}>",
+                                     definition,
+                                     record_constructor(constructor))));
 }
 
 export auto expand(pmacro::DeriveInput input, pmacro::Context& context) noexcept -> Output {
@@ -424,8 +430,7 @@ export auto expand(pmacro::DeriveInput input, pmacro::Context& context) noexcept
                                  quote(type_name),
                                  mode,
                                  config->ignore_unknown ? "Ignore" : "Reject");
-        if (! config->newtype)
-            constructor = std::format("[](auto& fields)->{0}{{return {0}{{", qualified);
+        if (! config->newtype) constructor = std::format("{}{{", qualified);
         for (const auto& field : record.fields) {
             if (! field.name || field.kind != pmacro::FieldKind::Named ||
                 field.access != pmacro::Access::Public || field.bit_width || field.type.dependent ||
@@ -518,8 +523,9 @@ export auto expand(pmacro::DeriveInput input, pmacro::Context& context) noexcept
             context, declaration.source, input.item_span, "serde derive requires a record or enum");
     definition += '>';
     if (! constructor.empty())
-        definition = std::format(
-            "rstd::serde::ConstructedRecordDefinition<{},{}}};}}>", definition, constructor);
+        definition = std::format("rstd::serde::ConstructedRecordDefinition<{},{}>",
+                                 definition,
+                                 record_constructor(constructor));
     if (config->validator)
         definition = std::format("rstd::serde::ValidatedRecordDefinition<{},{}>",
                                  definition,

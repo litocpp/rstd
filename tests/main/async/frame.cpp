@@ -9,6 +9,19 @@ using namespace rstd::prelude;
 namespace
 {
 
+struct ThrowingFrameOutput {
+    ThrowingFrameOutput(ThrowingFrameOutput&&) noexcept(false);
+};
+
+using IntPromise    = async::coro<int>::promise_type;
+using ThrowingChild = async::coro<ThrowingFrameOutput>;
+static_assert(noexcept(mtp::declval<IntPromise&>().take_result()) == ! panic_::can_unwind);
+static_assert(! noexcept(mtp::declval<ThrowingChild::promise_type&>().take_result()));
+static_assert(
+    ! noexcept(mtp::declval<IntPromise&>().await_transform(mtp::declval<ThrowingChild>())));
+static_assert(! noexcept(mtp::declval<task::Waker>().wake()));
+static_assert(! noexcept(mtp::declval<task::Waker>().clone()));
+
 struct FrameProbe {
     int* drops;
 

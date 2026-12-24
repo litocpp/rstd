@@ -142,3 +142,42 @@ DecodeVariants {
     RSTD_ENUM_TYPES(DecodeVariants, (Idle))
 };
 } // namespace serde_derive::nested
+
+export namespace serde_derive::nested
+{
+struct RequiredCount {
+    using serde_deserialize_as = u64;
+    u64 value;
+    explicit RequiredCount(u64 n) noexcept: value(n) {}
+};
+
+struct [[pmacro::derive("serde::derive"), pmacro::helper("serde::derive", decode_only)]] Unseeded {
+    RequiredCount count;
+};
+
+struct [[pmacro::derive("serde::derive"),
+         pmacro::helper("serde::derive",
+                        validate([](const auto& value) noexcept -> Result<empty, ref<str>> {
+                            if (! value.enabled) return Err("disabled"_str);
+                            return Ok(empty {});
+                        }))]]
+Checked {
+    bool enabled;
+};
+} // namespace serde_derive::nested
+
+export namespace rstd
+{
+template<>
+struct Impl<serde::Deserialize, serde_derive::nested::RequiredCount> {
+    template<class D>
+    static auto
+    deserialize(D& source) noexcept(noexcept(serde::deserialize<u64>(source)) &&
+                                    serde::error_transfer_nothrow<typename D::error_type>)
+        -> Result<serde_derive::nested::RequiredCount, typename D::error_type> {
+        auto count = serde::deserialize<u64>(source);
+        if (count.is_err()) return Err(rstd::move(count).unwrap_err_unchecked());
+        return Ok(serde_derive::nested::RequiredCount(rstd::move(count).unwrap_unchecked()));
+    }
+};
+} // namespace rstd

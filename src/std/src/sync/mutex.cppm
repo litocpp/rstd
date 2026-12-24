@@ -36,7 +36,7 @@ public:
 
     /// The lock and its protected data must both remain alive for the guard's lifetime.
     [[unsafe]]
-    MutexGuard(sys_mutex_t* l, T* d)
+    MutexGuard(sys_mutex_t* l, T* d) noexcept(noexcept(l->lock()))
         : m_lock(l), m_data(d) {
         m_lock->lock();
     }
@@ -85,7 +85,8 @@ class Mutex {
 public:
     /// Creates a new mutex wrapping the given data.
     template<typename... Args>
-    explicit Mutex(Args&&... args)
+    explicit Mutex(Args&&... args) noexcept(noexcept(sys_mutex_t::make()) &&
+                                            mtp::noex_init_v<T, Args&&...>)
         : m_lock(sys_mutex_t::make()), m_data(rstd::forward<Args>(args)...) {}
 
     Mutex(const Mutex&)                    = delete;
@@ -96,13 +97,15 @@ public:
     /// Acquires the mutex, blocking the current thread until it is able to do so.
     /// \return A MutexGuard providing mutable access to the protected data.
     [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
-    auto lock_mut() const [[clang::lifetimebound]] -> Result<MutexGuard<T>, empty> {
+    auto lock_mut() const noexcept(noexcept(mtp::declval<sys_mutex_t&>().lock()))
+        [[clang::lifetimebound]] -> Result<MutexGuard<T>, empty> {
         [[unsafe]] { return Ok<MutexGuard<T>, empty>(MutexGuard<T>(&m_lock, &m_data)); }
     }
 
     /// Acquires the mutex (alias for lock_mut; no poisoning support yet).
     [[clang::annotate("safety::borrow_storage", -1, "", "Ok.value")]]
-    auto lock() const [[clang::lifetimebound]] -> Result<MutexGuard<T>, empty> {
+    auto lock() const noexcept(noexcept(mtp::declval<sys_mutex_t&>().lock()))
+        [[clang::lifetimebound]] -> Result<MutexGuard<T>, empty> {
         return lock_mut();
     }
 
